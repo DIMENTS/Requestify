@@ -209,6 +209,36 @@ class TwitchSetupViewModelTest {
     }
 
     @Test
+    fun loggingInWithAnotherAccountSavesItBeforeItsProfileIsKnown() = runTest {
+        // The Twitch session connects as soon as the login works: on the old channel's id nothing would be heard.
+        val gate = CompletableDeferred<Unit>()
+        val p = parts(account = TwitchAccount("99", "other", "Other", "partner")) { usersGate = gate }
+        p.vm.onLogin()
+        runCurrent()
+        advanceTimeBy(10.seconds) // approved; the profile request is now waiting
+        runCurrent()
+        assertEquals(TwitchAuthStatus.LoggedIn, p.auth.status.value)
+        assertEquals(TwitchAccount("42", "diments", "diments", ""), p.settings.settings.value.twitch.account)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(TwitchLoginState.Idle, p.vm.login.value)
+        assertEquals(TwitchAccount("42", "diments", "DIMENTS", "affiliate"), p.settings.settings.value.twitch.account)
+    }
+
+    @Test
+    fun loggingInAgainKeepsTheKnownProfileWhileItIsLookedUp() = runTest {
+        val known = TwitchAccount("42", "diments", "DIMENTS", "partner")
+        val p = parts(account = known) { usersDown = true }
+        p.vm.onLogin()
+        runCurrent()
+        advanceTimeBy(10.seconds)
+        runCurrent()
+        assertEquals(TwitchLoginState.Idle, p.vm.login.value)
+        assertEquals(known, p.settings.settings.value.twitch.account)
+    }
+
+    @Test
     fun cancellingWhileTheAccountIsLookedUpStillFinishesTheLogin() = runTest {
         val gate = CompletableDeferred<Unit>()
         val p = parts { usersGate = gate }

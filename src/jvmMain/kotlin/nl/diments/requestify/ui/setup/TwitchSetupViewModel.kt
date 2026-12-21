@@ -446,24 +446,35 @@ class TwitchSetupViewModel(
         if (normalized != store.settings.value.twitch.commands) save { it.copy(twitch = it.twitch.copy(commands = normalized)) }
     }
 
-    /** Looks the account up (its name and Affiliate/Partner status), then saves it. False when it cannot be saved. */
+    /**
+     * Saves the account that logged in, then its name and Affiliate/Partner status once Twitch gives them. False when
+     * the account cannot be saved. It goes first, without waiting for anything: the Twitch session connects as soon as
+     * the login works, and must not do so for the account of an earlier login.
+     */
     private suspend fun saveAccount(login: DeviceLoginResult.Success): Boolean {
         // The id server's answer is enough to know who logged in; the profile only adds the display name and type.
-        val channel = (api.me() as? TwitchResult.Ok)?.value?.takeIf { it.id == login.userId }
-        val account = TwitchAccount(
-            userId = login.userId,
-            login = login.login,
-            displayName = channel?.displayName ?: login.login,
-            broadcasterType = channel?.broadcasterType.orEmpty(),
-        )
-        if (save { it.copy(twitch = it.twitch.copy(account = account)) }) return true
-        // Without the account the login is no use; undo it so the user can simply try again.
-        try {
-            auth.logout()
-        } catch (_: IOException) {
-        } catch (_: SecurityException) {
+        val saved = save { s ->
+            val known = s.twitch.account?.takeIf { it.userId == login.userId }
+            val account = known?.copy(login = login.login) ?: TwitchAccount(login.userId, login.login, displayName = login.login)
+            s.copy(twitch = s.twitch.copy(account = account))
         }
-        return false
+        if (!saved) {
+            // Without the account the login is no use; undo it so the user can simply try again.
+            try {
+                auth.logout()
+            } catch (_: IOException) {
+            } catch (_: SecurityException) {
+            }
+            return false
+        }
+        val channel = (api.me() as? TwitchResult.Ok)?.value ?: return true
+        save { s ->
+            val account = s.twitch.account
+            if (account?.userId != channel.id) return@save s
+            val named = account.copy(displayName = channel.displayName, broadcasterType = channel.broadcasterType)
+            s.copy(twitch = s.twitch.copy(account = named))
+        }
+        return true
     }
 
     private fun save(change: (Settings) -> Settings): Boolean {
