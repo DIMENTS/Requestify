@@ -58,8 +58,17 @@ const fadeIn = (element, ms = 220, delay = 80) =>
 const fadeOut = (element, ms = 100) =>
     element.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms, easing: 'ease-out', fill: 'forwards' });
 
+/**
+ * Does [then] once an animation of [ms] is over: by the clock, never by the end of the animation itself. OBS draws no
+ * frames of a page that is not on screen, and without frames no animation ends; what it leaves behind would pile up.
+ */
+const afterwards = (ms, then) => setTimeout(then, ms + 40);
+
 /** Fades [element] out and takes it off the page. */
-const fadeAway = (element) => { fadeOut(element).onfinish = () => element.remove(); };
+function fadeAway(element) {
+    fadeOut(element, 100);
+    afterwards(100, () => element.remove());
+}
 
 const mix = (from, to, at) => from + (to - from) * at;
 
@@ -89,13 +98,19 @@ function resizing(change) {
     if (from > 0 && from !== to) move(card, SPATIAL, (at) => ({ height: `${mix(from, to, at)}px` }));
 }
 
+let popTimer = 0, popChange = null;
+
 /** The album art shrinks to a circle, and pops back to its shape with [change] made. */
 function popArt(change) {
+    clearTimeout(popTimer);
+    if (popChange) popChange(); // the art was still shrinking for this one
+    popChange = null;
     if (reducedMotion.matches) {
         change();
         fadeIn(art, 220, 0);
         return;
     }
+    for (const running of art.getAnimations()) running.cancel();
     const style = getComputedStyle(art);
     const circle = art.offsetWidth / 2;
     const corners = [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius]
@@ -104,11 +119,14 @@ function popArt(change) {
         borderRadius: corners.map((corner) => `${mix(circle, corner, Math.min(1, Math.max(0, at)))}px`).join(' '),
         transform: `scale(${mix(0.86, 1, at)})`,
     });
-    for (const running of art.getAnimations()) running.cancel();
-    art.animate([shape(1), shape(0)], { duration: 110, easing: 'ease-in' }).onfinish = () => {
+    const shrink = art.animate([shape(1), shape(0)], { duration: 110, easing: 'ease-in', fill: 'forwards' });
+    popChange = change;
+    popTimer = afterwards(110, () => {
+        popChange = null;
         change();
         move(art, ART_POP, shape);
-    };
+        shrink.cancel();
+    });
 }
 
 // ------------------------------------------------------------------------------------------------------------ State
@@ -162,14 +180,14 @@ async function bring(song) {
     showsUntil = performance.now() + SONG_SHOWS_MS;
     if (onScreen) {
         resizing(() => {
-            popArt(() => showPicture(picture));
+            popArt(() => showPicture(song, picture));
             fadeThrough(track, showText);
             showLine();
             showNext(latest.next);
         });
         catchUp();
     } else {
-        showPicture(picture);
+        showPicture(song, picture);
         showText();
         showLine();
         showNext(latest.next);
@@ -188,12 +206,12 @@ function newPicture(url) {
     return picture;
 }
 
-/** The art of the song on the card; art that is late comes in when it is there, over the note. */
-function showPicture(picture) {
+/** The art of [song], while that is on the card; art that is late comes in when it is there, over the note. */
+function showPicture(song, picture) {
+    if (shown.key !== song.key) return;
     for (const old of art.querySelectorAll('img')) old.remove();
     if (!picture) return;
-    const song = shown.key;
-    const add = () => { if (picture.loaded && shown.key === song) art.append(picture.image); };
+    const add = () => { if (picture.loaded && shown.key === song.key) art.append(picture.image); };
     if (picture.loaded) add();
     else picture.ready.then(() => { add(); fadeIn(picture.image, 300, 0); });
 }
@@ -249,7 +267,9 @@ function requesterOf(requester) {
     return parts;
 }
 
-let turn = 'who', turnTimer = 0, lineShown = null;
+let turn = 'who', turnTimer = 0;
+/** What the line says (as JSON), and the element that says it. */
+let lineShown = null, lineNow = null;
 
 /** Who asked for the song; in the compact layout the next request takes turns with it. */
 function showLine() {
@@ -260,20 +280,22 @@ function showLine() {
     const content = showsSoon ? { soon: soon.key, label: latest.nextLabel } : who && { who, chips: latest.palette.chips };
     const now = JSON.stringify(content);
     if (now !== lineShown) {
-        const old = [...line.children];
         lineShown = now;
+        // What shows now fades out; what was still on its way out goes at once.
+        for (const old of [...line.children]) if (onScreen && old === lineNow) fadeAway(old); else old.remove();
+        lineNow = null;
         if (content) {
             const added = make('div', showsSoon ? 'soon' : 'who');
             if (showsSoon) added.append(make('span', 'label', latest.nextLabel), make('span', 'soon-title', soon.artist ? `${soon.title} – ${soon.artist}` : soon.title));
             else added.append(...requesterOf(who));
             line.append(added);
+            lineNow = added;
             if (onScreen) fadeIn(added);
         }
-        for (const gone of old) if (onScreen) fadeAway(gone); else gone.remove();
     }
     clearTimeout(turnTimer);
     turnTimer = 0;
-    if (who && soon) {
+    if (who && soon && onScreen) {
         const always = latest.visibility === 'always';
         turnTimer = setTimeout(() => {
             turn = turn === 'who' ? 'soon' : 'who';
@@ -427,7 +449,7 @@ addEventListener('resize', draw);
 
 // ------------------------------------------------------------------------------------------------------- On screen or not
 
-let settleTimer = 0;
+let settleTimer = 0, exitTimer = 0;
 
 /** Shows or hides the card, for what is known now. */
 function settle() {
@@ -445,6 +467,7 @@ function settle() {
 
 function enter() {
     onScreen = true;
+    clearTimeout(exitTimer);
     for (const running of card.getAnimations()) running.cancel();
     card.hidden = false;
     turn = 'who';
@@ -460,7 +483,8 @@ function exit() {
     onScreen = false;
     clearTimeout(turnTimer);
     if (!reducedMotion.matches) card.animate([{ transform: 'none' }, { transform: 'scale(.95)' }], { duration: 260, easing: 'ease-in', fill: 'forwards' });
-    fadeOut(card, 260).onfinish = () => { card.hidden = true; };
+    fadeOut(card, 260);
+    exitTimer = afterwards(260, () => { card.hidden = true; });
 }
 
 // ------------------------------------------------------------------------------------------------------- Connection
