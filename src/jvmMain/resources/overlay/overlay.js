@@ -126,7 +126,7 @@ let showsUntil = 0;
 
 function onState(state) {
     latest = state;
-    paint(state.palette);
+    if (state.song) paint(state.palette); // without one the card fades out in the colours it has
     arrange(state);
     if (!state.song) incoming = null;
     else if (isSameSong(shown, state.song)) {
