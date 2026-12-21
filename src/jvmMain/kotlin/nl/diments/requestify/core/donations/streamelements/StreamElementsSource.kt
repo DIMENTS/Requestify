@@ -6,7 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import nl.diments.requestify.core.model.IgnoredReason
 import nl.diments.requestify.core.donations.Donation
@@ -40,11 +41,14 @@ import nl.diments.requestify.core.settings.DonationSourceKind
  * than a minute is no gap.
  *
  * A tip that was received is handed over, whatever happens to the connection: [stop] ends only the listening, and the
- * tips it already has are handled after it, one at a time ([awaitHandled]).
+ * tips it already has are handled after it, one at a time ([awaitHandled]). What the exit cannot wait for is kept
+ * ([keepUnhandled]).
  */
 class StreamElementsSource(
     private val feed: AstroFeed,
     private val handle: suspend (Donation) -> Unit,
+    /** Keeps the tips the app closes too soon for ([keepUnhandled]); it must not wait for Spotify. */
+    private val keep: suspend (List<Donation>) -> Unit,
     private val cursors: DonationCursorStore,
     private val scope: CoroutineScope,
     private val clock: () -> Long,
@@ -68,11 +72,10 @@ class StreamElementsSource(
     /** When this run was last known to be running while connected (every minute); null before it connected. Guarded by [lock]. */
     private var lastBeat: Long? = null
 
-    /** The tips that were received and not handled yet: [waiting] counts them, the one being handled included. */
-    private val received = Channel<JsonObject>(Channel.UNLIMITED)
-    private val waiting = MutableStateFlow(0)
+    /** The tips that were received and not handled yet, in order: the first one is being handled. */
+    private val unhandled = MutableStateFlow<List<JsonObject>>(emptyList())
 
-    /** Hands [received] over, from the first [start] on and across restarts, so never two at once. Guarded by [lock]. */
+    /** Hands [unhandled] over, from the first [start] on and across restarts, so never two at once. Guarded by [lock]. */
     private var worker: Job? = null
 
     private val _health = MutableStateFlow(DonationHealth(DonationSourceKind.StreamElements, canCatchUp = false))
@@ -90,13 +93,8 @@ class StreamElementsSource(
             lastBeat = null
             if (worker?.isActive != true) worker = scope.launch(handling) { handOver() }
             job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                // Unconfined: a tip is in [received] before the feed goes on, so a stop() right after cannot drop it.
-                launch(Dispatchers.Unconfined) {
-                    feed.tips.collect { tip ->
-                        waiting.update { it + 1 }
-                        received.trySend(tip)
-                    }
-                }
+                // Unconfined: a tip is in [unhandled] before the feed goes on, so a stop() right after cannot drop it.
+                launch(Dispatchers.Unconfined) { feed.tips.collect { tip -> unhandled.update { it + tip } } }
                 launch(start = CoroutineStart.UNDISPATCHED) { readOffSince() }
                 launch(start = CoroutineStart.UNDISPATCHED) { followState() }
             }
@@ -116,20 +114,45 @@ class StreamElementsSource(
 
     /** Returns once every tip received so far is handled. Bound it with a timeout: one that keeps failing never is. */
     suspend fun awaitHandled() {
-        waiting.first { it == 0 }
+        unhandled.first { it.isEmpty() }
+    }
+
+    /**
+     * For the exit, after [stop], when [awaitHandled] takes too long: ends the handling, and [keep]s every tip that was
+     * not handled, the one being handled included.
+     */
+    suspend fun keepUnhandled() {
+        // Its last step can be a save that is not cut off; the exit does not wait for a disk that is stuck.
+        withTimeoutOrNull(CUT_OFF_MS) { synchronized(lock) { worker }?.cancelAndJoin() }
+        val left = unhandled.value.mapNotNull { tip ->
+            try {
+                donationOf(tip)
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                null // like in [handOver]: it is no request
+            }
+        }
+        if (left.isNotEmpty()) keep(left)
     }
 
     private suspend fun handOver() {
-        for (tip in received) {
+        while (true) {
+            val tip = unhandled.first { it.isNotEmpty() }.first()
             try {
                 onTip(tip)
             } catch (_: Exception) {
                 currentCoroutineContext().ensureActive()
                 // It was no request, and the Log could not hear of it: the next ones go on.
-            } finally {
-                waiting.update { it - 1 }
             }
+            unhandled.update { it.drop(1) }
         }
+    }
+
+    /** [data] as a donation; null when it is no request. The Log hears of one that was rejected or failed. */
+    private suspend fun donationOf(data: JsonObject): Donation? {
+        parseStreamElementsTip(data, clock())?.let { return it }
+        skippedStreamElementsTip(data, clock())?.let { (skipped, reason) -> ignore(skipped, reason) }
+        return null
     }
 
     /**
@@ -137,10 +160,7 @@ class StreamElementsSource(
      * paid tip is never dropped, and StreamElements will not send it again. Later tips wait their turn.
      */
     private suspend fun onTip(data: JsonObject) {
-        val donation = parseStreamElementsTip(data, clock()) ?: run {
-            skippedStreamElementsTip(data, clock())?.let { (skipped, reason) -> ignore(skipped, reason) }
-            return
-        }
+        val donation = donationOf(data) ?: return
         var attempt = 0
         while (true) {
             try {
@@ -249,6 +269,9 @@ class StreamElementsSource(
 
         /** Two beats: a busy PC is late too, but not by that much. */
         const val SLEPT_MS = 120_000L
+
+        /** How long [keepUnhandled] waits for the handling to end. */
+        const val CUT_OFF_MS = 500L
         val RETRY_MS = listOf(5_000L, 10_000L, 20_000L, 40_000L, 60_000L)
     }
 }

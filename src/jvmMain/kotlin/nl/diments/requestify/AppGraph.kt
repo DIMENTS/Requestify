@@ -139,14 +139,14 @@ import nl.diments.requestify.ui.setup.TwitchBotSetupViewModel
 import nl.diments.requestify.ui.setup.confirmed
 import nl.diments.requestify.ui.setup.TwitchSetupViewModel
 
-/** The most the exit waits for Twitch to pause the reward. */
-internal const val EXIT_PAUSE_TIMEOUT_MS = 3_000L
-
 /** The most the exit waits for Twitch to answer a login that is being refreshed; part of the time for the saves. */
 private const val EXIT_REFRESH_TIMEOUT_MS = 1_500L
 
 /** The most the exit waits for the Log to take in what was reported; it only has to write it down. */
 private const val EXIT_LOG_TIMEOUT_MS = 1_000L
+
+/** The most the exit waits for Twitch to pause the reward. */
+internal const val EXIT_PAUSE_TIMEOUT_MS = 3_000L
 
 /**
  * Builds the app's objects once, for the app's whole life, on [scope] (an app-lifetime scope on the UI thread).
@@ -464,6 +464,7 @@ class AppGraph(
             clock = System::currentTimeMillis,
         ),
         handle = { donationHandler.decide(it) },
+        keep = donationHandler::keepForLater,
         ignore = { donation, reason -> donationHandler.ignore(donation, reason) },
         cursors = donationCursors,
         scope = scope,
@@ -708,7 +709,7 @@ class AppGraph(
      * while nobody is listening) and meanwhile handles the StreamElements tips that were received (they are sent only
      * once), then [stop]s everything, the Log first, then waits for what the Log still holds and for every change still
      * being saved. The pause and the tips get [EXIT_PAUSE_TIMEOUT_MS] at most, and so do the Log and the saves together:
-     * a file that keeps failing never holds the exit up longer.
+     * a file that keeps failing never holds the exit up longer. Tips that take longer are kept for the next start.
      *
      * Quit blocks the UI thread with this, so nothing it waits for may need [scope]: the tips and the Log run elsewhere.
      */
@@ -718,7 +719,9 @@ class AppGraph(
         donationSources.stop()
         coroutineScope {
             launch { withTimeoutOrNull(EXIT_PAUSE_TIMEOUT_MS) { withContext(Dispatchers.IO) { rewardManager.pauseForExit() } } }
-            launch { withTimeoutOrNull(EXIT_PAUSE_TIMEOUT_MS) { streamElementsSource.awaitHandled() } }
+            launch {
+                withTimeoutOrNull(EXIT_PAUSE_TIMEOUT_MS) { streamElementsSource.awaitHandled() } ?: streamElementsSource.keepUnhandled()
+            }
         }
         withTimeoutOrNull(EXIT_LOG_TIMEOUT_MS) { logbook.finish() }
         stop(heardUntilMs)

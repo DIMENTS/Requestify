@@ -230,7 +230,7 @@ class RequestIntake(
     /**
      * For a source that stops with a paid request it did not get to: like [keepUntilSubmitted], but the intake tries
      * [incoming] itself, on the retry schedule or at the next start. It returns at once, so it works while the app
-     * closes.
+     * closes; [listRefused] is its counterpart for one that is refused before the rules.
      */
     fun keepForLater(incoming: IncomingRequest) {
         keepUntilSubmitted(incoming)
@@ -403,6 +403,14 @@ class RequestIntake(
 
     fun dismiss(entryId: String) {
         rejected.remove(entryId)
+    }
+
+    /**
+     * [rejectBeforeRules] for a source that stops: lists [incoming] at once, without its track, as Spotify may not answer
+     * before the app has closed.
+     */
+    fun listRefused(incoming: IncomingRequest, reason: RejectReason) {
+        recorded(incoming, reject(incoming, reason, null))
     }
 
     suspend fun blockTrack(track: Track, by: String?): Boolean {

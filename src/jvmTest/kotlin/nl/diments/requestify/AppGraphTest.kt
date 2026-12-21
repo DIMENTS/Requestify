@@ -19,6 +19,7 @@ import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
@@ -67,6 +68,8 @@ import nl.diments.requestify.core.donations.streamelements.AstroSocket
 import nl.diments.requestify.core.settings.DonationSettings
 import nl.diments.requestify.core.settings.DonationSourceKind
 import nl.diments.requestify.core.model.Payment
+import nl.diments.requestify.core.intake.IncomingRequest
+import nl.diments.requestify.core.intake.RejectedEntry
 import nl.diments.requestify.core.log.LogConnectionState
 import nl.diments.requestify.core.log.LogKind
 import nl.diments.requestify.core.log.LogRecord
@@ -538,6 +541,29 @@ class AppGraphTest {
         assertEquals(listOf("se-t1", "se-t2"), queued.map { it.rowId })
     }
 
+    @Test
+    fun tipsSpotifyDoesNotAnswerForBeforeQuitAreKept() {
+        val services = Services()
+        services.trackHold = CompletableDeferred() // for ever
+        val started = AtomicLong()
+        quitOnTheUiThread(services, streamElementsWithoutTwitch()) { graph ->
+            await("StreamElements connected") { graph.donationSources.health.value.status == DonationStatus.Connected }
+            services.astro.tip("t1", TRACK_A)
+            services.astro.tip("t2", TRACK_B)
+            services.astro.tip("t3", TRACK_A, euros = "0.5") // below the minimum
+            await("the first tip's lookup") { services.trackLookups.get() == 1 }
+            started.set(System.nanoTime())
+        }
+        val tookMs = (System.nanoTime() - started.get()) / 1_000_000
+        assertTrue(tookMs in 2_500..6_000, "the quit waited $tookMs ms")
+        val pending = JsonFileStore(AppPaths(dir).pendingFile, ListSerializer(IncomingRequest.serializer())) { emptyList() }.read()
+        assertEquals(listOf("se-t1", "se-t2"), pending.map { it.id }, "looked up at the next start")
+        val rejected = JsonFileStore(AppPaths(dir).rejectedFile, ListSerializer(RejectedEntry.serializer())) { emptyList() }.read()
+        assertEquals(listOf("se-t3"), rejected.map { it.id })
+        val steps = runBlocking { savedLog() }.filterIsInstance<LogRecord.RequestStep>()
+        assertTrue(steps.any { it.rowId == "se-t3" && it.step is LogStep.Rejected }, "in the Log: $steps")
+    }
+
     /** The Log would say the source was changed, or its connection restored, while the outage goes on. */
     @Test
     fun quittingDuringADonationOutageIsNoNews() = assertQuitIsNoNews(forUpdate = false)
@@ -971,6 +997,18 @@ class AppGraphTest {
         fun push(text: String) = check(channel.trySend(text).isSuccess) { "the socket is closed" }
     }
 
+    /** Every connection is welcomed at once, unless Twitch [refuses]. */
+    private class FakeConnector : EventSubConnector {
+        val sockets = CopyOnWriteArrayList<FakeSocket>()
+        @Volatile var refuses = false
+
+        override suspend fun connect(url: String): EventSubSocket =
+            if (refuses) throw java.io.IOException("down") else FakeSocket().also {
+                it.push(welcome("S${sockets.size + 1}"))
+                sockets += it
+            }
+    }
+
     /** StreamElements' gateway: it takes the subscription at once. */
     private class FakeAstro : AstroConnector {
         private val incoming = Channel<String>(Channel.UNLIMITED)
@@ -988,18 +1026,6 @@ class AppGraphTest {
                     """"amount":$euros,"currency":"EUR"}}}""",
             )
         }
-    }
-
-    /** Every connection is welcomed at once, unless Twitch [refuses]. */
-    private class FakeConnector : EventSubConnector {
-        val sockets = CopyOnWriteArrayList<FakeSocket>()
-        @Volatile var refuses = false
-
-        override suspend fun connect(url: String): EventSubSocket =
-            if (refuses) throw java.io.IOException("down") else FakeSocket().also {
-                it.push(welcome("S${sockets.size + 1}"))
-                sockets += it
-            }
     }
 
     /**

@@ -18,8 +18,10 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
+import nl.diments.requestify.core.intake.IncomingRequest
 import nl.diments.requestify.core.intake.IntakeOutcome
 import nl.diments.requestify.core.intake.RejectedEntry
 import nl.diments.requestify.core.storage.JsonFileStore
@@ -266,5 +268,39 @@ class DonationHandlerTest {
             assertTrue('@' !in reply, "no one is tagged: $reply")
             assertTrue('\n' !in reply, "one line: $reply")
         }
+    }
+
+    /** The app closes before the source got to them: Spotify may not answer in time any more. */
+    @Test
+    fun donationsKeptForLaterDoNotWaitForSpotify() = runTest {
+        val h = harness()
+        assertIs<IntakeOutcome.Accepted>(handled(h, donation(id = "dl-0")))
+        val lookups = h.rig.catalog.calls.size
+        val seen = mutableListOf<String>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { h.rig.intake.records.collect { seen += it.incoming.id } }
+
+        val kept = CompletableDeferred<Unit>()
+        backgroundScope.launch {
+            h.handler.keepForLater(
+                listOf(
+                    donation(id = "dl-0"), // here already: it was being answered
+                    donation(id = "dl-1"),
+                    donation(id = "dl-2", currency = "USD"),
+                    donation(id = "dl-3", cents = 50),
+                    donation(id = "dl-4", message = "bedankt voor de stream!"),
+                    donation(id = "dl-5"),
+                ),
+            )
+            kept.complete(Unit)
+        }
+        awaitUntil("kept") { kept.isCompleted }
+        assertEquals(lookups, h.rig.catalog.calls.size, "no lookup")
+        val pending = JsonFileStore(dir.resolve("pending.json"), ListSerializer(IncomingRequest.serializer())) { emptyList() }.read()
+        assertEquals(listOf("dl-1", "dl-5"), pending.map { it.id }, "for the next start")
+        assertEquals(
+            mapOf("dl-2" to RejectReason.OtherCurrency("USD"), "dl-3" to RejectReason.BelowMinimumAmount(100, "EUR")),
+            h.rig.rejectedEntries.associate { it.id to it.reason },
+        )
+        assertEquals(listOf("dl-2", "dl-3", "dl-4"), seen, "in the Log; the others are once they are looked up")
     }
 }

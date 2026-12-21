@@ -15,6 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -81,6 +82,9 @@ class StreamElementsSourceTest {
         val calls = mutableListOf<String>()
         val kept = mutableListOf<Donation>()
         val ignored = mutableListOf<Pair<String, IgnoredReason>>()
+
+        /** What was kept for the next start. */
+        val forLater = mutableListOf<Donation>()
         var failures = 0
 
         /** While set, every hand-over waits for it. */
@@ -140,7 +144,7 @@ class StreamElementsSourceTest {
         val feed = FakeFeed()
         val sink = Sink()
         val source = StreamElementsSource(
-            feed, sink::handle, store, backgroundScope,
+            feed, sink::handle, { sink.forLater += it }, store, backgroundScope,
             clock = { now() },
             ignore = { d, reason -> sink.ignored += d.id to reason },
             handling = StandardTestDispatcher(testScheduler),
@@ -313,6 +317,28 @@ class StreamElementsSourceTest {
         assertTrue(handled.isCompleted)
     }
 
+    @Test
+    fun tipsTheExitCannotWaitForAreKept() = runTest {
+        val r = start()
+        r.feed.state.value = AstroState.Connected
+        r.feed.tips.emit(tip("t0"))
+        runCurrent()
+        val slowSpotify = CompletableDeferred<Unit>()
+        r.sink.hold = slowSpotify
+        r.feed.tips.emit(tip("t1"))
+        runCurrent()
+        r.feed.tips.emit(tip("t2"))
+        r.feed.tips.emit(JsonObject(tip("m1") + ("approved" to JsonPrimitive("rejected"))))
+        r.source.stop()
+        r.source.keepUnhandled()
+        assertEquals(listOf("se-t1", "se-t2"), r.sink.forLater.map { it.id }, "the one being looked up too")
+        assertEquals(listOf("se-m1" to IgnoredReason.ModerationRejected), r.sink.ignored)
+
+        slowSpotify.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("se-t0"), r.sink.kept.map { it.id }, "not handled as well")
+    }
+
     /** Quit blocks the UI thread, the app scope's only one, until the tips are handled. */
     @Test
     fun tipsAreHandledWhileTheAppsOwnThreadWaitsForThem() = runBlocking {
@@ -320,7 +346,7 @@ class StreamElementsSourceTest {
         val scope = CoroutineScope(SupervisorJob() + ui)
         val feed = FakeFeed()
         val handled = CopyOnWriteArrayList<String>()
-        val source = StreamElementsSource(feed, { delay(100); handled += it.id }, cursors(), scope, System::currentTimeMillis)
+        val source = StreamElementsSource(feed, { delay(100); handled += it.id }, { fail("kept: $it") }, cursors(), scope, System::currentTimeMillis)
         try {
             val inTime = withContext(ui) {
                 source.start()

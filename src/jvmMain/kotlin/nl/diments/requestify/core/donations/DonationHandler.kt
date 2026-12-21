@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import nl.diments.requestify.core.model.IgnoredReason
 import nl.diments.requestify.core.intake.IncomingRequest
 import nl.diments.requestify.core.intake.IntakeOutcome
@@ -78,19 +79,48 @@ class DonationHandler(
      */
     suspend fun decide(d: Donation): IntakeOutcome? {
         if (intake.isKnown(d.id)) return null
-        val currency = d.currency.uppercase()
         val incoming = incomingOf(d)
-        val input = classifySpotifyInput(d.message)
-        if (input is SpotifyInput.SearchText || input is SpotifyInput.Empty) return intake.submit(incoming)
+        if (!hasLink(d)) return intake.submit(incoming)
 
-        val (minimum, minimumCurrency) = minimumFor(d.source, currency)
-        val outcome = when {
-            currency != minimumCurrency -> intake.rejectBeforeRules(incoming, RejectReason.OtherCurrency(currency))
-            d.amountCents < minimum -> intake.rejectBeforeRules(incoming, RejectReason.BelowMinimumAmount(minimum, minimumCurrency))
-            else -> intake.submit(incoming)
-        }
+        val refusal = refusalOf(d)
+        val outcome = if (refusal != null) intake.rejectBeforeRules(incoming, refusal) else intake.submit(incoming)
         replySafely(incoming.requester.displayName, outcome)
         return outcome
+    }
+
+    /**
+     * For a source that stops with [donations] it did not get to and will not hear of again: keeps them without asking
+     * Spotify, so the app can close. What [decide] would hand to the rules waits for the next start, and what it would
+     * refuse is listed, without its track.
+     */
+    suspend fun keepForLater(donations: List<Donation>) {
+        // What closes can hold the queue: then one that is here already is kept again, which is harmless (the same id).
+        val known = withTimeoutOrNull(KNOWN_TIMEOUT_MS) { donations.filter { intake.isKnown(it.id) } }.orEmpty()
+        for (d in donations - known.toSet()) {
+            val incoming = incomingOf(d)
+            val refusal = refusalOf(d)
+            when {
+                !hasLink(d) -> intake.submit(incoming)
+                refusal != null -> intake.listRefused(incoming, refusal)
+                else -> intake.keepForLater(incoming)
+            }
+        }
+    }
+
+    private fun hasLink(d: Donation): Boolean {
+        val input = classifySpotifyInput(d.message)
+        return input !is SpotifyInput.SearchText && input !is SpotifyInput.Empty
+    }
+
+    /** Why [d] does not get to the rules; null when it does. */
+    private fun refusalOf(d: Donation): RejectReason? {
+        val currency = d.currency.uppercase()
+        val (minimum, minimumCurrency) = minimumFor(d.source, currency)
+        return when {
+            currency != minimumCurrency -> RejectReason.OtherCurrency(currency)
+            d.amountCents < minimum -> RejectReason.BelowMinimumAmount(minimum, minimumCurrency)
+            else -> null
+        }
     }
 
     /** A tip StreamElements rejected or failed: no request, but the Log shows it arrived ([reason]). */
@@ -144,5 +174,8 @@ class DonationHandler(
 
     private companion object {
         const val DONOLINK_CURRENCY = "EUR"
+
+        /** How long [keepForLater] waits for the queue. */
+        const val KNOWN_TIMEOUT_MS = 500L
     }
 }
