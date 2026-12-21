@@ -211,7 +211,10 @@ class AppGraph(
         twitchConnected = twitchConnected,
         scope = scope,
         clock = System::currentTimeMillis,
-        onStreamEnded = { controller.removeMatching(RemoveReason.StreamEnded) { it.filter(Request::isFreeViewerRequest) } },
+        onStreamEnded = {
+            controller.removeMatching(RemoveReason.StreamEnded) { it.filter(Request::isFreeViewerRequest) }
+            controller.awaitSaved()
+        },
         context = saveContext,
         sessionConnected = { eventSub.state.value == EventSubState.Connected },
     )

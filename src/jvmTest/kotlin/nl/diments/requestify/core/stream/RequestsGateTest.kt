@@ -55,12 +55,13 @@ class RequestsGateTest {
         twitch: MutableStateFlow<Boolean> = MutableStateFlow(true),
         scope: CoroutineScope = backgroundScope,
         session: () -> Boolean = { true },
+        onStreamEnded: suspend () -> Unit = { cleared++ },
     ) = RequestsGate(
         file = JsonFileStore(dir.resolve("stream.json"), StreamState.serializer(), retryDelaysMs = emptyList()) { StreamState() },
         twitchConnected = twitch,
         scope = scope,
         clock = { testScheduler.currentTime + slept },
-        onStreamEnded = { cleared++ },
+        onStreamEnded = onStreamEnded,
         sessionConnected = session,
         context = SaveContext(scope, { testScheduler.currentTime }, countingIo(StandardTestDispatcher(testScheduler))),
     ).also { it.start() }
@@ -884,5 +885,76 @@ class RequestsGateTest {
         runCurrent()
         assertFalse(gate.open.value)
         assertEquals(1, cleared)
+    }
+
+    // The end-of-stream clear is not over until the queue is saved without those requests.
+
+    /** A gate whose stream ended, and whose app ended ([CoroutineScope.cancel]) before the clear was done. */
+    private suspend fun TestScope.killedDuringTheClear() {
+        val first = appScope()
+        val gate = gate(scope = first, onStreamEnded = { kotlinx.coroutines.awaitCancellation() })
+        gate.onLive(true)
+        gate.onLive(false)
+        wait(grace)
+        first.cancel()
+    }
+
+    @Test
+    fun aClearCutOffByAKillRunsAtTheNextStart() = runTest {
+        killedDuringTheClear()
+        assertEquals(0, cleared)
+        val after = gate()
+        val events = eventsOf(after)
+        runCurrent()
+        assertEquals(1, cleared)
+        assertTrue(events.isEmpty(), "the stream ended before, not now")
+
+        gate()
+        runCurrent()
+        assertEquals(1, cleared, "done: not again at the next start")
+    }
+
+    @Test
+    fun aClearCutOffAfterClosingByHandRunsAtTheNextStart() = runTest {
+        val first = appScope()
+        val gate = gate(scope = first, onStreamEnded = { kotlinx.coroutines.awaitCancellation() })
+        gate.toggle()
+        gate.toggle()
+        runCurrent()
+        first.cancel()
+        gate()
+        runCurrent()
+        assertEquals(1, cleared)
+    }
+
+    @Test
+    fun aClearThatIsStillOwedNeverClearsTheNextStream() = runTest {
+        val first = appScope()
+        val gate = gate(scope = first, onStreamEnded = { kotlinx.coroutines.awaitCancellation() }) // queue.json cannot be saved
+        gate.onLive(true)
+        gate.onLive(false)
+        wait(grace)
+        gate.onLive(true)
+        runCurrent()
+        first.cancel()
+        gate()
+        runCurrent()
+        assertEquals(0, cleared)
+    }
+
+    @Test
+    fun openingByHandWhileAClearIsStillOwedKeepsWhatComesIn() = runTest {
+        val first = appScope()
+        val gate = gate(scope = first, onStreamEnded = { kotlinx.coroutines.awaitCancellation() })
+        gate.onLive(true)
+        gate.onLive(false)
+        wait(grace)
+        gate.toggle()
+        runCurrent()
+        first.cancel()
+        val after = gate()
+        runCurrent()
+        assertTrue(after.open.value)
+        assertEquals(0, cleared, "the clear waits until the streamer closes requests")
     }
 }

@@ -39,6 +39,8 @@ data class StreamState(
     val lastSeenLiveMs: Long? = null,
     /** When the stream the gate follows started (Helix's `started_at`, or when it went live): a restart can tell a new one. */
     val streamStartedAtEpochMs: Long? = null,
+    /** The free requests must be cleared, and the queue is not saved without them yet: [RequestsGate.start] does it again. */
+    val clearOwed: Boolean = false,
 )
 
 /** The gate as the title bar shows it. */
@@ -95,6 +97,7 @@ class RequestsGate(
     private val twitchConnected: StateFlow<Boolean>,
     private val scope: CoroutineScope,
     private val clock: () -> Long,
+    /** Clears the free requests; returns once the queue is saved without them. */
     private val onStreamEnded: suspend () -> Unit,
     context: SaveContext,
     /** Whether Twitch's events arrive now: only then does the heartbeat know the stream is still live. */
@@ -192,11 +195,13 @@ class RequestsGate(
 
     /**
      * Resumes a grace that was running when the app closed; one that ran out meanwhile ends the stream at once.
-     * Saves a stream event that could not be saved before.
+     * Saves a stream event that could not be saved before, and repeats a clear the app ended in the middle of.
      */
     fun start() {
         synchronized(lock) { running = true }
-        change(event = true) { it }
+        var owed = false
+        change(event = true) { s -> s.also { owed = it.clearOwed } }
+        if (owed) clearFreeRequests()
     }
 
     /** The app stops: remembers that the stream was live until now, if it can know that, and stops the heartbeat. */
@@ -237,7 +242,7 @@ class RequestsGate(
                     happened += GateEvent.WentLive(now, read)
                     afterEnd.copy(
                         live = true, override = null, overrideAfterStream = false, clearPostponed = false, lastSeenLiveMs = now,
-                        streamStartedAtEpochMs = startedAtMs ?: now,
+                        streamStartedAtEpochMs = startedAtMs ?: now, clearOwed = false,
                     )
                 }
                 // Helix's started_at for the stream heard in this run is the truth (after a drop it is the reconnect).
@@ -250,7 +255,7 @@ class RequestsGate(
                 ).also { happened += GateEvent.WentLive(now, read) }
                 live -> s.copy(
                     live = true, override = null, overrideAfterStream = false, clearPostponed = false, lastSeenLiveMs = now,
-                    streamStartedAtEpochMs = startedAtMs ?: now,
+                    streamStartedAtEpochMs = startedAtMs ?: now, clearOwed = false, // never clears this stream's requests
                 ).also { happened += GateEvent.WentLive(now, read) }
                 !s.live -> s
                 else -> {
@@ -272,7 +277,15 @@ class RequestsGate(
     private fun streamEnded(clear: Boolean) {
         if (!clear) return
         _events.tryEmit(GateEvent.StreamEnded(clock()))
-        scope.launch { onStreamEnded() }
+        clearFreeRequests()
+    }
+
+    /** Runs [onStreamEnded]; until it returns, [StreamState.clearOwed] makes the next [start] do it again. */
+    private fun clearFreeRequests() {
+        scope.launch {
+            onStreamEnded()
+            change(event = true) { it.copy(clearOwed = false) }
+        }
     }
 
     /** The title-bar button. */
@@ -286,7 +299,7 @@ class RequestsGate(
                     val opens = !s.openWithTwitch()
                     // Inside the grace a close leaves the clear to the grace's end, so a drop still changes nothing.
                     clear = !opens && s.clearPostponed && s.offlineSinceMs == null
-                    s.copy(override = opens, overrideAfterStream = true, clearPostponed = opens)
+                    s.copy(override = opens, overrideAfterStream = true, clearPostponed = opens, clearOwed = clear || !opens && s.clearOwed)
                 }
             }
         }
@@ -318,7 +331,7 @@ class RequestsGate(
     private fun ended(s: StreamState): Pair<StreamState, Boolean> {
         val ended = s.copy(offlineSinceMs = null, override = if (s.overrideAfterStream) s.override else null)
         val clear = !ended.openWithTwitch()
-        return ended.copy(clearPostponed = !clear) to clear
+        return ended.copy(clearPostponed = !clear, clearOwed = clear) to clear
     }
 
     /**

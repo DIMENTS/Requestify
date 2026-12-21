@@ -273,8 +273,8 @@ class SavedFormatCompatTest {
             json.decodeFromString(nl.diments.requestify.core.donations.DonationCursors.serializer(), """{"donoLink":{"since":"2026-11-18T20:00:00Z","seenAtSince":["a"]},"streamElements":null}"""),
         )
         assertEquals(
-            nl.diments.requestify.core.stream.StreamState(live = true, override = false, overrideAfterStream = true, offlineSinceMs = 3, clearPostponed = true, openWithoutTwitch = false, lastSeenLiveMs = 4, streamStartedAtEpochMs = 5),
-            json.decodeFromString(nl.diments.requestify.core.stream.StreamState.serializer(), """{"live":true,"override":false,"overrideAfterStream":true,"offlineSinceMs":3,"clearPostponed":true,"openWithoutTwitch":false,"lastSeenLiveMs":4,"streamStartedAtEpochMs":5}"""),
+            nl.diments.requestify.core.stream.StreamState(live = true, override = false, overrideAfterStream = true, offlineSinceMs = 3, clearPostponed = true, openWithoutTwitch = false, lastSeenLiveMs = 4, streamStartedAtEpochMs = 5, clearOwed = true),
+            json.decodeFromString(nl.diments.requestify.core.stream.StreamState.serializer(), """{"live":true,"override":false,"overrideAfterStream":true,"offlineSinceMs":3,"clearPostponed":true,"openWithoutTwitch":false,"lastSeenLiveMs":4,"streamStartedAtEpochMs":5,"clearOwed":true}"""),
         )
         assertEquals(
             nl.diments.requestify.core.twitch.points.OutboxEntry("rw", "rd", nl.diments.requestify.core.twitch.RedemptionStatus.CANCELED, tries = 2),
