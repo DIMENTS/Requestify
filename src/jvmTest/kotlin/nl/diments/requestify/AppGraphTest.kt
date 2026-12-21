@@ -1,6 +1,5 @@
 package nl.diments.requestify
 
-import nl.diments.requestify.core.settings.setForTest
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
@@ -23,7 +22,6 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
-import nl.diments.requestify.core.storage.deleteTestDir
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -38,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -59,15 +58,13 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import nl.diments.requestify.core.settings.DarkMode
 import nl.diments.requestify.core.donations.DonationCursor
 import nl.diments.requestify.core.donations.DonationCursors
 import nl.diments.requestify.core.donations.DonationStatus
 import nl.diments.requestify.core.donations.streamelements.AstroConnector
 import nl.diments.requestify.core.donations.streamelements.AstroSocket
-import nl.diments.requestify.core.settings.DonationSettings
-import nl.diments.requestify.core.settings.DonationSourceKind
-import nl.diments.requestify.core.model.Payment
+import nl.diments.requestify.core.health.ConnectionProblem
+import nl.diments.requestify.core.health.TwitchHealth
 import nl.diments.requestify.core.intake.IncomingRequest
 import nl.diments.requestify.core.intake.RejectedEntry
 import nl.diments.requestify.core.log.LogConnectionState
@@ -78,10 +75,12 @@ import nl.diments.requestify.core.log.LogStep
 import nl.diments.requestify.core.log.LogStore
 import nl.diments.requestify.core.log.LogStreamChange
 import nl.diments.requestify.core.model.ChannelPointsRef
+import nl.diments.requestify.core.model.Payment
 import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.model.Track
+import nl.diments.requestify.core.overlay.OverlayStatus
 import nl.diments.requestify.core.playback.SpotifyHealth
 import nl.diments.requestify.core.queue.PersistedPlayback
 import nl.diments.requestify.core.queue.RequestQueue
@@ -90,12 +89,17 @@ import nl.diments.requestify.core.secrets.InMemorySecretStore
 import nl.diments.requestify.core.secrets.SecretKeys
 import nl.diments.requestify.core.secrets.SecretStore
 import nl.diments.requestify.core.settings.ChannelPointsSettings
+import nl.diments.requestify.core.settings.DarkMode
+import nl.diments.requestify.core.settings.DonationSettings
+import nl.diments.requestify.core.settings.DonationSourceKind
 import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.TwitchAccount
 import nl.diments.requestify.core.settings.TwitchSettings
+import nl.diments.requestify.core.settings.setForTest
 import nl.diments.requestify.core.storage.AppPaths
 import nl.diments.requestify.core.storage.JsonFileStore
 import nl.diments.requestify.core.storage.SaveContext
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.stream.StreamState
 import nl.diments.requestify.core.twitch.RedemptionStatus
 import nl.diments.requestify.core.twitch.chat.awaitUntil
@@ -104,8 +108,6 @@ import nl.diments.requestify.core.twitch.eventsub.EventSubSocket
 import nl.diments.requestify.core.twitch.eventsub.EventSubState
 import nl.diments.requestify.core.twitch.points.OutboxEntry
 import nl.diments.requestify.ui.Destination
-import nl.diments.requestify.core.health.ConnectionProblem
-import nl.diments.requestify.core.health.TwitchHealth
 import nl.diments.requestify.ui.startDestination
 
 @OptIn(ExperimentalCoroutinesApi::class, ExperimentalPathApi::class)
@@ -166,6 +168,25 @@ class AppGraphTest {
         runCurrent()
         assertTrue(graph.gate.status.value.twitch)
         assertFalse(graph.gate.open.value, "a Twitch streamer's requests follow the stream, which is not live")
+    }
+
+    /** The overlay's page is there only while it is switched on, and goes with the app. */
+    @Test
+    fun theOverlayFollowsItsSettingAndStopsWithTheApp() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val graph = AppGraph(AppPaths(dir), InMemorySecretStore(), unreachable(), scope)
+            val status = graph.overlaySetup.status
+            graph.start()
+            assertEquals(OverlayStatus.Off, status.value, "off until the streamer wants it")
+            assertTrue(graph.overlaySetup.change { it.copy(enabled = true) })
+            // Port taken, when a Requestify runs on this PC: it was tried all the same.
+            await("the page is there") { status.value != OverlayStatus.Off }
+            graph.stop()
+            await("the page is gone") { status.value == OverlayStatus.Off }
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test

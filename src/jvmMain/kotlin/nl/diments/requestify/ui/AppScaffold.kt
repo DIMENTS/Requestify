@@ -41,23 +41,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.mutableIntStateOf
 import nl.diments.requestify.ui.home.WideLayoutMinWidth
-import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
-import coil3.request.ImageRequest
-import coil3.request.SuccessResult
-import coil3.toBitmap
 import java.awt.Frame
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.withContext
 import nl.diments.requestify.AppGraph
 import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.settings.Settings
@@ -90,7 +83,7 @@ import nl.diments.requestify.ui.theme.RequestifyTheme
 import nl.diments.requestify.ui.theme.Spacing
 import nl.diments.requestify.ui.theme.appear
 import nl.diments.requestify.ui.theme.disappear
-import nl.diments.requestify.ui.theme.albumSeedFrom
+import nl.diments.requestify.ui.theme.albumSeedOf
 import nl.diments.requestify.ui.theme.albumSeedOrPrevious
 import nl.diments.requestify.ui.theme.fadeThrough
 import nl.diments.requestify.ui.theme.sizeTransform
@@ -119,9 +112,6 @@ fun startDestination(settings: Settings, auth: SpotifyAuthStatus): Destination =
     } else {
         Destination.Connections
     }
-
-/** Album art is scaled down to this many pixels per side before its seed colour is picked. */
-private const val SEED_ART_SIZE_PX = 128
 
 /**
  * The window's content: the title bar over the navigation rail and the current screen, all themed from the
@@ -261,7 +251,7 @@ fun AppScaffold(graph: AppGraph, window: Frame? = null, openOn: Destination? = n
                                     Destination.Rules -> RulesScreen(graph.settings)
                                     Destination.Blacklist -> BlacklistScreen(graph.blacklistScreen)
                                     Destination.Log -> LogScreen(graph.logScreen)
-                                    Destination.Settings -> SettingsScreen(graph.settings, graph.autostart, graph.about)
+                                    Destination.Settings -> SettingsScreen(graph.settings, graph.autostart, graph.about, graph.overlaySetup)
                                 }
                             }
                         }
@@ -340,11 +330,7 @@ private fun rememberAlbumSeed(track: Track?): Color? {
         value = if (url == null) {
             null
         } else {
-            albumSeedOrPrevious(value) {
-                val request = ImageRequest.Builder(context).data(url).size(SEED_ART_SIZE_PX).build()
-                val image = (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image
-                image?.let { withContext(Dispatchers.Default) { albumSeedFrom(it.toBitmap().asComposeImageBitmap()) } }
-            }
+            albumSeedOrPrevious(value) { albumSeedOf(url, context) }
         }
     }
     return seed

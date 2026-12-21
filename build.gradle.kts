@@ -131,8 +131,8 @@ compose.desktop {
                 shortcut = true
                 iconFile.set(project.file("packaging/requestify.ico"))
             }
-            // From `./gradlew suggestRuntimeModules`. jdk.httpserver is the Spotify login's loopback receiver;
-            // without it the installed app cannot log in. jdk.localedata formats Dutch amounts ("€2,50").
+            // From `./gradlew suggestRuntimeModules`. jdk.httpserver is the Spotify login's loopback receiver and
+            // the overlay for OBS; without it the installed app cannot log in. jdk.localedata formats Dutch amounts ("€2,50").
             modules("java.instrument", "java.management", "jdk.httpserver", "jdk.localedata", "jdk.unsupported")
         }
     }

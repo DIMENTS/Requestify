@@ -127,6 +127,41 @@ class Renders {
         }
     }
 
+    /** Settings → Overlay voor OBS: off, on, and with its port taken; Dutch, dark and light. */
+    @Test
+    fun settingsOverlay() {
+        if (out == null) return
+        val states = mapOf(
+            "off" to nl.diments.requestify.core.overlay.OverlayStatus.Off,
+            "on" to nl.diments.requestify.core.overlay.OverlayStatus.Running(43822),
+            "port-taken" to nl.diments.requestify.core.overlay.OverlayStatus.PortTaken(43822),
+        )
+        dutch {
+            for ((name, status) in states) for (dark in listOf(true, false)) {
+                val dir = createTempDirectory("requestify-render")
+                val store = nl.diments.requestify.core.settings.SettingsStore(
+                    nl.diments.requestify.core.storage.JsonFileStore(dir.resolve("settings.json"), nl.diments.requestify.core.settings.Settings.serializer()) {
+                        nl.diments.requestify.core.settings.Settings()
+                    },
+                    nl.diments.requestify.core.storage.inCallerSaveContext(),
+                )
+                store.tryUpdate { it.copy(overlay = nl.diments.requestify.core.settings.OverlaySettings(enabled = name != "off")) }
+                val vm = nl.diments.requestify.ui.settings.OverlaySetupViewModel(store, kotlinx.coroutines.flow.MutableStateFlow(status), retry = {}, openUrl = {})
+                runDesktopComposeUiTest(width = 780, height = if (name == "off") 260 else 1220) {
+                    setContent {
+                        nl.diments.requestify.ui.theme.RequestifyTheme(nl.diments.requestify.ui.theme.BrandSeed, dark) {
+                            androidx.compose.material3.Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.surface) {
+                                nl.diments.requestify.ui.settings.OverlayCard(vm)
+                            }
+                        }
+                    }
+                    waitForIdle()
+                    capture("settings-overlay-$name-${if (dark) "dark" else "light"}")
+                }
+            }
+        }
+    }
+
     /** The title-bar chip with a DonoLink key that expires in 6 days. */
     @Test
     fun keyExpiringChip() {

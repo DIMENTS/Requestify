@@ -111,13 +111,18 @@ private enum class ColourSource { Album, Custom }
 const val START_WITH_WINDOWS_TAG = "start-with-windows"
 
 /**
- * Settings → Appearance and Start-up. Every change applies at once (language at the next start); one that cannot be
+ * Settings → Appearance, the overlay for OBS, Start-up and About. Every change applies at once (language at the next start); one that cannot be
  * made because the settings cannot be read yet says so. Start with Windows follows Windows itself ([autostart]): it
  * is read and switched off the UI thread, and a choice is remembered so a start never undoes it.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SettingsScreen(settings: SettingsStore, autostart: Autostart = NoAutostart, about: AboutViewModel? = null) {
+fun SettingsScreen(
+    settings: SettingsStore,
+    autostart: Autostart = NoAutostart,
+    about: AboutViewModel? = null,
+    overlay: OverlaySetupViewModel? = null,
+) {
     val current by settings.settings.collectAsState()
     var saveFailed by remember { mutableStateOf(false) }
     fun save(change: (Settings) -> Settings) {
@@ -170,6 +175,7 @@ fun SettingsScreen(settings: SettingsStore, autostart: Autostart = NoAutostart, 
                 }
             }
         }
+        overlay?.let { OverlayCard(it) }
         StartupCard(settings, autostart)
         about?.let { AboutSection(it) }
     }
@@ -299,7 +305,7 @@ private fun Swatch(colour: Color, selected: Boolean, label: String, onClick: () 
 }
 
 @Composable
-private fun Setting(title: StringResource, hint: StringResource? = null, content: @Composable () -> Unit) {
+internal fun Setting(title: StringResource, hint: StringResource? = null, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
         Text(stringResource(title), style = MaterialTheme.typography.titleMediumEmphasized)
         content()
@@ -316,7 +322,7 @@ private fun Setting(title: StringResource, hint: StringResource? = null, content
 /** Single choice as an Expressive connected button group; the checked button turns into a pill. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun <T> ChoiceGroup(options: List<T>, selected: T, label: (T) -> StringResource, onSelect: (T) -> Unit) {
+internal fun <T> ChoiceGroup(options: List<T>, selected: T, label: (T) -> StringResource, onSelect: (T) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         options.forEachIndexed { index, option ->
             ToggleButton(

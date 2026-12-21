@@ -71,6 +71,7 @@ import nl.diments.requestify.core.update.UpdateEvent
 import nl.diments.requestify.desktop.Autostart
 import nl.diments.requestify.desktop.NoAutostart
 import nl.diments.requestify.core.log.Logbook
+import nl.diments.requestify.core.overlay.Overlay
 import nl.diments.requestify.core.playback.PlaybackController
 import nl.diments.requestify.core.playback.SpotifyHealth
 import nl.diments.requestify.core.health.ConnectionProblem
@@ -133,6 +134,10 @@ import nl.diments.requestify.core.update.UpdateStore
 import nl.diments.requestify.core.update.updateHttpClient
 import nl.diments.requestify.ui.blacklist.BlacklistViewModel
 import nl.diments.requestify.ui.settings.AboutViewModel
+import nl.diments.requestify.ui.settings.OverlaySetupViewModel
+import nl.diments.requestify.ui.theme.albumSeedOf
+import nl.diments.requestify.ui.theme.overlayPalette
+import nl.diments.requestify.ui.theme.selectSeeds
 import nl.diments.requestify.ui.home.HomeViewModel
 import nl.diments.requestify.ui.setup.SpotifySetupViewModel
 import nl.diments.requestify.ui.setup.TwitchBotSetupViewModel
@@ -250,6 +255,20 @@ class AppGraph(
 
     /** The streamer turned to the window: what it shows of Spotify is brought up to date. */
     fun onWindowFocused() = controller.lookAgain()
+
+    /** The overlay for OBS. It only follows what is known already: an open one does not make playback matter. */
+    private val overlay = Overlay(
+        settings = settings.settings,
+        nowPlaying = controller.nowPlaying,
+        handedOver = controller.handedOver,
+        queue = controller.queue,
+        queuePlays = gate.open,
+        palette = { artUrl, mode -> overlayPalette(selectSeeds(mode, artUrl?.let { albumSeedOf(it) }).nowPlaying) },
+        scope = scope,
+    )
+
+    /** Settings → Overlay voor OBS. */
+    val overlaySetup = OverlaySetupViewModel(settings, overlay.status, retry = overlay::retry, openUrl = { url -> browse(url) })
 
     private var loginFollower: Job? = null
 
@@ -628,15 +647,18 @@ class AppGraph(
         followTwitchSession()
         twitchSession.start()
         twitchBot.start()
+        overlay.start()
     }
 
     /**
-     * Stops everything [start] started, in reverse but for the gate. A queue save still in flight when the app exits right after can be
-     * cut off; the atomic write then keeps the previous file, so at most the last change is lost. [heardUntilMs] is
-     * until when Twitch was listened to.
+     * Stops everything [start] started, in reverse but for the gate. A queue save still in flight when the app exits
+     * right after can be cut off; the atomic write then keeps the previous file, so at most the last change is lost.
+     * [heardUntilMs] is until when Twitch was listened to.
      */
     fun stop(heardUntilMs: Long = System.currentTimeMillis()) {
-        gate.stop(heardUntilMs) // while Twitch is still connected: remembers that the stream was live until then, for the next start
+        // While Twitch is still connected: remembers that the stream was live until then, for the next start.
+        gate.stop(heardUntilMs)
+        overlay.stop()
         twitchBot.stop()
         twitchSession.stop()
         stopFollowingTwitchSession()
