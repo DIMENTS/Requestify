@@ -23,7 +23,7 @@ import nl.diments.requestify.core.twitch.eventsub.EventSubClient
 import nl.diments.requestify.core.twitch.eventsub.EventSubState
 import nl.diments.requestify.core.health.TwitchHealth
 
-/** A dropped EventSub connection is only worth showing once it has lasted this long: reconnects are usually instant. */
+/** An EventSub connection that is not there is only worth showing once that has lasted this long: connecting is usually instant. */
 private const val DISCONNECT_GRACE_MS = 30_000L
 
 /**
@@ -32,7 +32,7 @@ private const val DISCONNECT_GRACE_MS = 30_000L
  * - EventSub runs while Twitch is logged in with an account, and stops when the user logs out or the login is dead.
  * - The token is validated at [start] and every [validateEveryMs] while logged in (Twitch requires this); a refused
  *   login ends in [TwitchAuthStatus.LoginNeeded] inside [TwitchAuth]. A good validation also refreshes the saved
- *   account's display name and broadcaster type, which change at Twitch (e.g. when a streamer becomes Affiliate).
+ *   account's names and broadcaster type, which change at Twitch (e.g. when a streamer becomes Affiliate).
  * - EventSub's `authorization_revoked` goes through [onAuthorizationRevoked].
  *
  * Runs on [scope]; [clock] is the same clock EventSub stamps its disconnects with.
@@ -105,12 +105,19 @@ class TwitchSession(
             },
             scope.launch {
                 eventSub.state.collectLatest { state ->
-                    if (state is EventSubState.Disconnected) {
-                        val wait = state.sinceEpochMs + DISCONNECT_GRACE_MS - clock()
-                        if (wait > 0) delay(wait)
-                        disconnectedForLong.value = true
-                    } else {
-                        disconnectedForLong.value = false
+                    when (state) {
+                        is EventSubState.Disconnected -> {
+                            val wait = state.sinceEpochMs + DISCONNECT_GRACE_MS - clock()
+                            if (wait > 0) delay(wait)
+                            disconnectedForLong.value = true
+                        }
+                        // Also while Twitch keeps refusing one of the subscriptions: whatever it is for is not heard.
+                        EventSubState.Connecting -> {
+                            delay(DISCONNECT_GRACE_MS)
+                            disconnectedForLong.value = true
+                        }
+                        EventSubState.Connected, EventSubState.Stopped, EventSubState.LoginNeeded ->
+                            disconnectedForLong.value = false
                     }
                 }
             },

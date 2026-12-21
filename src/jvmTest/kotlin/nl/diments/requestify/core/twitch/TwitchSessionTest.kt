@@ -217,6 +217,30 @@ class TwitchSessionTest {
     }
 
     @Test
+    fun aFirstConnectionThatDoesNotGetReadyShowsAfter30s() = runTest {
+        val h = Harness(this)
+        h.twitch.subscriptionDown = "channel.chat.message" // no !sr arrives, though the socket is fine
+        h.session.start()
+        runCurrent()
+        advanceTimeBy(29.seconds)
+        runCurrent()
+        assertEquals(EventSubState.Connecting, h.eventSub.state.value)
+        assertFalse(h.session.health.value.disconnected, "still within the grace")
+
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        assertEquals(EventSubState.Connecting, h.eventSub.state.value)
+        assertTrue(h.session.health.value.disconnected)
+
+        h.twitch.subscriptionDown = null
+        h.connector.sockets.last().push(keepalive())
+        advanceTimeBy(31.seconds) // the next retry subscribes
+        runCurrent()
+        assertEquals(EventSubState.Connected, h.eventSub.state.value)
+        assertFalse(h.session.health.value.disconnected)
+    }
+
+    @Test
     fun aRemovedRewardShowsInTheHealthOnlyWhileChannelPointsAreUsed() = runTest {
         val h = Harness(this)
         assertFalse(h.session.health.value.rewardRemoved)
@@ -267,6 +291,9 @@ class TwitchSessionTest {
             """{"metadata":{"message_id":"${UUID.randomUUID()}","message_type":"session_welcome","message_timestamp":"$TIMESTAMP"},""" +
                 """"payload":{"session":{"id":"S1","status":"connected","connected_at":"$TIMESTAMP",""" +
                 """"keepalive_timeout_seconds":30,"reconnect_url":null}}}"""
+
+        fun keepalive() =
+            """{"metadata":{"message_id":"${UUID.randomUUID()}","message_type":"session_keepalive","message_timestamp":"$TIMESTAMP"},"payload":{}}"""
 
         fun revocation(status: String) =
             """{"metadata":{"message_id":"${UUID.randomUUID()}","message_type":"revocation","message_timestamp":"$TIMESTAMP",""" +

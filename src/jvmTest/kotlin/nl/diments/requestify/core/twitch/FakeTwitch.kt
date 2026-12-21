@@ -32,6 +32,9 @@ internal class FakeTwitch(private val now: () -> Long = { 0L }, dispatcher: Coro
     /** Helix cannot give the user's profile. */
     var usersDown = false
 
+    /** The EventSub subscription type Twitch cannot make now (503); the others are made. */
+    var subscriptionDown: String? = null
+
     var userCode = "ABCDEFGH"
     var broadcasterType = "affiliate"
 
@@ -109,6 +112,8 @@ internal class FakeTwitch(private val now: () -> Long = { 0L }, dispatcher: Coro
                             sentChats += (request.body as? io.ktor.http.content.TextContent)?.text.orEmpty()
                             respond("""{"data":[{"message_id":"m${sentChats.size}","is_sent":true}]}""", HttpStatusCode.OK, json)
                         }
+                        path == "/helix/eventsub/subscriptions" && subscriptionDown?.let { "\"$it\"" in body } == true ->
+                            respondError(HttpStatusCode.ServiceUnavailable)
                         path == "/helix/eventsub/subscriptions" -> respond(
                             """{"data":[{"id":"sub","status":"enabled"}],"total":1,"total_cost":0,"max_total_cost":10}""",
                             HttpStatusCode.Accepted,
