@@ -466,6 +466,7 @@ class AppGraph(
         },
         streamElements = { streamElementsSource },
         scope = scope,
+        keysUnread = secrets.loadFailed,
     )
 
     val donationsSetup = DonationsSetupViewModel(

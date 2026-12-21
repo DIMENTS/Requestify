@@ -37,6 +37,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.job
@@ -563,6 +564,26 @@ class AppGraphTest {
         withGraph(services, secrets) { graph ->
             await("the source says a key is needed") { graph.donationSources.health.value.status == DonationStatus.NoKey }
             graph.donationsSetup.pasteKey("dl_live_key")
+
+            await("the donation in the queue") { graph.home.state.value.queue.isNotEmpty() }
+            assertEquals("dl-don_aaaaaaaaaaaaaaa", graph.home.state.value.queue.single().id)
+        }
+    }
+
+    @Test
+    fun donationsStartByThemselvesOnceTheSavedKeyCanBeRead() = runBlocking {
+        val services = Services()
+        services.donoLinkActivity = donoLinkDonation("don_aaaaaaaaaaaaaaa")
+        val saved = donoLinkWithoutTwitch()
+        // secrets.json held by another program at start: no key is found, and nothing says when it can be read.
+        val unread = MutableStateFlow(true)
+        val secrets = object : SecretStore by saved {
+            override val loadFailed = unread
+            override fun get(key: String) = if (unread.value) null else saved.get(key)
+        }
+        withGraph(services, secrets) { graph ->
+            await("the source says a key is needed") { graph.donationSources.health.value.status == DonationStatus.NoKey }
+            unread.value = false
 
             await("the donation in the queue") { graph.home.state.value.queue.isNotEmpty() }
             assertEquals("dl-don_aaaaaaaaaaaaaaa", graph.home.state.value.queue.single().id)

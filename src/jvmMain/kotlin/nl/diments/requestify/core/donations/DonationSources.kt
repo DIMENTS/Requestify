@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import nl.diments.requestify.core.settings.DonationSourceKind
@@ -22,6 +23,8 @@ class DonationSources(
     private val donoLink: () -> DonationSource,
     private val streamElements: () -> DonationSource,
     private val scope: CoroutineScope,
+    /** True while the saved keys could not be read yet: a source then finds none and stops. */
+    private val keysUnread: StateFlow<Boolean> = MutableStateFlow(false),
 ) {
     private val lock = Any()
     private val built = HashMap<DonationSourceKind, DonationSource>()
@@ -37,6 +40,7 @@ class DonationSources(
         synchronized(lock) {
             if (follower?.isActive == true) return
             follower = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                if (keysUnread.value) launch(start = CoroutineStart.UNDISPATCHED) { startAgainOnceKeysAreRead() }
                 settings.settings.map { it.donations.source }.distinctUntilChanged().collect(::switchTo)
             }
         }
@@ -60,6 +64,14 @@ class DonationSources(
             source.stop()
             source.start()
         }
+    }
+
+    /** Only a source that found no key: a working one keeps its connection. */
+    private suspend fun startAgainOnceKeysAreRead() {
+        keysUnread.first { !it }
+        // It may have looked just before, and say so only now.
+        val settled = health.first { it.status != DonationStatus.Connecting }
+        if (settled.status == DonationStatus.NoKey) restartCurrent()
     }
 
     private fun switchTo(kind: DonationSourceKind) {
