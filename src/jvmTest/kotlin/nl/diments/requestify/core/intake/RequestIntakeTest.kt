@@ -909,4 +909,133 @@ class RequestIntakeTest {
         assertEquals(listOf("listed"), p.rejected.entries.value.map { it.id })
         assertEquals(emptyList(), pendingOnDisk())
     }
+
+    // "Add anyway" and blocks: a request changes files without ever being in neither.
+
+    private fun paidRequest(id: String, artistId: String = "bad", source: RequestSource = RequestSource.BITS) =
+        Request(id, track("t-$id", "Bad", artistId), Requester("V", "v", "u1"), source, if (source == RequestSource.MANUAL) null else Payment.Bits(100), 1L)
+
+    /** A paid request in Rejected for its blocked artist, on disk. */
+    private suspend fun TestScope.partsWithARejectedCheer(): Parts {
+        catalog.tracks[idA] = track(idA)
+        val p = parts()
+        p.blacklist.addTrack(track(idA), null, 0)
+        assertEquals(RejectReason.TrackBlocked, assertIs<IntakeOutcome.Rejected>(p.intake.submit(cheer("p1"))).reason)
+        runCurrent()
+        assertEquals(listOf("p1"), rejectedOnDisk())
+        return p
+    }
+
+    @Test
+    fun addAnywayKeepsTheEntryUntilTheQueueIsSaved() = runTest {
+        val p = partsWithARejectedCheer()
+        val records = recordsOf(p)
+        breakWrites("queue.json")
+
+        p.intake.addAnyway("p1")
+        runCurrent()
+        assertEquals(listOf("p1"), p.controller.queue.value.items.map { it.id })
+        assertEquals(listOf("p1"), rejectedOnDisk(), "queue.json does not have it yet")
+        p.intake.addAnyway("p1") // clicked again
+        runCurrent()
+        assertEquals(listOf("p1"), p.controller.queue.value.items.map { it.id })
+        assertEquals(1, records.size, "one add, one row in the Log")
+
+        healWrites("queue.json")
+        pass(5_000)
+        assertEquals(listOf("p1"), queueOnDisk().queue.items.map { it.id })
+        assertEquals(emptyList(), rejectedOnDisk())
+    }
+
+    @Test
+    fun addAnywayIsNotUndoneByABlockThatWaitedForTheDisk() = runTest {
+        val p = parts()
+        p.controller.enqueue(paidRequest("paid"))
+        runCurrent()
+        breakWrites("rejected.json")
+        p.intake.blockArtist("bad", "Bad", null) // listed; it leaves the queue once that is on disk
+        assertEquals(listOf("paid"), p.controller.queue.value.items.map { it.id })
+
+        p.intake.addAnyway("paid")
+        runCurrent()
+        healWrites("rejected.json")
+        pass(30_000)
+        assertEquals(listOf("paid"), p.controller.queue.value.items.map { it.id }, "the streamer let it in")
+        assertTrue(p.rejected.entries.value.isEmpty())
+    }
+
+    @Test
+    fun blockingARequestJustAddedAnywayKeepsItsEntry() = runTest {
+        val p = partsWithARejectedCheer()
+        breakWrites("queue.json")
+        p.intake.addAnyway("p1")
+        runCurrent()
+
+        p.intake.removeBlocked("p1", RejectReason.TrackBlocked) // blocked after all, from its queue row
+        healWrites("queue.json")
+        pass(30_000)
+        assertTrue(p.controller.queue.value.items.isEmpty())
+        assertEquals(listOf("p1"), rejectedOnDisk(), "in Rejected, not in neither")
+    }
+
+    /** [request] is being sent to Spotify, which does not answer until the gate opens. */
+    private fun TestScope.partsWhileHandingOver(request: Request, answer: SpotifyResult<Unit>): Pair<Parts, CompletableDeferred<Unit>> {
+        val p = parts()
+        val answers = CompletableDeferred<Unit>()
+        p.player.addToQueueGate = answers
+        p.player.addToQueueResults += answer
+        p.player.plays(track("now"), progressMs = 190_000)
+        p.controller.enqueue(request)
+        p.controller.start()
+        runCurrent()
+        assertEquals(1, p.player.callsTo("addToQueue").size)
+        return p to answers
+    }
+
+    @Test
+    fun aBlockDuringTheHandOverTakesTheRequestOutWhenSpotifyRefuses() = runTest {
+        val (p, answers) = partsWhileHandingOver(paidRequest("paid"), SpotifyResult.Failed("no"))
+        p.intake.blockArtist("bad", "Bad", null)
+        assertEquals(listOf("paid"), p.controller.queue.value.items.map { it.id }, "on its way to Spotify")
+
+        answers.complete(Unit)
+        pass(250)
+        assertTrue(p.controller.queue.value.items.isEmpty())
+        assertEquals(listOf("paid"), p.rejected.entries.value.map { it.id })
+        pass(5_000)
+        assertEquals(1, p.player.callsTo("addToQueue").size, "never offered again")
+        p.controller.stop()
+    }
+
+    @Test
+    fun aBlockDuringTheHandOverIsNotListedWhenSpotifyTakesIt() = runTest {
+        val (p, answers) = partsWhileHandingOver(paidRequest("paid"), SpotifyResult.Ok(Unit))
+        p.intake.blockArtist("bad", "Bad", null)
+        answers.complete(Unit)
+        pass(250)
+        assertEquals("paid", p.controller.handedOver.value?.id)
+        assertTrue(p.rejected.entries.value.isEmpty(), "it plays, so it is not rejected")
+        p.controller.stop()
+    }
+
+    @Test
+    fun anOwnAddBlockedDuringTheHandOverLeavesWhenSpotifyRefuses() = runTest {
+        val (p, answers) = partsWhileHandingOver(paidRequest("own", source = RequestSource.MANUAL), SpotifyResult.Failed("no"))
+        p.intake.removeBlocked("own", RejectReason.ArtistBlocked)
+        answers.complete(Unit)
+        pass(250)
+        assertTrue(p.controller.queue.value.items.isEmpty())
+        assertTrue(p.rejected.entries.value.isEmpty())
+        p.controller.stop()
+    }
+
+    @Test
+    fun anOwnAddLeavesAtOnceAlsoWhileRejectedJsonCannotBeSaved() = runTest {
+        breakWrites("rejected.json")
+        val p = parts()
+        p.intake.submit(incoming("r1", "https://open.spotify.com/album/$idA")) // rejected.json has something to save
+        p.controller.enqueue(paidRequest("own", source = RequestSource.MANUAL))
+        p.intake.removeBlocked("own", RejectReason.ArtistBlocked)
+        assertTrue(p.controller.queue.value.items.isEmpty())
+    }
 }

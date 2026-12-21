@@ -3,6 +3,7 @@ package nl.diments.requestify.core.intake
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -128,6 +129,15 @@ class RequestIntake(
 
     /** One waits for queue.json at a time ([awaitQueueSaved]). */
     private val queueSave = Mutex()
+
+    /**
+     * Requests a block takes out of the queue as soon as it can ([leaveQueue]). Each leaves this set when it left the
+     * queue, or when it plays after all: Spotify took it, or the streamer let it in ([addAnyway]).
+     */
+    private val leaving = ConcurrentHashMap.newKeySet<String>()
+
+    /** Entries "Add anyway" queued: they leave the Rejected list once queue.json has their request. Guarded by itself. */
+    private val addedAnyway = HashSet<String>()
 
     /** How many paid rejections wait to be saved later ([saveRejectionLater]). */
     private val rejectionsWaiting = MutableStateFlow(0)
@@ -306,12 +316,21 @@ class RequestIntake(
         }
     }
 
-    /** "Add anyway": queues the rejected request past the rules, then takes it off the list. */
+    /**
+     * "Add anyway": queues the rejected request past the rules, and takes it off the list once the queue is saved, so
+     * it is always in one of the two files. A block still waiting to take it out of the queue leaves it alone. Asked
+     * again before the entry is gone, it does nothing.
+     */
     fun addAnyway(entryId: String) {
         val entry = rejected.entries.value.firstOrNull { it.id == entryId } ?: return
         val request = entry.request?.copy(rulesWaived = true) ?: return
+        if (!synchronized(addedAnyway) { addedAnyway.add(entryId) }) return
+        leaving.remove(entryId) // before the add: what a block took out just before this is added again
         controller.enqueue(request)
-        rejected.remove(entryId)
+        scope.launch {
+            awaitQueueSaved()
+            synchronized(addedAnyway) { if (addedAnyway.remove(entryId)) rejected.remove(entryId) }
+        }
         recordAdded(
             IncomingRequest(
                 id = entry.id, input = entry.input, linkOnly = false, requester = entry.requester, source = entry.source,
@@ -369,37 +388,56 @@ class RequestIntake(
      * block must not hand one of them over). Own and "added anyway" ones stay.
      */
     private suspend fun sweep(reason: RejectReason, matches: (Request) -> Boolean) {
-        val listed = controller.loadedSnapshot().queue
-            .filter { it.isViewerRequest && matches(it) }
-            .filter { listedOrNeedNot(it, reason) }
+        val ids = controller.loadedSnapshot().queue
+            .filter { it.isViewerRequest && matches(it) && listedToLeave(it, reason) }
             .mapTo(HashSet()) { it.id }
-        leaveQueueOnceListed(listed)
+        leaveQueueOnceListed(ids)
+    }
+
+    /** [listedOrNeedNot], and [request] is [leaving] from now on. An entry [addAnyway] was about to take off stays. */
+    private fun listedToLeave(request: Request, reason: RejectReason): Boolean = synchronized(addedAnyway) {
+        addedAnyway.remove(request.id)
+        listedOrNeedNot(request, reason).also { if (it) leaving += request.id }
     }
 
     /**
-     * Takes the requests with [ids] out of the queue once their Rejected entries are on disk: a request whose entry
-     * cannot be saved yet stays queued (and leaves later, in the background, once it is), and a crash in between
-     * leaves a duplicate, never a loss. Waits at most [SWEEP_SAVE_WAIT_MS], so a failing disk never holds a block up.
-     * A request handed over to Spotify meanwhile plays after all: its entry leaves Rejected again.
+     * [leaveQueue], once the Rejected entries of [ids] are on disk: a request whose entry cannot be saved yet stays
+     * queued (and leaves later, in the background, once it is), and a crash in between leaves a duplicate, never a
+     * loss. Waits at most [SWEEP_SAVE_WAIT_MS], so a failing disk never holds a block up.
      */
     private suspend fun leaveQueueOnceListed(ids: Set<String>) {
         if (ids.isEmpty()) return
-        suspend fun leave() {
-            val removed = controller.removeMatching(RemoveReason.Blacklisted) { queue -> queue.filter { it.id in ids } }.mapTo(HashSet()) { it.id }
-            val notRemoved = ids - removed
-            if (notRemoved.isEmpty()) return
-            val s = controller.loadedSnapshot()
-            notRemoved.filter { id -> s.handedOver?.id == id || s.playing?.id == id || s.history.any { it.request.id == id } }
-                .forEach { rejected.remove(it) }
-        }
         if (withTimeoutOrNull(SWEEP_SAVE_WAIT_MS) { rejected.awaitSaved() } != null) {
-            leave()
+            leaveQueue(ids)
         } else {
             scope.launch {
                 rejected.awaitSaved()
-                leave()
+                leaveQueue(ids)
             }
         }
+    }
+
+    /**
+     * Takes the [leaving] requests with [ids] out of the queue. One that is being sent to Spotify right now is looked
+     * at again in the background: it leaves when Spotify refuses it, and otherwise plays after all.
+     */
+    private suspend fun leaveQueue(ids: Set<String>) {
+        if (tryLeaveQueue(ids)) return
+        scope.launch {
+            do delay(HAND_OVER_CHECK_MS) while (!tryLeaveQueue(ids))
+        }
+    }
+
+    /** True once none of [ids] is [leaving] any more. The entry of one that Spotify took leaves Rejected again. */
+    private suspend fun tryLeaveQueue(ids: Set<String>): Boolean {
+        // Asked under the queue's lock, so an "Add anyway" comes either before this or after the removal.
+        controller.removeMatching(RemoveReason.Blacklisted) { queue -> queue.filter { it.id in ids && leaving.remove(it.id) } }
+        if (ids.none { it in leaving }) return true
+        val s = controller.loadedSnapshot()
+        ids.filter { id -> s.queue.none { it.id == id } }.forEach { id ->
+            if (leaving.remove(id) && s.isWithSpotify(id)) rejected.remove(id)
+        }
+        return ids.none { it in leaving }
     }
 
     /**
@@ -410,8 +448,9 @@ class RequestIntake(
     suspend fun removeBlocked(id: String, reason: RejectReason) {
         val request = controller.loadedSnapshot().queue.firstOrNull { it.id == id } ?: return
         if (request.source == RequestSource.MANUAL) {
-            controller.removeMatching(RemoveReason.Blacklisted) { queue -> queue.filter { it.id == id } }
-        } else if (listedOrNeedNot(request, reason)) {
+            leaving += id
+            leaveQueue(setOf(id))
+        } else if (listedToLeave(request, reason)) {
             leaveQueueOnceListed(setOf(id))
         }
     }
@@ -623,3 +662,6 @@ class RequestIntake(
 
 /** How long a blacklist sweep waits for its Rejected entries to reach disk before the request leaves in the background. */
 private const val SWEEP_SAVE_WAIT_MS = 2_000L
+
+/** How often a blocked request that is being sent to Spotify is looked at again. */
+private const val HAND_OVER_CHECK_MS = 250L
