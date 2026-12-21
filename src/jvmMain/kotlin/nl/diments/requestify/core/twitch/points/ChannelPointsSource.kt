@@ -10,14 +10,18 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import nl.diments.requestify.core.intake.IncomingRequest
 import nl.diments.requestify.core.intake.IntakeOutcome
 import nl.diments.requestify.core.intake.RequestIntake
@@ -70,7 +74,9 @@ import nl.diments.requestify.core.twitch.eventsub.EventSubEvent
  * history: fulfilled (unless refunded); known in this run (handled, settled or sent) but gone from the queue without
  * playing: refunded; otherwise a new redemption. While Twitch does not answer it is tried again.
  *
- * Redemptions and catch-ups are handled one at a time, in order, and each redemption once.
+ * Redemptions and catch-ups are handled one at a time, in order, and each redemption once. None is judged before
+ * [openKnown], for at most [OPEN_KNOWN_WAIT_MS]: a refund because requests are closed is final, and right after a
+ * restart they are closed only until Twitch says the stream is live.
  */
 class ChannelPointsSource(
     private val events: Flow<EventSubEvent>,
@@ -86,6 +92,8 @@ class ChannelPointsSource(
     private val clock: () -> Long,
     /** Fires when another reward was linked and its events are heard from now on. */
     private val rewardSubscribed: Flow<Unit> = emptyFlow(),
+    /** Whether closed requests are a decision ([nl.diments.requestify.core.stream.RequestsGate.openKnown]). */
+    private val openKnown: StateFlow<Boolean> = MutableStateFlow(true),
 ) {
     constructor(
         eventSub: EventSubClient,
@@ -98,9 +106,10 @@ class ChannelPointsSource(
         sender: ChatReplySender,
         scope: CoroutineScope,
         clock: () -> Long,
+        openKnown: StateFlow<Boolean>,
     ) : this(
         eventSub.events, eventSub.freshSessions, intake, controller, api, outbox, settings, replies, sender, scope, clock,
-        eventSub.rewardSubscribed,
+        eventSub.rewardSubscribed, openKnown,
     )
 
     private sealed interface Work {
@@ -210,10 +219,11 @@ class ChannelPointsSource(
         settings.settings.map { it.twitch.channelPoints.enabled }.distinctUntilChanged().drop(1).filter { it }.map { }
 
     /**
-     * The session's work, in order. A catch-up that Twitch did not answer comes back after a while
+     * The session's work, in order, once [openKnown]. A catch-up that Twitch did not answer comes back after a while
      * (5 s, doubling to 60 s) unless another one comes first; redemptions go on meanwhile.
      */
     private suspend fun handleAll(inbox: Channel<Work>) = coroutineScope {
+        withTimeoutOrNull(OPEN_KNOWN_WAIT_MS) { openKnown.first { it } }
         var retry: Job? = null
         var failures = 0
         for (work in inbox) {
@@ -351,6 +361,7 @@ class ChannelPointsSource(
 
     private companion object {
         const val KNOWN_IDS = 1_000
+        const val OPEN_KNOWN_WAIT_MS = 30_000L
         val RETRY_MS = listOf(5_000L, 10_000L, 20_000L, 40_000L, 60_000L)
     }
 }

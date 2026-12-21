@@ -173,9 +173,16 @@ class RequestsGate(
     private val _open = MutableStateFlow(state.value.isOpen(twitchConnected.value))
     private val _status = MutableStateFlow(state.value.status(twitchConnected.value))
     private val _inGrace = MutableStateFlow(state.value.offlineSinceMs != null)
+    private val _openKnown = MutableStateFlow(state.value.openWithTwitch())
 
     val open: StateFlow<Boolean> = _open.asStateFlow()
     val status: StateFlow<GateStatus> = _status.asStateFlow()
+
+    /**
+     * With Twitch: whether [open] is a decision. False from a start until Twitch told the live status in this run, unless
+     * the streamer opened or toggled requests by hand: they are then closed only because nobody knows better yet.
+     */
+    val openKnown: StateFlow<Boolean> = _openKnown.asStateFlow()
 
     /** The stream went offline and the grace runs: a live answer now is a drop. */
     val inGrace: StateFlow<Boolean> = _inGrace.asStateFlow()
@@ -451,6 +458,7 @@ class RequestsGate(
         _open.value = s.isOpen(twitch)
         _status.value = s.status(twitch)
         _inGrace.value = s.offlineSinceMs != null
+        _openKnown.value = heard || toggledUnconfirmed || s.openWithTwitch()
     }
 
     /** A saved "live" that Twitch has not confirmed in this run (and no toggle decided meanwhile). Caller holds [lock]. */

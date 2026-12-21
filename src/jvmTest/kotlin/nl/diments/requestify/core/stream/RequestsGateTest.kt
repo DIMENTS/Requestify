@@ -109,6 +109,35 @@ class RequestsGateTest {
     }
 
     @Test
+    fun closedAfterARestartIsNoDecisionUntilTwitchOrTheStreamerSaysSo() = runTest {
+        val first = appScope()
+        gate(scope = first).onLive(true)
+        runCurrent()
+        first.cancel() // a crash during the stream
+
+        val second = appScope()
+        val after = gate(scope = second)
+        runCurrent()
+        assertFalse(after.open.value)
+        assertFalse(after.openKnown.value)
+        after.onLive(true, read = true)
+        assertTrue(after.open.value && after.openKnown.value)
+        after.onLive(false)
+        assertTrue(!after.open.value && after.openKnown.value, "closed, and known")
+        runCurrent()
+        second.cancel()
+
+        val third = appScope()
+        val byHand = gate(scope = third)
+        assertFalse(byHand.openKnown.value)
+        byHand.toggle()
+        assertTrue(byHand.open.value && byHand.openKnown.value)
+        runCurrent()
+        third.cancel()
+        assertTrue(gate().openKnown.value, "still open by hand")
+    }
+
+    @Test
     fun aChangeDoesNotWaitForTheFile() = runTest {
         val gate = gate()
         runCurrent()

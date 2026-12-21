@@ -359,6 +359,7 @@ class AppGraph(
         sender = chatSender,
         scope = scope,
         clock = System::currentTimeMillis,
+        openKnown = gate.openKnown,
     )
 
     /** Opens and closes requests with the stream. */

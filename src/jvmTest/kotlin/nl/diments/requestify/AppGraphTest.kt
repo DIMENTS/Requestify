@@ -8,6 +8,7 @@ import io.ktor.client.engine.mock.respondError
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
@@ -765,6 +766,31 @@ class AppGraphTest {
     }
 
     @Test
+    fun aRestartDuringTheStreamQueuesTheWaitingRedemption() = runBlocking {
+        val services = Services()
+        val secrets = loggedInToBoth()
+        val settings = JsonFileStore(AppPaths(dir).settingsFile, Settings.serializer()) { Settings() }
+        settings.write(
+            settings.read().let {
+                it.copy(twitch = it.twitch.copy(channelPoints = ChannelPointsSettings(enabled = true, rewardId = "rw1")))
+            },
+        )
+        JsonFileStore(AppPaths(dir).streamFile, StreamState.serializer()) { StreamState() }.write(StreamState(live = true))
+        services.redemptions = """{"data":[{"id":"red1","user_id":"7","user_login":"viewer_one","user_name":"Viewer_One",""" +
+            """"user_input":"https://open.spotify.com/track/$TRACK_A","status":"UNFULFILLED","redeemed_at":"$TIMESTAMP",""" +
+            """"reward":{"id":"rw1"}}],"pagination":{}}"""
+        services.streamHold = CompletableDeferred() // Twitch is slow to say that the stream is live
+        withGraph(services, secrets) { graph ->
+            awaitTwitch(graph, services, sockets = 1)
+            delay(QUIET_MS)
+            assertTrue(services.refunds.isEmpty(), "closed only because Twitch did not answer yet")
+            services.streamHold?.complete(Unit)
+            await("the redemption in the queue") { graph.home.state.value.queue.singleOrNull()?.id == "red1" }
+            assertTrue(services.refunds.isEmpty())
+        }
+    }
+
+    @Test
     fun aSessionFlipRunsEachSourceOnce() = runBlocking {
         val services = Services()
         withGraph(services, loggedInToBoth()) { graph ->
@@ -865,6 +891,15 @@ class AppGraphTest {
         /** While set, Twitch takes this long for a call about the rewards, which then fails; null: there are none. */
         @Volatile var rewardsTakeMs: Long? = null
 
+        /** While set, `GET /helix/streams` waits for it. */
+        @Volatile var streamHold: CompletableDeferred<Unit>? = null
+
+        /** What the list of unfulfilled redemptions answers (null: the reward is unknown). */
+        @Volatile var redemptions: String? = null
+
+        /** The bodies of the redemption updates that were sent. */
+        val refunds = CopyOnWriteArrayList<String>()
+
         /** What `GET /helix/streams` says. */
         @Volatile var streamLive = true
         private val sentIds = AtomicInteger()
@@ -922,8 +957,17 @@ class AppGraphTest {
                     HttpStatusCode.Accepted,
                     json,
                 )
-                host == "api.twitch.tv" && path == "/helix/streams" ->
+                host == "api.twitch.tv" && path == "/helix/streams" -> {
+                    streamHold?.await()
                     respond(if (streamLive) """{"data":[{"id":"s1","type":"live"}]}""" else """{"data":[]}""", HttpStatusCode.OK, json)
+                }
+                host == "api.twitch.tv" && path == "/helix/channel_points/custom_rewards/redemptions" && redemptions != null ->
+                    if (request.method == HttpMethod.Get) {
+                        respond(redemptions.orEmpty(), HttpStatusCode.OK, json)
+                    } else {
+                        refunds += (request.body as TextContent).text
+                        respond("""{"data":[]}""", HttpStatusCode.OK, json)
+                    }
                 host == "api.twitch.tv" && path.startsWith("/helix/channel_points/") -> rewardsTakeMs?.let {
                     delay(it)
                     respondError(HttpStatusCode.ServiceUnavailable)

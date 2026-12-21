@@ -15,6 +15,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -82,6 +83,7 @@ class ChannelPointsSourceTest {
         val source: ChannelPointsSource,
         val freshSessions: MutableSharedFlow<Unit>,
         val rewardSubscribed: MutableSharedFlow<Unit>,
+        val openKnown: MutableStateFlow<Boolean>,
     ) {
         val sends get() = rig.twitch.sends
         val outboxed: List<OutboxEntry> get() = outbox.entries.value
@@ -112,6 +114,7 @@ class ChannelPointsSourceTest {
         val outbox = RedemptionOutbox(outboxFile(), helix.api, backgroundScope, context = inCallerSaveContext())
         val freshSessions = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
         val rewardSubscribed = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+        val openKnown = MutableStateFlow(true)
         val source = ChannelPointsSource(
             events = rig.events,
             freshSessions = freshSessions,
@@ -125,13 +128,14 @@ class ChannelPointsSourceTest {
             scope = backgroundScope,
             clock = { testScheduler.currentTime },
             rewardSubscribed = rewardSubscribed,
+            openKnown = openKnown,
         )
         rig.sender.start()
         if (start) {
             source.startSession() // starts the lifecycle part too
             runCurrent()
         }
-        return Harness(rig, helix, outbox, source, freshSessions, rewardSubscribed)
+        return Harness(rig, helix, outbox, source, freshSessions, rewardSubscribed, openKnown)
     }
 
     /** A Channel Points request of Requestify's own reward, as a request saved by an earlier run. */
@@ -325,6 +329,36 @@ class ChannelPointsSourceTest {
         h.rewardSubscribed.emit(Unit) // from now on its events are heard
         awaitUntil("queued") { h.rig.queued.singleOrNull()?.id == "redN" }
         assertEquals(listOf(REWARD, "rw2"), h.helix.lists)
+    }
+
+    @Test
+    fun aRestartDuringTheStreamRefundsNothingBeforeTwitchSaysItIsLive() = runTest {
+        val h = harness(start = false, waiting = listOf(waiting("redN", link(idA), "v1")))
+        h.rig.open.value = false
+        h.openKnown.value = false
+        h.source.startSession()
+        h.redeem("live", link(idB))
+        advanceTimeBy(20_000)
+        settle()
+        assertTrue(h.outboxed.isEmpty(), "closed only because nobody knows yet")
+
+        h.rig.open.value = true
+        h.openKnown.value = true
+        awaitUntil("both queued") { h.rig.queued.size == 2 }
+        assertEquals(listOf("redN", "live"), h.rig.queued.map { it.id })
+        assertTrue(h.outboxed.isEmpty())
+    }
+
+    @Test
+    fun aRedemptionIsAnsweredWithinHalfAMinuteAlsoWhenTwitchDoesNotSay() = runTest {
+        val h = harness(start = false, waiting = listOf(waiting("redN", link(idA), "v1")))
+        h.rig.open.value = false
+        h.openKnown.value = false
+        h.source.startSession()
+        advanceTimeBy(30_001)
+        awaitUntil("refunded") { h.outboxed.isNotEmpty() }
+        h.redeem("live", link(idB))
+        awaitUntil("the next one at once") { h.outboxed.size == 2 }
     }
 
     @Test
