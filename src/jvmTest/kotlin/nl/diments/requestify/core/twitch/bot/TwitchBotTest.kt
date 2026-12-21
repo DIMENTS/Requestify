@@ -182,6 +182,27 @@ class TwitchBotTest {
     }
 
     @Test
+    fun aRenamedBotGetsItsNewNames() = runTest {
+        val h = Harness(this)
+        h.twitch.userId = "7"
+        h.twitch.login = "mynewbot"
+        h.twitch.displayName = "MyNewBot"
+        h.bot.start()
+        runCurrent()
+        assertEquals(TwitchAccount("7", "mynewbot", "MyNewBot"), h.settings.settings.value.twitch.bot, "/mod uses the login")
+        h.bot.stop()
+    }
+
+    @Test
+    fun aProfileOfAnotherAccountChangesNothing() = runTest {
+        val h = Harness(this) // Twitch answers with user 42, which is not the bot
+        h.bot.start()
+        runCurrent()
+        assertEquals(BOT, h.settings.settings.value.twitch.bot)
+        h.bot.stop()
+    }
+
+    @Test
     fun aBotThatIsNotLoggedInIsNotValidated() = runTest {
         val h = Harness(this, botLoggedIn = false)
         h.bot.start()

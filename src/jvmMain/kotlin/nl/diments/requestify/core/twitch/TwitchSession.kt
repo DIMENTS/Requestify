@@ -146,10 +146,11 @@ class TwitchSession(
         }
     }
 
-    /** Takes the broadcaster type and display name from Twitch; only of the account that is saved. */
+    /** Takes the broadcaster type and the names from Twitch; only of the account that is saved. */
     private suspend fun refreshAccount() {
         val channel = (api.me() as? TwitchResult.Ok)?.value ?: return
-        fun TwitchAccount.fresh() = copy(displayName = channel.displayName, broadcasterType = channel.broadcasterType)
+        fun TwitchAccount.fresh() =
+            copy(login = channel.login, displayName = channel.displayName, broadcasterType = channel.broadcasterType)
         val saved = settings.settings.value.twitch.account
         if (saved == null || saved.userId != channel.id || saved == saved.fresh()) return
         settings.tryUpdate { s ->

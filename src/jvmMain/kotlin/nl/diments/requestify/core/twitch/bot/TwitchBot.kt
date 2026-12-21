@@ -118,7 +118,8 @@ class TwitchBot(
 
     /**
      * Validates the bot's token now and every [validateEveryMs] while it is logged in and saved (Twitch requires this
-     * of every token in use), and looks at its moderator status after each good validation. Does nothing while started.
+     * of every token in use), and looks at its names and moderator status after each good validation. Does nothing while
+     * started.
      */
     @Synchronized
     fun start() {
@@ -144,11 +145,25 @@ class TwitchBot(
 
     private suspend fun validate() {
         try {
-            if (auth.validate() is TokenResult.Ok) checkModerator()
+            if (auth.validate() !is TokenResult.Ok) return
+            refreshNames()
+            checkModerator()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             // The next round tries again.
+        }
+    }
+
+    /** Takes the bot's names from Twitch, where it can be renamed (`/mod` needs its login); only of the bot that is saved. */
+    private suspend fun refreshNames() {
+        val me = (api.me() as? TwitchResult.Ok)?.value ?: return
+        fun TwitchAccount.fresh() = copy(login = me.login, displayName = me.displayName)
+        val saved = settings.settings.value.twitch.bot
+        if (saved == null || saved.userId != me.id || saved == saved.fresh()) return
+        settings.tryUpdate { s ->
+            val current = s.twitch.bot
+            if (current?.userId == me.id) s.copy(twitch = s.twitch.copy(bot = current.fresh())) else s
         }
     }
 }
