@@ -4,7 +4,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import nl.diments.requestify.desktop.LaunchMode
 import nl.diments.requestify.desktop.NoticeTarget
 import nl.diments.requestify.ui.Destination
@@ -50,7 +53,7 @@ class ShellState(visible: Boolean) {
     var hideWindow: () -> Unit = {}
 
     /**
-     * Hides the window at once, also while the UI thread is about to block (Quit waits for Twitch and the saves):
+     * Hides the window at once, also while the UI thread is about to block (a fatal error stops everything first):
      * Compose state alone would only repaint after that, leaving a frozen window on screen.
      */
     fun hideNow() {
@@ -63,21 +66,22 @@ class ShellState(visible: Boolean) {
  * Quit from the tray: a later start is told this one is quitting ([markQuitting]: it waits for this one to end), the
  * icon and the window go at once (a window that waits on screen looks frozen), then the graceful
  * stop (the Channel Points reward paused, pending saves flushed; bounded), then the marker that tells the next start
- * this was no crash, then the exit.
+ * this was no crash, then the exit. The UI thread is not blocked meanwhile: what still runs on it (a paid rejection
+ * that waits to be saved, a call to Twitch) has to go on for the stop to wait for it.
  */
-fun quitApp(
+fun CoroutineScope.quitApp(
     markQuitting: () -> Unit = {},
     hideTray: () -> Unit,
     hideWindow: () -> Unit,
     stopGracefully: suspend () -> Unit,
     markOrderlyEnd: () -> Unit,
     exit: () -> Unit,
-) {
+): Job = launch(start = CoroutineStart.UNDISPATCHED) {
     markQuitting()
     hideTray()
     hideWindow()
     try {
-        runBlocking { stopGracefully() }
+        stopGracefully()
     } catch (_: Throwable) {
         // Quit stays Quit: an error while stopping gracefully must not reach the crash guard and restart the app.
     }

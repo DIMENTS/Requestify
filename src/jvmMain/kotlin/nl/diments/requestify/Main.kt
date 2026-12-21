@@ -21,6 +21,7 @@ import java.util.Locale
 import kotlin.system.exitProcess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
@@ -182,6 +183,7 @@ fun main(args: Array<String>) {
     graph.start()
 
     lateinit var tray: AwtTray
+    var quit: Job? = null // choosing Quit again changes nothing
     var lastNoticeTarget = NoticeTarget.Connections
     val notify: (Notice) -> Unit = { notice ->
         appScope.launch {
@@ -194,7 +196,7 @@ fun main(args: Array<String>) {
         labels = runBlocking { TrayLabels(getString(Res.string.tray_open), getString(Res.string.tray_quit)) },
         onOpen = { shell.showRequested() },
         onQuit = {
-            quitApp(
+            quit = quit ?: appScope.quitApp(
                 markQuitting = instance::markQuitting,
                 hideTray = { tray.remove() },
                 hideWindow = shell::hideNow,
