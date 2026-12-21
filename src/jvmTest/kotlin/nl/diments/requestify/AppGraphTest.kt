@@ -994,7 +994,7 @@ class AppGraphTest {
                 block(graph)
             } finally {
                 graph.stop()
-                graph.gate.awaitSaved() // as at the exit: what stop() remembers is still being written
+                graph.flushAll(5_000) // as the exit does: what stopping saves is saved in the background
             }
         } finally {
             scope.coroutineContext.job.cancelAndJoin()
