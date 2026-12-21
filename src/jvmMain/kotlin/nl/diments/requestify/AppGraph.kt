@@ -50,6 +50,7 @@ import nl.diments.requestify.core.donations.DonationStatus
 import nl.diments.requestify.core.donations.donolink.DonoLinkApi
 import nl.diments.requestify.core.donations.donolink.DonoLinkSource
 import nl.diments.requestify.core.donations.streamelements.AstroClient
+import nl.diments.requestify.core.donations.streamelements.AstroConnector
 import nl.diments.requestify.core.donations.streamelements.KtorAstroConnector
 import nl.diments.requestify.core.donations.streamelements.astroHttpClient
 import nl.diments.requestify.core.donations.streamelements.SeResult
@@ -144,6 +145,9 @@ internal const val EXIT_PAUSE_TIMEOUT_MS = 3_000L
 /** The most the exit waits for Twitch to answer a login that is being refreshed; part of the time for the saves. */
 private const val EXIT_REFRESH_TIMEOUT_MS = 1_500L
 
+/** The most the exit waits for the Log to take in what was reported; it only has to write it down. */
+private const val EXIT_LOG_TIMEOUT_MS = 1_000L
+
 /**
  * Builds the app's objects once, for the app's whole life, on [scope] (an app-lifetime scope on the UI thread).
  * Building starts nothing: [start] begins polling Spotify and following Twitch, [stop] ends it.
@@ -159,6 +163,8 @@ class AppGraph(
     private val scope: CoroutineScope,
     /** Null: Ktor's WebSocket. Tests drive EventSub with a fake one. */
     eventSubConnector: EventSubConnector? = null,
+    /** Null: Ktor's WebSocket. Tests drive StreamElements with a fake one. */
+    astroConnector: AstroConnector? = null,
     /** The run before this one, when it did not end properly: one row in the Log. */
     previousRun: PreviousRun? = null,
     /** Starting with Windows: the installed app's Run key, or nothing (tests, `gradlew run`). */
@@ -446,7 +452,7 @@ class AppGraph(
 
     private val streamElementsSource = StreamElementsSource(
         feed = AstroClient(
-            connector = KtorAstroConnector(astroHttpClient(httpEngine)), // its own client: it pings, EventSub must not
+            connector = astroConnector ?: KtorAstroConnector(astroHttpClient(httpEngine)), // its own client: it pings, EventSub must not
             jwt = { secrets.get(SecretKeys.STREAMELEMENTS_JWT) },
             room = {
                 when (val channel = streamElementsApi.channel()) {
@@ -560,10 +566,13 @@ class AppGraph(
     /** Settings → Over Requestify. */
     val about = AboutViewModel(updates, version = runningVersion?.toString() ?: "dev", openUrl = { url -> browse(url) }, openWizard = welcome::reopen)
 
-    /** The Log: it listens to what the app already reports. */
+    /**
+     * The Log: it listens to what the app already reports. Not on the UI thread: what becomes of the last tips is
+     * reported while Quit blocks that.
+     */
     val logbook = Logbook(
         store = logStore,
-        scope = scope,
+        scope = CoroutineScope(scope.coroutineContext + Dispatchers.Default.limitedParallelism(1)),
         clock = System::currentTimeMillis,
         inputs = LogInputs(
             intake = intake.records,
@@ -697,9 +706,11 @@ class AppGraph(
     /**
      * The exit: pauses Requestify's own Channel Points reward (when it is switched on, so viewers cannot redeem it
      * while nobody is listening) and meanwhile handles the StreamElements tips that were received (they are sent only
-     * once), then [stop]s everything, then waits for what the Log still holds and for every change still being saved.
-     * The pause and the tips get [EXIT_PAUSE_TIMEOUT_MS] at most, and so do the Log and the saves together: a file that
-     * keeps failing never holds the exit up longer.
+     * once), then [stop]s everything, the Log first, then waits for what the Log still holds and for every change still
+     * being saved. The pause and the tips get [EXIT_PAUSE_TIMEOUT_MS] at most, and so do the Log and the saves together:
+     * a file that keeps failing never holds the exit up longer.
+     *
+     * Quit blocks the UI thread with this, so nothing it waits for may need [scope]: the tips and the Log run elsewhere.
      */
     suspend fun stopGracefully() {
         // Quit holds the thread that hears Twitch during the pause: a cheer from now on is in the gap of the next start.
@@ -709,6 +720,7 @@ class AppGraph(
             launch { withTimeoutOrNull(EXIT_PAUSE_TIMEOUT_MS) { withContext(Dispatchers.IO) { rewardManager.pauseForExit() } } }
             launch { withTimeoutOrNull(EXIT_PAUSE_TIMEOUT_MS) { streamElementsSource.awaitHandled() } }
         }
+        withTimeoutOrNull(EXIT_LOG_TIMEOUT_MS) { logbook.finish() }
         stop(heardUntilMs)
         coroutineScope {
             launch { withTimeoutOrNull(EXIT_PAUSE_TIMEOUT_MS) { logStore.stop() } }

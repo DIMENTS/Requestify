@@ -14,6 +14,7 @@ import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import java.io.IOException
 import java.nio.file.Path
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
@@ -61,6 +62,8 @@ import nl.diments.requestify.core.settings.DarkMode
 import nl.diments.requestify.core.donations.DonationCursor
 import nl.diments.requestify.core.donations.DonationCursors
 import nl.diments.requestify.core.donations.DonationStatus
+import nl.diments.requestify.core.donations.streamelements.AstroConnector
+import nl.diments.requestify.core.donations.streamelements.AstroSocket
 import nl.diments.requestify.core.settings.DonationSettings
 import nl.diments.requestify.core.settings.DonationSourceKind
 import nl.diments.requestify.core.model.Payment
@@ -476,7 +479,7 @@ class AppGraphTest {
         val scope = CoroutineScope(SupervisorJob() + ui)
         try {
             val graph = withContext(ui) {
-                AppGraph(AppPaths(dir), secrets, services.engine, scope, services.connector).also { it.start() }
+                AppGraph(AppPaths(dir), secrets, services.engine, scope, services.connector, services.astro).also { it.start() }
             }
             block(graph)
             withContext(ui) {
@@ -495,6 +498,44 @@ class AppGraphTest {
     /** What the Log's files hold. */
     private suspend fun savedLog(): List<LogRecord> = coroutineScope {
         LogStore(AppPaths(dir).logDir, this, clock = System::currentTimeMillis).readAll()
+    }
+
+    /** Spotify logged in, StreamElements chosen with a token, tips of 1.00 EUR and more, no Twitch. */
+    private fun streamElementsWithoutTwitch(): SecretStore {
+        JsonFileStore(AppPaths(dir).settingsFile, Settings.serializer()) { Settings() }.write(
+            Settings(
+                spotifyClientId = "0123456789abcdef0123456789abcdef",
+                donations = DonationSettings(
+                    source = DonationSourceKind.StreamElements,
+                    streamElementsMinimumCents = 100,
+                    streamElementsCurrency = "EUR",
+                ),
+            ),
+        )
+        return InMemorySecretStore().apply {
+            put(SecretKeys.SPOTIFY_REFRESH_TOKEN, "s1")
+            put(SecretKeys.STREAMELEMENTS_JWT, "h.${Base64.getUrlEncoder().encodeToString("""{"channel":"c1"}""".toByteArray())}.s")
+        }
+    }
+
+    @Test
+    fun tipsReceivedJustBeforeQuitAreQueuedAndLogged() {
+        val services = Services()
+        val slowSpotify = CompletableDeferred<Unit>().also { services.trackHold = it }
+        quitOnTheUiThread(services, streamElementsWithoutTwitch()) { graph ->
+            await("StreamElements connected") { graph.donationSources.health.value.status == DonationStatus.Connected }
+            services.astro.tip("t1", TRACK_A)
+            services.astro.tip("t2", TRACK_B) // waits behind the first one
+            await("the first tip's lookup") { services.trackLookups.get() == 1 }
+            launch(Dispatchers.Default) {
+                delay(QUIET_MS) // Quit blocks the UI thread by now
+                slowSpotify.complete(Unit)
+            }
+        }
+        val queue = JsonFileStore(AppPaths(dir).queueFile, PersistedPlayback.serializer()) { PersistedPlayback() }.read().queue
+        assertEquals(listOf("se-t1", "se-t2"), queue.items.map { it.id })
+        val queued = runBlocking { savedLog() }.filterIsInstance<LogRecord.RequestStep>().filter { it.step is LogStep.Queued }
+        assertEquals(listOf("se-t1", "se-t2"), queued.map { it.rowId })
     }
 
     /** The Log would say the source was changed, or its connection restored, while the outage goes on. */
@@ -930,6 +971,25 @@ class AppGraphTest {
         fun push(text: String) = check(channel.trySend(text).isSuccess) { "the socket is closed" }
     }
 
+    /** StreamElements' gateway: it takes the subscription at once. */
+    private class FakeAstro : AstroConnector {
+        private val incoming = Channel<String>(Channel.UNLIMITED)
+
+        override suspend fun connect(url: String): AstroSocket = object : AstroSocket {
+            override val incoming: ReceiveChannel<String> get() = this@FakeAstro.incoming
+            override suspend fun send(text: String) { this@FakeAstro.incoming.trySend("""{"type":"response"}""") }
+            override suspend fun close() {}
+        }.also { incoming.trySend("""{"type":"welcome"}""") }
+
+        fun tip(id: String, track: String, euros: String = "5") {
+            incoming.trySend(
+                """{"type":"message","topic":"channel.tips","data":{"_id":"$id","approved":"allowed","status":"success",""" +
+                    """"donation":{"user":{"username":"Jan"},"message":"https://open.spotify.com/track/$track",""" +
+                    """"amount":$euros,"currency":"EUR"}}}""",
+            )
+        }
+    }
+
     /** Every connection is welcomed at once, unless Twitch [refuses]. */
     private class FakeConnector : EventSubConnector {
         val sockets = CopyOnWriteArrayList<FakeSocket>()
@@ -950,6 +1010,7 @@ class AppGraphTest {
         data class Sent(val message: String, val replyTo: String?, val senderId: String? = null, val authorization: String? = null)
 
         val connector = FakeConnector()
+        val astro = FakeAstro()
         val sends = CopyOnWriteArrayList<Sent>()
         val calls = CopyOnWriteArrayList<String>()
         val trackLookups = AtomicInteger()

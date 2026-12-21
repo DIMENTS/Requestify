@@ -2,6 +2,8 @@ package nl.diments.requestify.core.donations.streamelements
 
 import java.nio.file.Path
 import java.time.Instant
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
@@ -14,16 +16,24 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -129,7 +139,12 @@ class StreamElementsSourceTest {
     private fun TestScope.start(store: DonationCursorStore = cursors()): Run {
         val feed = FakeFeed()
         val sink = Sink()
-        val source = StreamElementsSource(feed, sink::handle, store, backgroundScope, clock = { now() }, ignore = { d, reason -> sink.ignored += d.id to reason })
+        val source = StreamElementsSource(
+            feed, sink::handle, store, backgroundScope,
+            clock = { now() },
+            ignore = { d, reason -> sink.ignored += d.id to reason },
+            handling = StandardTestDispatcher(testScheduler),
+        )
         val gaps = mutableListOf<LogRecord.GapNoticed>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { source.gaps.collect { gaps += it } }
         source.start()
@@ -296,6 +311,30 @@ class StreamElementsSourceTest {
         runCurrent()
         assertEquals(listOf("se-t1", "se-t2", "se-t3"), r.sink.kept.map { it.id })
         assertTrue(handled.isCompleted)
+    }
+
+    /** Quit blocks the UI thread, the app scope's only one, until the tips are handled. */
+    @Test
+    fun tipsAreHandledWhileTheAppsOwnThreadWaitsForThem() = runBlocking {
+        val ui = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + ui)
+        val feed = FakeFeed()
+        val handled = CopyOnWriteArrayList<String>()
+        val source = StreamElementsSource(feed, { delay(100); handled += it.id }, cursors(), scope, System::currentTimeMillis)
+        try {
+            val inTime = withContext(ui) {
+                source.start()
+                feed.tips.emit(tip("t1"))
+                feed.tips.emit(tip("t2"))
+                source.stop()
+                runBlocking { withTimeoutOrNull(3_000) { source.awaitHandled() } }
+            }
+            assertEquals(listOf("se-t1", "se-t2"), handled.toList())
+            assertTrue(inTime != null, "and it does not wait any longer")
+        } finally {
+            scope.cancel()
+            ui.close()
+        }
     }
 
     @Test

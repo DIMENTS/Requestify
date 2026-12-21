@@ -1,6 +1,7 @@
 package nl.diments.requestify.core.donations.streamelements
 
 import java.time.Instant
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +50,8 @@ class StreamElementsSource(
     private val clock: () -> Long,
     /** A tip StreamElements rejected (moderation) or failed: no request, but the Log hears of it. */
     private val ignore: suspend (Donation, IgnoredReason) -> Unit = { _, _ -> },
+    /** Where tips are handled: not on the UI thread, which Quit blocks while it waits for them ([awaitHandled]). */
+    private val handling: CoroutineDispatcher = Dispatchers.Default,
 ) : DonationSource {
     private val lock = Any()
     private var job: Job? = null
@@ -85,7 +88,7 @@ class StreamElementsSource(
             firstConnectedAt = null
             savedRead = false
             lastBeat = null
-            if (worker?.isActive != true) worker = scope.launch { handOver() }
+            if (worker?.isActive != true) worker = scope.launch(handling) { handOver() }
             job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 // Unconfined: a tip is in [received] before the feed goes on, so a stop() right after cannot drop it.
                 launch(Dispatchers.Unconfined) {

@@ -14,6 +14,7 @@ import kotlin.time.measureTime
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -405,5 +406,27 @@ class LogbookTest {
         val changes = log.rows.value.single().records.map { it as LogRecord.ConnectionChanged }
         assertEquals(listOf("HTTP 429", "QUOTA_EXCEEDED", null), changes.map { it.detail?.substringBefore(",") })
         assertEquals(LogConnectionState.Restored, changes.last().state)
+    }
+
+    /** At the exit: the last tips are in the Log, but not that everything stopped. */
+    @Test
+    fun finishingTakesInWhatWasReportedAndNothingAfterIt() = runTest {
+        val log = logbook()
+        connections.tryEmit(LogService.DonoLink to ConnectionSnapshot.Down)
+        intake.tryEmit(IntakeRecord(incoming("a"), IntakeOutcome.Accepted(request("a"), 1, 0), 0))
+        val finished = backgroundScope.launch { log.finish() }
+        runCurrent()
+        assertTrue(finished.isCompleted)
+        connections.tryEmit(LogService.DonoLink to ConnectionSnapshot.Up)
+        runCurrent()
+
+        val saved = store().readAll()
+        assertEquals(listOf(LogStep.Queued(1)), saved.filterIsInstance<LogRecord.RequestStep>().map { it.step }.filterIsInstance<LogStep.Queued>())
+        assertEquals(listOf(LogConnectionState.Lost), saved.filterIsInstance<LogRecord.ConnectionChanged>().map { it.state })
+    }
+
+    @Test
+    fun finishingALogThatNeverStartedReturnsAtOnce() = runTest {
+        Logbook(store(), backgroundScope, clock = { testScheduler.currentTime }, LogInputs()).finish()
     }
 }

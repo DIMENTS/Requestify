@@ -1,5 +1,6 @@
 package nl.diments.requestify.core.log
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -8,6 +9,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,7 +61,8 @@ data class LogInputs(
 /**
  * The Log as the app keeps it: it follows what the app already reports ([inputs]) and turns it into [LogRecord]s,
  * written by [store] and folded into [rows] on [folding]. Events are handled one at a time, in the order they came,
- * after the saved records are read, so a request that came in before a restart keeps its one row.
+ * after the saved records are read, so a request that came in before a restart keeps its one row. [scope] has to run one
+ * coroutine at a time.
  */
 class Logbook(
     private val store: LogStore,
@@ -91,6 +94,9 @@ class Logbook(
     /** Why the Log cannot save right now; null while it can. */
     val writeError: StateFlow<String?> = store.writeError
 
+    /** [finish] asks through this, behind everything the other inputs reported. */
+    private val finishing = MutableSharedFlow<CaughtUp>(extraBufferCapacity = Int.MAX_VALUE)
+
     private var job: Job? = null
 
     fun start() {
@@ -108,6 +114,7 @@ class Logbook(
             launch(start = CoroutineStart.UNDISPATCHED) { inputs.saves.collect { inbox.trySend(SavesChange(it)) } }
             launch(start = CoroutineStart.UNDISPATCHED) { inputs.updates.collect { inbox.trySend(it) } }
             launch(start = CoroutineStart.UNDISPATCHED) { inputs.reports.collect { inbox.trySend(it) } }
+            launch(start = CoroutineStart.UNDISPATCHED) { finishing.collect { inbox.trySend(it) } }
             inputs.previousRun?.let { run ->
                 inbox.trySend(LogRecord.AppStopped("app:${run.lastAliveEpochMs}", clock(), run.lastAliveEpochMs, run.crashLine, run.restarted))
             }
@@ -154,6 +161,23 @@ class Logbook(
         }
     }
 
+    /**
+     * For the exit: [stop]s once everything reported until now is in the Log. What stopping the rest of the app then
+     * changes is no news. Bound it with a timeout; [scope] must have a thread that is free meanwhile.
+     */
+    suspend fun finish() {
+        if (synchronized(lock) { job?.isActive } == true) {
+            val caughtUp = CaughtUp()
+            finishing.tryEmit(caughtUp)
+            caughtUp.done.await()
+        }
+        stop()
+    }
+
+    private class CaughtUp {
+        val done = CompletableDeferred<Unit>()
+    }
+
     private data class ConnectionChange(val service: LogService, val snapshot: ConnectionSnapshot)
 
     private data class SavesChange(val problems: List<SaveProblem>)
@@ -174,6 +198,7 @@ class Logbook(
             is LogRecord.GapNoticed -> add(event)
             is LogRecord.AppStopped -> add(event)
             is UpdateEvent -> onUpdate(event)
+            is CaughtUp -> event.done.complete(Unit)
         }
     }
 
