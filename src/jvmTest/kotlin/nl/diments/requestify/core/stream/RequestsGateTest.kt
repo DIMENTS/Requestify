@@ -44,6 +44,9 @@ class RequestsGateTest {
     /** How often the end-of-stream clear ran, across every gate of the test. */
     private var cleared = 0
 
+    /** How long the PC slept: the clock went on, the timers did not. */
+    private var slept = 0L
+
     /** Every dispatch of the gates' background saves. */
     private var ioDispatches = 0
 
@@ -56,7 +59,7 @@ class RequestsGateTest {
         file = JsonFileStore(dir.resolve("stream.json"), StreamState.serializer(), retryDelaysMs = emptyList()) { StreamState() },
         twitchConnected = twitch,
         scope = scope,
-        clock = { testScheduler.currentTime },
+        clock = { testScheduler.currentTime + slept },
         onStreamEnded = { cleared++ },
         sessionConnected = session,
         context = SaveContext(scope, { testScheduler.currentTime }, countingIo(StandardTestDispatcher(testScheduler))),
@@ -712,5 +715,126 @@ class RequestsGateTest {
         runCurrent()
 
         assertNull(gate().loadedLastSeenLiveMs, "saved offline: no live moment to report")
+    }
+
+    // The PC slept with Requestify running: the clock jumps, nothing else happens.
+
+    private val night = 15 * 60 * minute
+
+    @Test
+    fun aStreamAfterASleepLongerThanTheGraceIsANewOne() = runTest {
+        val gate = gate()
+        val events = eventsOf(gate)
+        gate.onLive(true)
+        gate.toggle() // closed by hand yesterday
+        gate.onLive(false)
+        slept = night
+
+        gate.onLive(true)
+        runCurrent()
+        assertEquals(1, cleared, "yesterday's stream ended")
+        assertTrue(gate.open.value, "and its manual close with it")
+        assertFalse(gate.status.value.manual)
+        assertEquals(listOf(GateEvent.StreamEnded(night), GateEvent.WentLive(night, byRead = false)), events.takeLast(2))
+    }
+
+    @Test
+    fun aManualOpenAfterTheStreamEndsAtTheNextOneAlsoAfterASleep() = runTest {
+        val gate = gate()
+        gate.onLive(true)
+        gate.onLive(false)
+        gate.toggle() // a listening party
+        slept = night
+
+        gate.onLive(true)
+        runCurrent()
+        assertEquals(0, cleared, "going live cancels the clear it postponed")
+        assertTrue(gate.open.value)
+        assertFalse(gate.status.value.manual)
+        assertFalse(gate.status.value.clearPostponed)
+    }
+
+    @Test
+    fun theGraceEndsWithinAMinuteAfterASleep() = runTest {
+        val gate = gate()
+        gate.onLive(true)
+        gate.onLive(false)
+        wait(minute / 2)
+        slept = night
+        wait(minute)
+        assertEquals(1, cleared)
+        assertNull(gate.status.value.clearAtEpochMs)
+    }
+
+    @Test
+    fun aStreamThatEndedWhileThePcSleptEndsAtOnce() = runTest {
+        val gate = gate()
+        gate.onLive(true)
+        wait(minute)
+        slept = night
+        wait(minute) // the heartbeat runs before Twitch is asked
+        assertEquals(minute, saved().lastSeenLiveMs, "nobody saw the stream live since")
+
+        gate.onLive(false, read = true)
+        runCurrent()
+        assertEquals(1, cleared)
+        assertNull(gate.status.value.clearAtEpochMs, "no new grace")
+    }
+
+    @Test
+    fun aNewStreamAfterASleepEndsTheOldOne() = runTest {
+        val gate = gate()
+        gate.onLive(true, read = true, startedAtMs = 0)
+        gate.toggle()
+        wait(minute)
+        slept = night
+
+        gate.onLive(true, read = true, startedAtMs = night)
+        runCurrent()
+        assertEquals(1, cleared)
+        assertTrue(gate.open.value, "the manual close was yesterday's")
+    }
+
+    @Test
+    fun aStreamThatWentOnWhileThePcSleptCarriesOn() = runTest {
+        val gate = gate()
+        val events = eventsOf(gate)
+        gate.onLive(true, read = true, startedAtMs = 0)
+        gate.toggle()
+        wait(minute)
+        slept = night
+
+        gate.onLive(true, read = true, startedAtMs = 0)
+        runCurrent()
+        assertEquals(0, cleared)
+        assertFalse(gate.open.value, "closed by hand, in this stream")
+        assertEquals(2, events.size, "live once, closed once: $events")
+        wait(minute)
+        assertEquals(night + 2 * minute, saved().lastSeenLiveMs, "the heartbeat goes on")
+    }
+
+    @Test
+    fun aDropDuringAShortTwitchOutageIsStillTheSameStream() = runTest {
+        var connected = true
+        val gate = gate(session = { connected })
+        gate.onLive(true, read = true, startedAtMs = 0)
+        connected = false
+        wait(grace - 1)
+        gate.onLive(true, read = true, startedAtMs = 5 * minute)
+        runCurrent()
+        assertEquals(0, cleared)
+    }
+
+    @Test
+    fun stoppingWhileTheSessionIsDownKeepsTheLastTimeItWasSeenLive() = runTest {
+        var connected = true
+        val gate = gate(session = { connected })
+        gate.onLive(true)
+        wait(minute)
+        connected = false
+        wait(3 * minute)
+        gate.stop()
+        runCurrent()
+        assertEquals(minute, saved().lastSeenLiveMs, "Bits since then may be missed")
     }
 }

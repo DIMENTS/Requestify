@@ -72,7 +72,7 @@ class StreamWatcherTest {
             clock = { scope.currentTime },
             onStreamEnded = { cleared++ },
             context = inCallerSaveContext(),
-        )
+        ).also { it.start() } // as in the app: its heartbeat remembers the stream was seen live
 
         private val api = TwitchApi(
             http = HttpClient(

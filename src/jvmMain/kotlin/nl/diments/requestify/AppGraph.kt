@@ -118,6 +118,7 @@ import nl.diments.requestify.core.twitch.chat.ChatReplySender
 import nl.diments.requestify.core.twitch.chat.TwitchChat
 import nl.diments.requestify.core.twitch.eventsub.EventSubClient
 import nl.diments.requestify.core.twitch.eventsub.EventSubConnector
+import nl.diments.requestify.core.twitch.eventsub.EventSubState
 import nl.diments.requestify.core.twitch.eventsub.KtorEventSubConnector
 import nl.diments.requestify.core.twitch.points.ChannelPointsSource
 import nl.diments.requestify.core.twitch.points.OutboxEntry
@@ -212,7 +213,7 @@ class AppGraph(
         clock = System::currentTimeMillis,
         onStreamEnded = { controller.removeMatching(RemoveReason.StreamEnded) { it.filter(Request::isFreeViewerRequest) } },
         context = saveContext,
-        sessionConnected = { twitchSession.connected.value },
+        sessionConnected = { eventSub.state.value == EventSubState.Connected },
     )
 
     /** The window is on screen (not hidden in the tray or minimized). */
@@ -608,10 +609,11 @@ class AppGraph(
     }
 
     /**
-     * Stops everything [start] started, in reverse. A queue save still in flight when the app exits right after can be
+     * Stops everything [start] started, in reverse but for the gate. A queue save still in flight when the app exits right after can be
      * cut off; the atomic write then keeps the previous file, so at most the last change is lost.
      */
     fun stop() {
+        gate.stop() // while Twitch is still connected: remembers that the stream was live until now, for the next start
         twitchBot.stop()
         twitchSession.stop()
         stopFollowingTwitchSession()
@@ -619,7 +621,6 @@ class AppGraph(
         donationHandler.stop()
         loginFollower?.cancel()
         controller.stop()
-        gate.stop() // remembers that the stream was live until now, for the next start
         channelPoints.stopLifecycle() // a change the controller still saves is settled too
         bitsGaps.stop()
         logbook.stop() // last: everything above is in the Log (its store writes what is left in stopGracefully)

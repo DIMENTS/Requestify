@@ -567,6 +567,24 @@ class AppGraphTest {
         assertTrue((saved.lastSeenLiveMs ?: 0) >= stoppedAt, "saved ${saved.lastSeenLiveMs}, stopped at $stoppedAt")
     }
 
+    @Test
+    fun aQuitWhileTwitchIsGoneKeepsWhenTheStreamWasLastSeenLive() = runBlocking {
+        val services = Services()
+        var lostAt = 0L
+        withGraph(services, loggedInToBoth()) { graph ->
+            awaitTwitch(graph, services, sockets = 1)
+            await("requests open: Twitch says the stream is live") { graph.gate.open.value }
+            services.connector.refuses = true
+            services.lastSocket.close()
+            await("the connection lost") { graph.eventSub.state.value is EventSubState.Disconnected }
+            lostAt = System.currentTimeMillis()
+            delay(QUIET_MS) // Bits given now are missed
+        }
+        val saved = JsonFileStore(AppPaths(dir).streamFile, StreamState.serializer()) { StreamState() }.read()
+        assertTrue(saved.live)
+        assertTrue(saved.lastSeenLiveMs!! <= lostAt, "saved ${saved.lastSeenLiveMs}, lost at $lostAt")
+    }
+
     /** Saves a queue holding one request of Requestify's own reward (redemption `red-1`). */
     private fun queueRedemption() {
         val request = Request(
@@ -677,12 +695,13 @@ class AppGraphTest {
         fun push(text: String) = check(channel.trySend(text).isSuccess) { "the socket is closed" }
     }
 
-    /** Every connection is welcomed at once. */
+    /** Every connection is welcomed at once, unless Twitch [refuses]. */
     private class FakeConnector : EventSubConnector {
         val sockets = CopyOnWriteArrayList<FakeSocket>()
+        @Volatile var refuses = false
 
         override suspend fun connect(url: String): EventSubSocket =
-            FakeSocket().also {
+            if (refuses) throw java.io.IOException("down") else FakeSocket().also {
                 it.push(welcome("S${sockets.size + 1}"))
                 sockets += it
             }

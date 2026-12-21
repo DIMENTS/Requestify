@@ -33,8 +33,8 @@ data class StreamState(
     /** The plain switch used without a Twitch login. */
     val openWithoutTwitch: Boolean = true,
     /**
-     * When the app last saw the stream live: at every live answer from Twitch, every minute while live, and when the
-     * app stops. After the app was closed while live, the stream counts as offline since then at the latest.
+     * When the app last saw the stream live: at every live answer from Twitch, and while Twitch's events arrive also
+     * every minute and when the app stops. After the app was closed while live, the stream counts as offline since then at the latest.
      */
     val lastSeenLiveMs: Long? = null,
     /** When the stream the gate follows started (Helix's `started_at`, or when it went live): a restart can tell a new one. */
@@ -83,7 +83,8 @@ sealed interface GateEvent {
  * A stream that was live when the app closed is not trusted at the next start: requests stay closed until Twitch
  * says it is live again (a toggle by hand still opens them). When Twitch reads it offline instead, it went offline
  * at the latest when the app last saw it live ([StreamState.lastSeenLiveMs]), so a restart long after the stream
- * ended ends it at once, and a quick restart carries on with the grace where it was.
+ * ended ends it at once, and a quick restart carries on with the grace where it was. The same goes for a stream not
+ * seen live for longer than the grace while the app ran on (the PC slept), except that requests stay as they are.
  *
  * Every change is saved before it applies. A stream event applies even when it cannot be saved, so a failed save
  * never leaves requests open while offline; the file catches up at the next change or [start]. A toggle that
@@ -96,7 +97,7 @@ class RequestsGate(
     private val clock: () -> Long,
     private val onStreamEnded: suspend () -> Unit,
     context: SaveContext,
-    /** Whether the Twitch session is connected now: only then does the heartbeat know the stream is still live. */
+    /** Whether Twitch's events arrive now: only then does the heartbeat know the stream is still live. */
     private val sessionConnected: () -> Boolean = { twitchConnected.value },
     private val graceMs: Long = 600_000,
     private val heartbeatMs: Long = 60_000,
@@ -195,9 +196,9 @@ class RequestsGate(
         change(event = true) { it }
     }
 
-    /** The app stops: remembers that the stream was live until now, and stops the heartbeat. */
+    /** The app stops: remembers that the stream was live until now, if it can know that, and stops the heartbeat. */
     fun stop() {
-        change(event = true) { s -> if (s.live && heard) s.copy(lastSeenLiveMs = clock()) else s }
+        seenLive()
         synchronized(lock) {
             running = false
             syncHeartbeat()
@@ -214,24 +215,31 @@ class RequestsGate(
         val happened = mutableListOf<GateEvent>()
         change(event = true) { s ->
             val now = clock()
-            // A saved "live" not confirmed in this run: Twitch's read can only say it is offline now, not since when.
-            val leftover = s.live && !heard
+            // A saved "live" not confirmed in this run, or one not seen for long: Twitch's read can only say it is
+            // offline now, not since when.
+            val unconfirmed = s.live && !heard
+            val leftover = unconfirmed || s.unseenForLong(now)
             heard = true
             happened.clear() // [change] runs this once; cleared anyway so a list is never reported twice
             val savedStart = s.streamStartedAtEpochMs
-            // The saved stream is not the one live now (it started later): that one ended while the app was closed.
+            // The saved stream is not the one live now (it started later): that one ended while nobody looked.
             val newStream = leftover && live && startedAtMs != null && savedStart != null && startedAtMs > savedStart + SAME_STREAM_MS
+            // The grace ran out while its timer slept with the PC.
+            val overdue = live && s.offlineSinceMs != null && now - s.offlineSinceMs >= graceMs
             when {
-                newStream -> {
+                newStream || overdue -> {
                     val (afterEnd, clearOld) = ended(s.copy(live = false))
                     clear = clearOld
                     endedFirst = true
                     happened += GateEvent.WentLive(now, read)
-                    afterEnd.copy(live = true, offlineSinceMs = null, clearPostponed = false, lastSeenLiveMs = now, streamStartedAtEpochMs = startedAtMs)
+                    afterEnd.copy(
+                        live = true, override = null, overrideAfterStream = false, clearPostponed = false, lastSeenLiveMs = now,
+                        streamStartedAtEpochMs = startedAtMs ?: now,
+                    )
                 }
                 // Helix's started_at for the stream heard in this run is the truth (after a drop it is the reconnect).
                 live && s.live -> s.copy(lastSeenLiveMs = now, streamStartedAtEpochMs = (if (!leftover) startedAtMs else null) ?: savedStart ?: startedAtMs ?: now)
-                    .also { if (leftover) happened += GateEvent.WentLive(now, read) }
+                    .also { if (unconfirmed) happened += GateEvent.WentLive(now, read) }
                 // A drop: as if nothing happened. An open made during it now belongs to the stream it returns to.
                 live && s.offlineSinceMs != null -> s.copy(
                     live = true, offlineSinceMs = null, overrideAfterStream = false, clearPostponed = false, lastSeenLiveMs = now,
@@ -246,7 +254,7 @@ class RequestsGate(
                     happened += GateEvent.WentOffline(now)
                     val since = if (leftover && read) minOf(now, s.lastSeenLiveMs ?: now) else now
                     val offline = s.copy(live = false, offlineSinceMs = since)
-                    // Offline since longer than the grace: the stream ended while the app was closed.
+                    // Offline since longer than the grace: the stream ended while nobody looked.
                     if (since + graceMs > now) offline else ended(offline).also { clear = it.second }.first
                 }
             }
@@ -345,7 +353,10 @@ class RequestsGate(
     }
 
 
-    /** Runs a timer for the grace in the state, if any. Caller holds [lock]. */
+    /**
+     * Runs a timer for the grace in the state, if any. It looks at the clock, as a timer can sleep with the PC. Caller
+     * holds [lock].
+     */
     private fun syncTimer() {
         val since = state.value.offlineSinceMs
         if (since == timerFor) return
@@ -353,7 +364,11 @@ class RequestsGate(
         timerFor = since
         timer = since?.let {
             scope.launch {
-                delay(since + graceMs - clock())
+                while (true) {
+                    val left = since + graceMs - clock()
+                    if (left <= 0) break
+                    delay(minOf(left, TIMER_STRETCH_MS))
+                }
                 endGrace(since)
             }
         }
@@ -373,11 +388,26 @@ class RequestsGate(
             scope.launch {
                 while (true) {
                     delay(heartbeatMs)
-                    if (sessionConnected()) change(event = true) { s -> if (s.live && heard) s.copy(lastSeenLiveMs = clock()) else s }
+                    seenLive()
                 }
             }
         }
     }
+
+    /**
+     * Remembers that the stream is live now: only while Twitch would have said otherwise ([sessionConnected]), and not
+     * when it was not seen for long (after a sleep the connection still looks fine; Twitch's next answer tells).
+     */
+    private fun seenLive() {
+        if (!sessionConnected()) return
+        change(event = true) { s ->
+            val now = clock()
+            if (s.live && heard && !s.unseenForLong(now)) s.copy(lastSeenLiveMs = now) else s
+        }
+    }
+
+    /** Live, but last seen so for longer ago than the grace: whether it still is, or ended, only Twitch can tell. */
+    private fun StreamState.unseenForLong(now: Long): Boolean = live && lastSeenLiveMs != null && now - lastSeenLiveMs >= graceMs
 
     /** Caller holds [lock]. */
     private fun publish() {
@@ -411,3 +441,6 @@ class RequestsGate(
 
 /** Helix's `started_at` and the moment the app saw `stream.online` differ by seconds: within this, the same stream. */
 private const val SAME_STREAM_MS = 120_000L
+
+/** The longest the grace's timer waits without looking at the clock. */
+private const val TIMER_STRETCH_MS = 60_000L
