@@ -217,6 +217,7 @@ class Logbook(
         val refund = result.status == RedemptionStatus.CANCELED
         val step = when (result) {
             is OutboxResult.Sent -> if (refund) LogStep.Refunded else LogStep.Fulfilled
+            is OutboxResult.SettledElsewhere -> LogStep.SettledElsewhere
             is OutboxResult.Retrying -> if (refund) LogStep.RefundPending(result.tries) else return
             is OutboxResult.GaveUp -> if (refund) LogStep.RefundGaveUp else return
         }

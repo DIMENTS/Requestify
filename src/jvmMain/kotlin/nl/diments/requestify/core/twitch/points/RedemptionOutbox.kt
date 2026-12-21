@@ -41,8 +41,14 @@ sealed interface OutboxResult {
     val redemptionId: String
     val status: RedemptionStatus
 
-    /** Twitch has it (or had it settled already). */
+    /** Twitch has it (or had it settled already: a try whose answer was lost, or a fulfil that no longer matters). */
     data class Sent(override val redemptionId: String, override val status: RedemptionStatus) : OutboxResult
+
+    /**
+     * Not a refund by Requestify: at the first try Twitch had no such redemption waiting any more. It was settled in the
+     * dashboard, one way or the other, or its reward was deleted. Dropped.
+     */
+    data class SettledElsewhere(override val redemptionId: String, override val status: RedemptionStatus) : OutboxResult
 
     /** This try failed; it is tried again ([tries] failed so far). */
     data class Retrying(override val redemptionId: String, override val status: RedemptionStatus, val tries: Int) : OutboxResult
@@ -232,7 +238,13 @@ class RedemptionOutbox(
 
     /** The Log's view of an answer; null for one that only waits (logged out, rate limited). */
     private fun reportOf(head: OutboxEntry, result: TwitchResult<Unit>): OutboxResult? = when (result) {
-        is TwitchResult.Ok, TwitchResult.NotFound -> OutboxResult.Sent(head.redemptionId, head.status)
+        is TwitchResult.Ok -> OutboxResult.Sent(head.redemptionId, head.status)
+        TwitchResult.NotFound ->
+            if (head.status == RedemptionStatus.CANCELED && head.tries == 0) {
+                OutboxResult.SettledElsewhere(head.redemptionId, head.status)
+            } else {
+                OutboxResult.Sent(head.redemptionId, head.status)
+            }
         is TwitchResult.Forbidden -> OutboxResult.GaveUp(head.redemptionId, head.status)
         is TwitchResult.BadRequest, is TwitchResult.Failed, TwitchResult.LoginNeeded ->
             OutboxResult.Retrying(head.redemptionId, head.status, head.tries + 1)

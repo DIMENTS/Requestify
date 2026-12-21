@@ -434,6 +434,7 @@
     <string name="log_step_removed_blacklisted">Verwijderd: op de blacklist</string>
     <string name="log_step_refund_pending">Terugbetaling loopt</string>
     <string name="log_step_refunded">Punten terugbetaald</string>
+    <string name="log_step_settled_elsewhere">Al afgehandeld op Twitch</string>
     <string name="log_step_refund_gave_up">Terugbetaling mislukt</string>
     <string name="log_step_fulfilled">Inwisseling afgerond</string>
     <string name="log_conn_lost">Verbinding verbroken</string>

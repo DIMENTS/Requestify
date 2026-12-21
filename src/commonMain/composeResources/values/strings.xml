@@ -434,6 +434,7 @@
     <string name="log_step_removed_blacklisted">Removed: on the blacklist</string>
     <string name="log_step_refund_pending">Refund pending</string>
     <string name="log_step_refunded">Points refunded</string>
+    <string name="log_step_settled_elsewhere">Already settled on Twitch</string>
     <string name="log_step_refund_gave_up">Refund failed</string>
     <string name="log_step_fulfilled">Redemption completed</string>
     <string name="log_conn_lost">Connection lost</string>

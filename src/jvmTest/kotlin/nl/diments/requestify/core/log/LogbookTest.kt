@@ -147,6 +147,18 @@ class LogbookTest {
     }
 
     @Test
+    fun aRedemptionTwitchHadSettledAlreadyIsNotCalledRefunded() = runTest {
+        val log = logbook()
+        val ref = ChannelPointsRef("rw1", "red1", managed = true).format()
+        emit(IntakeOutcome.Accepted(request("cp1", ref), 1, 0), "cp1", sourceRef = ref)
+        requests.tryEmit(RequestEvent.Removed(request("cp1", ref), RemoveReason.Streamer))
+        refunds.tryEmit(OutboxResult.SettledElsewhere("red1", RedemptionStatus.CANCELED))
+        runCurrent()
+        assertEquals(LogStep.SettledElsewhere, log.row("cp1").latestStep)
+        assertFalse(log.row("cp1").isProblem, "the points may well be back")
+    }
+
+    @Test
     fun switchingAwayClosesTheOutageRow() = runTest {
         val log = logbook()
         connections.tryEmit(LogService.DonoLink to ConnectionSnapshot.Down)

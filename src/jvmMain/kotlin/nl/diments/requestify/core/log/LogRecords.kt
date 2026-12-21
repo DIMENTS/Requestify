@@ -128,6 +128,10 @@ sealed interface LogStep {
     @Serializable @SerialName("refunded")
     data object Refunded : LogStep
 
+    /** The refund was not needed or not possible any more: Twitch had the redemption settled already, or its reward is gone. */
+    @Serializable @SerialName("settled_elsewhere")
+    data object SettledElsewhere : LogStep
+
     @Serializable @SerialName("refund_gave_up")
     data object RefundGaveUp : LogStep
 

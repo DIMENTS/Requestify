@@ -185,6 +185,7 @@ class SavedFormatCompatTest {
             LogStep.Removed(RemoveReason.WrongSong) to "removed",
             LogStep.RefundPending(1) to "refund_pending",
             LogStep.Refunded to "refunded",
+            LogStep.SettledElsewhere to "settled_elsewhere",
             LogStep.RefundGaveUp to "refund_gave_up",
             LogStep.Fulfilled to "fulfilled",
             LogStep.Resolved(track("t1", "Song", listOf("A"), 1)) to "track",

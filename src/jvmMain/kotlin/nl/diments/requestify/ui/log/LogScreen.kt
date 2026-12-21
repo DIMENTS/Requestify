@@ -114,6 +114,7 @@ import nl.diments.requestify.resources.log_step_removed_mod
 import nl.diments.requestify.resources.log_step_removed_stream_ended
 import nl.diments.requestify.resources.log_step_removed_streamer
 import nl.diments.requestify.resources.log_step_removed_wrong_song
+import nl.diments.requestify.resources.log_step_settled_elsewhere
 import nl.diments.requestify.resources.log_step_track
 import nl.diments.requestify.resources.log_stream
 import nl.diments.requestify.resources.log_stream_closed
@@ -382,6 +383,7 @@ private fun LogStep.text(): String = when (this) {
     )
     is LogStep.RefundPending -> stringResource(Res.string.log_step_refund_pending)
     LogStep.Refunded -> stringResource(Res.string.log_step_refunded)
+    LogStep.SettledElsewhere -> stringResource(Res.string.log_step_settled_elsewhere)
     LogStep.RefundGaveUp -> stringResource(Res.string.log_step_refund_gave_up)
     LogStep.Fulfilled -> stringResource(Res.string.log_step_fulfilled)
     is LogStep.Resolved -> stringResource(Res.string.log_step_track, track.name)

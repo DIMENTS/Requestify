@@ -402,12 +402,24 @@ class RedemptionOutboxTest {
         helix.patchStatuses += 403 // not this app's reward
         outbox.enqueue("rw1", "red2", CANCELED)
         awaitUntil("refused") { results.size == 3 }
+        helix.patchStatuses += 404 // settled in the dashboard, or the reward was deleted
+        outbox.enqueue("rw1", "red3", CANCELED)
+        awaitUntil("gone") { results.size == 4 }
+        helix.patchStatuses += 500
+        helix.patchStatuses += 404 // the first try reached Twitch after all
+        outbox.enqueue("rw1", "red4", CANCELED)
+        awaitUntil("the failed try") { results.size == 5 }
+        advanceTimeBy(5_000)
+        awaitUntil("done") { results.size == 6 }
 
         assertEquals(
             listOf<OutboxResult>(
                 OutboxResult.Retrying("red1", CANCELED, tries = 1),
                 OutboxResult.Sent("red1", CANCELED),
                 OutboxResult.GaveUp("red2", CANCELED),
+                OutboxResult.SettledElsewhere("red3", CANCELED),
+                OutboxResult.Retrying("red4", CANCELED, tries = 1),
+                OutboxResult.Sent("red4", CANCELED),
             ),
             results.toList(),
         )
