@@ -23,13 +23,20 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 const val OVERLAY_PORT = 43822
 
-/** The most pages that can be open at once: OBS, the preview, and room for scenes with a source of their own. */
+/**
+ * The most pages that can listen at once. Only a page on screen does (`overlay.js`), so there can be more scenes with a
+ * source of their own; a browser never has more than six connections to one server. The rest is for the preview, and for
+ * pages that just went off screen and are not missed yet.
+ */
 const val OVERLAY_MAX_PAGES = 8
 
-/** How often an open page hears something when nothing changes: only then is a page that went away noticed. */
-private const val KEEP_ALIVE_MS = 10_000L
+/**
+ * How often a listening page hears something when nothing changes: only then is a page that went away noticed. Soon, as
+ * every change of scene can end one page and start another.
+ */
+private const val KEEP_ALIVE_MS = 2_000L
 
-/** Room for the page's own files beside [OVERLAY_MAX_PAGES] open pages. */
+/** Room for the page's own files beside [OVERLAY_MAX_PAGES] listening pages. */
 private const val SHORT_REQUESTS = 8
 
 /**
@@ -47,8 +54,8 @@ private const val CONTENT_SECURITY_POLICY =
  * keeps out a web page whose own domain points here (DNS rebinding), `Sec-Fetch-Site` one that loads it from another
  * site. No CORS header, so no other site can read an answer.
  *
- * Every open page keeps one thread of a small pool of daemon threads busy; beyond [maxPages] a page is refused (it tries
- * again by itself), and beyond the pool a connection is simply closed.
+ * Every listening page keeps one thread of a small pool of daemon threads busy; beyond [maxPages] a page is refused (it
+ * tries again by itself), and beyond the pool a connection is simply closed.
  */
 class OverlayServer(
     /** What the page shows, as JSON. */

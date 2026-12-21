@@ -489,11 +489,11 @@ function exit() {
 
 // ------------------------------------------------------------------------------------------------------- Connection
 
-let version = null, goneTimer = 0;
+let events = null, version = null, goneTimer = 0, connectTimer = 0;
 
 /** Listens to Requestify; the browser connects again by itself, but not after an answer that is no stream. */
 function connect() {
-    const events = new EventSource(isPreview ? '/overlay/events?preview=1' : '/overlay/events');
+    events = new EventSource(isPreview ? '/overlay/events?preview=1' : '/overlay/events');
     events.addEventListener('page', (event) => {
         // Another version of this page after an update of Requestify: that one takes over.
         if (version && version !== event.data) location.reload();
@@ -507,8 +507,37 @@ function connect() {
     };
     events.onerror = () => {
         if (!goneTimer) goneTimer = setTimeout(() => { online = false; settle(); }, GONE_AFTER_MS);
-        if (events.readyState === EventSource.CLOSED) setTimeout(connect, RECONNECT_MS);
+        if (events.readyState === EventSource.CLOSED) connectTimer = setTimeout(connect, RECONNECT_MS);
     };
 }
 
-connect();
+/** Hears nothing more, so the card goes at once: a next connection starts with what plays then, not with an old song. */
+function disconnect() {
+    events.close();
+    events = null;
+    for (const timer of [goneTimer, connectTimer, settleTimer, turnTimer]) clearTimeout(timer);
+    goneTimer = 0;
+    online = false;
+    onScreen = false;
+    card.hidden = true;
+}
+
+/** What OBS says of this source: in some versions document.hidden stays false in a scene that is not on screen. */
+let sourceShows = true;
+let firstFrame = 0;
+
+/**
+ * Listens only while the page is on screen. A browser has six connections for all pages of one server together, and OBS
+ * keeps a page for every scene with a source of its own: a seventh would not even load. OBS says nothing to a page that
+ * starts in another scene, but draws no frames of it either, so the first frame is what the page waits for.
+ */
+function look() {
+    cancelAnimationFrame(firstFrame);
+    const visible = !document.hidden && sourceShows;
+    if (visible && !events) firstFrame = requestAnimationFrame(connect);
+    else if (!visible && events) disconnect();
+}
+
+document.addEventListener('visibilitychange', look);
+addEventListener('obsSourceVisibleChanged', (event) => { sourceShows = event.detail.visible; look(); });
+look();
