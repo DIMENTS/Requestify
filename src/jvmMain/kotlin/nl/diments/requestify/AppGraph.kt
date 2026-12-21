@@ -424,12 +424,11 @@ class AppGraph(
 
     private val logStore = LogStore(paths.logDir, scope, clock = System::currentTimeMillis)
 
-    /** Notices the times Bits could have been missed: EventSub down during the stream, or the app off. */
+    /** Notices the times Bits could have been missed: EventSub not connected during the stream, or the app off. */
     private val bitsGaps = BitsGapWatcher(
         eventSubState = eventSub.state,
         gateEvents = gate.events,
         loadedLastSeenLiveMs = gate.loadedLastSeenLiveMs,
-        appStartMs = System.currentTimeMillis(),
         scope = scope,
         clock = System::currentTimeMillis,
     )

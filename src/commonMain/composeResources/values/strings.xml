@@ -493,7 +493,7 @@
     <string name="log_stream_closed">Requests closed by hand</string>
     <string name="log_stream_ended">Stream ended · %1$d free requests cleared, %2$d refunded</string>
     <string name="log_gap">Possible missed %1$s between %2$s and %3$s</string>
-    <string name="log_gap_before">Possible missed %1$s before %2$s (Requestify was off)</string>
+    <string name="log_gap_before">Possible missed %1$s before %2$s (Requestify wasn’t listening yet)</string>
     <string name="log_gap_bits">Bits</string>
     <string name="log_gap_tips">tips</string>
     <string name="log_details_timeline">What happened</string>

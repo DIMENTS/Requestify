@@ -493,7 +493,7 @@
     <string name="log_stream_closed">Verzoeken met de hand gesloten</string>
     <string name="log_stream_ended">Stream voorbij · %1$d gratis verzoeken gewist, %2$d terugbetaald</string>
     <string name="log_gap">Mogelijk gemiste %1$s tussen %2$s en %3$s</string>
-    <string name="log_gap_before">Mogelijk gemiste %1$s vóór %2$s (Requestify stond uit)</string>
+    <string name="log_gap_before">Mogelijk gemiste %1$s vóór %2$s (Requestify luisterde nog niet)</string>
     <string name="log_gap_bits">Bits</string>
     <string name="log_gap_tips">tips</string>
     <string name="log_details_timeline">Wat er gebeurde</string>
