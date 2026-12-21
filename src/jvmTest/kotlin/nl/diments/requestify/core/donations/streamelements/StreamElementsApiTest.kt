@@ -10,6 +10,7 @@ import io.ktor.http.headersOf
 import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlinx.coroutines.runBlocking
@@ -56,6 +57,14 @@ class StreamElementsApiTest {
         }
         assertEquals(SeResult.Refused, StreamElementsApi(HttpClient(MockEngine { error("no call") }), jwt = { null }).channel())
         assertIs<SeResult.Failed>(StreamElementsApi(HttpClient(MockEngine { respond("x", HttpStatusCode.BadGateway) }), jwt = { "t" }).channel())
+    }
+
+    @Test
+    fun aTokenThatCannotBeSentIsNeverRepeated() = runBlocking<Unit> {
+        val api = StreamElementsApi(HttpClient(MockEngine { error("no call") }), jwt = { "JWT Token\neyJSECRET.pay.sig" })
+        for (result in listOf(api.channel(), api.channelCurrency("ch1"))) {
+            assertFalse("SECRET" in assertIs<SeResult.Failed>(result).message, "the error holds the token: $result")
+        }
     }
 
     @Test

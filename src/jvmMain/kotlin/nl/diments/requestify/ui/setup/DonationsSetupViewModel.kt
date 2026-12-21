@@ -108,11 +108,15 @@ class DonationsSetupViewModel(
         if (keyName(kind)?.let { secrets.get(it) } != null) runTest(kind)
     }
 
-    /** Saves [text] as the chosen source's key and tests it. */
+    /**
+     * Saves [text] as the chosen source's key and tests it. A key has no spaces, line breaks or invisible characters:
+     * what was copied with them (a token wrapped over two lines) is put back together.
+     */
     fun pasteKey(text: String) {
         val kind = settings.settings.value.donations.source
         val name = keyName(kind) ?: return
-        val key = text.trim().takeIf { it.isNotEmpty() } ?: return
+        val key = text.filterNot { it.isWhitespace() || it.isISOControl() || it.category == CharCategory.FORMAT }
+            .takeIf { it.isNotEmpty() } ?: return
         try {
             secrets.put(name, key)
         } catch (e: Exception) {

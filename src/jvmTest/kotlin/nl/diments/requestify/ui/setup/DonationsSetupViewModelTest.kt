@@ -112,6 +112,17 @@ class DonationsSetupViewModelTest {
     }
 
     @Test
+    fun aKeyPastedOverSeveralLinesIsPutBackTogether() = runTest {
+        val vm = vm()
+        vm.choose(DonationSourceKind.StreamElements)
+        vm.pasteKey(" eyJ.first\r\n\tsecond\u200B .sig\n")
+        assertEquals("eyJ.firstsecond.sig", secrets.get(SecretKeys.STREAMELEMENTS_JWT))
+
+        vm.pasteKey(" \n\u200B ")
+        assertEquals("eyJ.firstsecond.sig", secrets.get(SecretKeys.STREAMELEMENTS_JWT), "nothing but line breaks is no key")
+    }
+
+    @Test
     fun theChannelCurrencyIsSavedAfterTheTest() = runTest {
         val withCurrency = StreamElementsApi(
             HttpClient(MockEngine { req ->

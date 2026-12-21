@@ -45,7 +45,7 @@ class StreamElementsApi(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return SeResult.Failed(e.message ?: e::class.simpleName ?: "network")
+            return notSent(e)
         }
         val status = response.status.value
         if (status == 401 || status == 403) return SeResult.Refused
@@ -78,7 +78,7 @@ class StreamElementsApi(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return SeResult.Failed(e.message ?: e::class.simpleName ?: "network")
+            return notSent(e)
         }
         val status = response.status.value
         if (status == 401 || status == 403) return SeResult.Refused
@@ -96,6 +96,13 @@ class StreamElementsApi(
             SeResult.Failed(e.message ?: "network")
         }
     }
+
+    /**
+     * Why a call got no answer. Only a network error is quoted: a token that cannot be a header value (a line break in
+     * it) is refused with an error that repeats the whole token, and this message may reach the screen or the Log.
+     */
+    private fun notSent(e: Exception): SeResult.Failed =
+        SeResult.Failed((if (e is IOException) e.message else null) ?: e::class.simpleName ?: "network")
 }
 
 /** The `channel` claim of a StreamElements JWT (its payload is not checked, only read); null when there is none. */
