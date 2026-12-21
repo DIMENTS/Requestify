@@ -1,12 +1,15 @@
 package nl.diments.requestify.core.donations.streamelements
 
 import java.time.Instant
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -14,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import nl.diments.requestify.core.model.IgnoredReason
@@ -33,6 +37,9 @@ import nl.diments.requestify.core.settings.DonationSourceKind
  * for the Log instead: a lost connection, the time the PC slept, and the time the app was off (from when it was last
  * connected, kept in the cursor store every minute and at [stop], and reported once that can be read). A blip shorter
  * than a minute is no gap.
+ *
+ * A tip that was received is handed over, whatever happens to the connection: [stop] ends only the listening, and the
+ * tips it already has are handled after it, one at a time ([awaitHandled]).
  */
 class StreamElementsSource(
     private val feed: AstroFeed,
@@ -58,6 +65,13 @@ class StreamElementsSource(
     /** When this run was last known to be running while connected (every minute); null before it connected. Guarded by [lock]. */
     private var lastBeat: Long? = null
 
+    /** The tips that were received and not handled yet: [waiting] counts them, the one being handled included. */
+    private val received = Channel<JsonObject>(Channel.UNLIMITED)
+    private val waiting = MutableStateFlow(0)
+
+    /** Hands [received] over, from the first [start] on and across restarts, so never two at once. Guarded by [lock]. */
+    private var worker: Job? = null
+
     private val _health = MutableStateFlow(DonationHealth(DonationSourceKind.StreamElements, canCatchUp = false))
     override val health: StateFlow<DonationHealth> = _health.asStateFlow()
 
@@ -71,8 +85,15 @@ class StreamElementsSource(
             firstConnectedAt = null
             savedRead = false
             lastBeat = null
+            if (worker?.isActive != true) worker = scope.launch { handOver() }
             job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                launch(start = CoroutineStart.UNDISPATCHED) { feed.tips.collect(::onTip) }
+                // Unconfined: a tip is in [received] before the feed goes on, so a stop() right after cannot drop it.
+                launch(Dispatchers.Unconfined) {
+                    feed.tips.collect { tip ->
+                        waiting.update { it + 1 }
+                        received.trySend(tip)
+                    }
+                }
                 launch(start = CoroutineStart.UNDISPATCHED) { readOffSince() }
                 launch(start = CoroutineStart.UNDISPATCHED) { followState() }
             }
@@ -90,8 +111,26 @@ class StreamElementsSource(
         }
     }
 
+    /** Returns once every tip received so far is handled. Bound it with a timeout: one that keeps failing never is. */
+    suspend fun awaitHandled() {
+        waiting.first { it == 0 }
+    }
+
+    private suspend fun handOver() {
+        for (tip in received) {
+            try {
+                onTip(tip)
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                // It was no request, and the Log could not hear of it: the next ones go on.
+            } finally {
+                waiting.update { it - 1 }
+            }
+        }
+    }
+
     /**
-     * Hands a tip over; when that fails it is tried again (5 s, doubling to 60 s) for as long as the source runs: a
+     * Hands a tip over; when that fails it is tried again (5 s, doubling to 60 s) for as long as the app runs: a
      * paid tip is never dropped, and StreamElements will not send it again. Later tips wait their turn.
      */
     private suspend fun onTip(data: JsonObject) {
@@ -104,9 +143,8 @@ class StreamElementsSource(
             try {
                 handle(donation)
                 return
-            } catch (e: CancellationException) {
-                throw e
             } catch (_: Exception) {
+                currentCoroutineContext().ensureActive() // a cancellation from inside the call is a failure like any other
                 delay(RETRY_MS.getOrElse(attempt) { RETRY_MS.last() })
                 attempt++
             }

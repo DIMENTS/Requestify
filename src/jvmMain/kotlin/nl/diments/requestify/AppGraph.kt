@@ -690,14 +690,19 @@ class AppGraph(
 
     /**
      * The exit: pauses Requestify's own Channel Points reward (when it is switched on, so viewers cannot redeem it
-     * while nobody is listening), then [stop]s everything, then waits for what the Log still holds and for every change
-     * still being saved. The pause gets [EXIT_PAUSE_TIMEOUT_MS] at most, and so do the Log and the saves together: a
-     * file that keeps failing never holds the exit up longer.
+     * while nobody is listening) and meanwhile handles the StreamElements tips that were received (they are sent only
+     * once), then [stop]s everything, then waits for what the Log still holds and for every change still being saved.
+     * The pause and the tips get [EXIT_PAUSE_TIMEOUT_MS] at most, and so do the Log and the saves together: a file that
+     * keeps failing never holds the exit up longer.
      */
     suspend fun stopGracefully() {
         // Quit holds the thread that hears Twitch during the pause: a cheer from now on is in the gap of the next start.
         val heardUntilMs = System.currentTimeMillis()
-        withTimeoutOrNull(EXIT_PAUSE_TIMEOUT_MS) { withContext(Dispatchers.IO) { rewardManager.pauseForExit() } }
+        donationSources.stop()
+        coroutineScope {
+            launch { withTimeoutOrNull(EXIT_PAUSE_TIMEOUT_MS) { withContext(Dispatchers.IO) { rewardManager.pauseForExit() } } }
+            launch { withTimeoutOrNull(EXIT_PAUSE_TIMEOUT_MS) { streamElementsSource.awaitHandled() } }
+        }
         stop(heardUntilMs)
         coroutineScope {
             launch { withTimeoutOrNull(EXIT_PAUSE_TIMEOUT_MS) { logStore.stop() } }

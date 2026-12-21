@@ -13,6 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -72,8 +73,12 @@ class StreamElementsSourceTest {
         val ignored = mutableListOf<Pair<String, IgnoredReason>>()
         var failures = 0
 
+        /** While set, every hand-over waits for it. */
+        var hold: CompletableDeferred<Unit>? = null
+
         suspend fun handle(d: Donation) {
             calls += d.id
+            hold?.await()
             if (failures > 0) {
                 failures--
                 throw IllegalStateException("store busy")
@@ -267,6 +272,30 @@ class StreamElementsSourceTest {
         r.feed.state.value = AstroState.Connected
         wait(5 * minute)
         assertEquals(listOf(gap(lastBeat, now() - 5 * minute)), r.gaps)
+    }
+
+    @Test
+    fun aTipReceivedBeforeItStopsIsStillHandedOver() = runTest {
+        val r = start()
+        r.feed.state.value = AstroState.Connected
+        val slowSpotify = CompletableDeferred<Unit>()
+        r.sink.hold = slowSpotify
+        r.feed.tips.emit(tip("t1"))
+        runCurrent()
+        r.feed.tips.emit(tip("t2")) // waits its turn
+        r.source.stop()
+        val handled = backgroundScope.launch { r.source.awaitHandled() }
+        wait(1_000)
+        assertFalse(handled.isCompleted)
+
+        r.source.start() // e.g. a new token was pasted
+        r.feed.tips.emit(tip("t3"))
+        runCurrent()
+        assertEquals(listOf("se-t1"), r.sink.calls, "still one at a time")
+        slowSpotify.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("se-t1", "se-t2", "se-t3"), r.sink.kept.map { it.id })
+        assertTrue(handled.isCompleted)
     }
 
     @Test
