@@ -248,6 +248,7 @@ class RewardManager(
         return when (val result = api.updateReward(id, patch)) {
             is TwitchResult.Ok -> {
                 known = Known(id, result.value.isEnabled, result.value.isPaused)
+                rememberOwner(id)
                 Synced.Yes
             }
             is TwitchResult.NotFound -> {
@@ -313,6 +314,7 @@ class RewardManager(
                     cost = reward.cost,
                     prompt = reward.prompt,
                     rewardRemoved = false,
+                    rewardOwners = p.rewardOwners.withOwner(reward.id, it.twitch.account?.userId),
                 )
             }
         }
@@ -321,6 +323,13 @@ class RewardManager(
         rewardChanged()
         return true
     }
+
+    /** Twitch took a change of reward [id], so it is of the channel that is logged in (an older version did not save that). */
+    private fun rememberOwner(id: String) {
+        settings.tryUpdate { s -> s.withPoints { it.copy(rewardOwners = it.rewardOwners.withOwner(id, s.twitch.account?.userId)) } }
+    }
+
+    private fun Map<String, String>.withOwner(rewardId: String, userId: String?) = if (userId == null) this else this + (rewardId to userId)
 
     private fun adoptText(reward: Reward) {
         settings.tryUpdate { s ->

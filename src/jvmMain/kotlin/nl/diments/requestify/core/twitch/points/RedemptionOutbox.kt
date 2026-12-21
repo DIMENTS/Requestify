@@ -70,6 +70,8 @@ sealed interface OutboxResult {
  *     tried again after its own backoff.
  *   - Anything else (Twitch or the network failing) counts a try and waits [backoffMs] by the entry's
  *     [OutboxEntry.tries] (then the last value again) before the same entry is tried again.
+ * - **To the right channel:** Twitch looks for a redemption on the channel that is logged in, so an entry for a reward
+ *   of another channel ([ownReward]) waits until that one is logged in again; the others go on.
  * - **One per redemption:** a second entry for a redemption replaces the first one while that is not being sent; the
  *   same status again changes nothing.
  * - **A refund is final:** FULFILLED never replaces or follows a CANCELED of the same redemption that is still waiting
@@ -82,6 +84,8 @@ class RedemptionOutbox(
     private val scope: CoroutineScope,
     context: SaveContext,
     private val backoffMs: List<Long> = listOf(5_000, 15_000, 60_000, 300_000), // then every 5 min
+    /** False for a reward (by its id) known to be of another channel than the one logged in now. */
+    private val ownReward: (rewardId: String) -> Boolean = { true },
 ) {
     private val lock = Any()
 
@@ -177,7 +181,7 @@ class RedemptionOutbox(
 
     private suspend fun sendAll() {
         while (true) {
-            val head = synchronized(lock) { list.firstOrNull { it !in held }.also { inFlight = it } }
+            val head = synchronized(lock) { list.firstOrNull { it !in held && ownReward(it.rewardId) }.also { inFlight = it } }
             if (head == null) {
                 wake.receive()
                 continue

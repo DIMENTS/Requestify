@@ -32,6 +32,7 @@ import nl.diments.requestify.core.settings.AppLanguage
 import nl.diments.requestify.core.settings.ChannelPointsSettings
 import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.SettingsStore
+import nl.diments.requestify.core.settings.TwitchAccount
 import nl.diments.requestify.core.settings.TwitchSettings
 import nl.diments.requestify.core.storage.JsonFileStore
 import nl.diments.requestify.core.twitch.eventsub.EventSubEvent
@@ -339,6 +340,30 @@ class RewardManagerTest {
         assertFalse(helix.rewards.single().isPaused)
         assertEquals(emptyList(), helix.patches.drop(before).filter { it.body!!["is_paused"]?.jsonPrimitive?.boolean == true })
         manager.stop()
+    }
+
+    @Test
+    fun theChannelOfEveryLinkedRewardIsRemembered() = runBlocking {
+        val h = harness()
+        fun logIn(userId: String) =
+            h.settings.setForTest { it.copy(twitch = it.twitch.copy(account = TwitchAccount(userId, "login$userId", "Name $userId"))) }
+        logIn("42")
+        h.manager.createNew()
+        logIn("43")
+        h.manager.link(ScannedReward(h.helix.reward("rw-9"), manageable = true))
+        assertEquals(mapOf("new-1" to "42", "rw-9" to "43"), h.points.rewardOwners)
+
+        // Linked by an older version, which did not remember it: Twitch taking a change of it says whose it is.
+        val old = harness(points = managedPoints).withOwnReward()
+        old.settings.setForTest { it.copy(twitch = it.twitch.copy(account = TwitchAccount("42", "l", "N"))) }
+        old.helix.updateStatus = 404 // not of this channel
+        old.manager.start()
+        eventually("asked") { old.points.rewardRemoved }
+        assertEquals(emptyMap(), old.points.rewardOwners)
+        old.helix.updateStatus = 200
+        old.settings.setForTest { it.copy(twitch = it.twitch.copy(channelPoints = managedPoints)) }
+        eventually("remembered") { old.points.rewardOwners == mapOf("rw-1" to "42") }
+        old.manager.stop()
     }
 
     /** Chat, cheers and redemptions come over the same flow, and its emitter waits for the slowest listener. */

@@ -35,6 +35,8 @@ data class ChannelPointsSettings(
     val cost: Int = 500,
     val prompt: String? = null,
     val rewardRemoved: Boolean = false,
+    /** The user id of the channel each reward linked so far belongs to, by reward id: a refund can only go there. */
+    val rewardOwners: Map<String, String> = emptyMap(),
 )
 
 @Serializable

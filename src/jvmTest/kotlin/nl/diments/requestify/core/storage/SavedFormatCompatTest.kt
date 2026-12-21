@@ -422,6 +422,17 @@ class SavedFormatCompatTest {
         assertEquals(null, AppJson.instance.decodeFromString(Settings.serializer(), "{}").twitch.bot, "old settings read")
     }
 
+    /** Whose channel each linked reward is (settings.json): refunds find their way back with it after a login change. */
+    @Test
+    fun theOwnersOfTheLinkedRewardsArePinned() {
+        val json = """{"channelPoints":{"rewardId":"rw1","rewardOwners":{"rw1":"42"}}}"""
+        val read = AppJson.instance.decodeFromString(nl.diments.requestify.core.settings.TwitchSettings.serializer(), json)
+        assertEquals(mapOf("rw1" to "42"), read.channelPoints.rewardOwners)
+        val written = AppJson.instance.encodeToString(nl.diments.requestify.core.settings.TwitchSettings.serializer(), read)
+        assertTrue(""""rewardOwners":{"rw1":"42"}""" in written, written)
+        assertEquals(emptyMap(), AppJson.instance.decodeFromString(Settings.serializer(), "{}").twitch.channelPoints.rewardOwners)
+    }
+
     /** A settings file a newer version wrote (fields this one does not know) reads, and nothing is moved aside. */
     @Test
     fun aSettingsFileFromANewerVersionIsRead() {

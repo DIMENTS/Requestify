@@ -26,6 +26,7 @@ import kotlinx.serialization.builtins.ListSerializer
 import nl.diments.requestify.core.auth.TokenResult
 import nl.diments.requestify.core.storage.JsonFileStore
 import nl.diments.requestify.core.storage.SaveContext
+import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.twitch.RedemptionStatus.CANCELED
 import nl.diments.requestify.core.twitch.RedemptionStatus.FULFILLED
 import nl.diments.requestify.core.twitch.chat.awaitUntil
@@ -359,6 +360,30 @@ class RedemptionOutboxTest {
         outbox.start()
         awaitUntil("sent") { outbox.entries.value.isEmpty() }
         assertEquals(listOf("red1", "red2"), helix.patches.map { it.redemptionId })
+    }
+
+    @Test
+    fun anEntryOfAnotherChannelWaitsForItsLogin() = runTest {
+        val helix = helix()
+        var loggedIn = "43"
+        val owners = mapOf("rwA" to "42", "rwB" to "43") // rwC: linked before the app remembered whose it is
+        val outbox = RedemptionOutbox(
+            file(), helix.api, backgroundScope, inCallerSaveContext(), ownReward = { (owners[it] ?: loggedIn) == loggedIn },
+        )
+        outbox.enqueue("rwA", "redA", CANCELED)
+        outbox.enqueue("rwB", "redB", CANCELED)
+        outbox.enqueue("rwC", "redC", CANCELED)
+        outbox.start()
+        awaitUntil("the others go on") { helix.patches.size == 2 }
+        settle()
+        assertEquals(listOf("redB", "redC"), helix.patches.map { it.redemptionId })
+        assertEquals(listOf(OutboxEntry("rwA", "redA", CANCELED)), outbox.entries.value)
+
+        outbox.stop() // logged out, and in as the first channel again
+        loggedIn = "42"
+        outbox.start()
+        awaitUntil("sent") { outbox.entries.value.isEmpty() }
+        assertEquals("redA", helix.patches.last().redemptionId)
     }
 
     @Test

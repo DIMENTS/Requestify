@@ -346,6 +346,11 @@ class AppGraph(
         api = twitchApi,
         scope = scope,
         context = saveContext,
+        ownReward = { rewardId ->
+            val twitch = settings.settings.value.twitch
+            val owner = twitch.channelPoints.rewardOwners[rewardId]
+            owner == null || twitch.account == null || twitch.account.userId == owner
+        },
     )
 
     private val channelPoints = ChannelPointsSource(
