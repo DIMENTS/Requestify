@@ -31,10 +31,13 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -400,6 +403,57 @@ class TwitchAuthTest {
         unreadable = false
         assertEquals(TokenResult.Ok("a1"), a.token())
         assertEquals(TwitchAuthStatus.LoggedIn, a.status.value)
+    }
+
+    /** A store whose file cannot be read at start, like the DPAPI store while a virus scanner holds it; [read] reads it. */
+    private class LateStore(private val inner: SecretStore) : SecretStore by inner {
+        private val failed = MutableStateFlow(true)
+        override val loadFailed: StateFlow<Boolean> get() = failed
+        override fun get(key: String): String? = if (failed.value) null else inner.get(key)
+
+        override fun put(key: String, value: String) {
+            if (failed.value) throw IOException("secrets file in use")
+            inner.put(key, value)
+        }
+
+        override fun remove(key: String) {
+            if (failed.value) throw IOException("secrets file in use")
+            inner.remove(key)
+        }
+
+        fun read() { failed.value = false }
+    }
+
+    @Test
+    fun aSavedLoginThatIsReadLateWorksByItself() = runTest {
+        val secrets = LateStore(secretsWith("r1"))
+        val a = virtual(secrets, this) { tokens("a1", "r2") }
+        runCurrent()
+        assertEquals(TwitchAuthStatus.LoggedOut, a.status.value)
+
+        secrets.read()
+        runCurrent()
+        assertEquals(TwitchAuthStatus.LoggedIn, a.status.value, "nobody has to ask for a token first")
+        assertEquals(TokenResult.Ok("a1"), a.token())
+    }
+
+    @Test
+    fun secretsReadLateWithoutALoginChangeNothing() = runTest {
+        val secrets = LateStore(InMemorySecretStore())
+        val a = virtual(secrets, this) { error("no login, so no request") }
+        secrets.read()
+        runCurrent()
+        assertEquals(TwitchAuthStatus.LoggedOut, a.status.value)
+    }
+
+    @Test
+    fun aLoginRefusedMeanwhileIsNotRevivedByALateRead() = runTest {
+        val secrets = LateStore(secretsWith("r1"))
+        val a = virtual(secrets, this) { tokens("a1", "r2") }
+        a.markLoginNeeded("revoked")
+        secrets.read()
+        runCurrent()
+        assertEquals(TwitchAuthStatus.LoginNeeded("revoked"), a.status.value)
     }
 
     @Test

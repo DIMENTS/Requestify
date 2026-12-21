@@ -20,6 +20,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -134,10 +136,30 @@ class TwitchAuth(
     /** The latest refresh, also once it is done; guarded by [stateLock]. */
     private var refreshing: Deferred<Obtained>? = null
 
+    /** Asked before the first look below: a read that works right after that look is not missed. */
+    private val secretsUnread = secrets.loadFailed.value
+
     private val _status = MutableStateFlow<TwitchAuthStatus>(
         if (secrets.get(secretKey) != null) TwitchAuthStatus.LoggedIn else TwitchAuthStatus.LoggedOut,
     )
     val status: StateFlow<TwitchAuthStatus> = _status.asStateFlow()
+
+    init {
+        if (secretsUnread) background.launch { lookAgainOnceRead() }
+    }
+
+    /**
+     * Secrets that could not be read at start look like no login, and nobody asks for a token without one: a login
+     * that turns out to be saved counts by itself, unless a login was made or refused in the meantime.
+     */
+    private suspend fun lookAgainOnceRead() {
+        secrets.loadFailed.first { !it }
+        synchronized(stateLock) {
+            if (generation == 0L && _status.value == TwitchAuthStatus.LoggedOut && secrets.get(secretKey) != null) {
+                _status.value = TwitchAuthStatus.LoggedIn
+            }
+        }
+    }
 
     /** Asks Twitch for a device code; null when Twitch cannot be reached or refuses. */
     suspend fun startDeviceLogin(): DeviceCode? {
