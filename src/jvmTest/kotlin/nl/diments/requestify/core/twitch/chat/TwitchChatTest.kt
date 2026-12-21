@@ -4,6 +4,7 @@ import nl.diments.requestify.core.settings.setForTest
 import java.nio.file.Path
 import java.util.Locale
 import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
@@ -393,6 +394,24 @@ class TwitchChatTest {
         settle()
         assertEquals(listOf("m2"), h.twitch.sends.map { it.replyTo })
         assertEquals(listOf("Bravo"), h.queued.map { it.track.name })
+    }
+
+    /** A folder in the place of rejected.json cannot be read, like a file another program holds. */
+    @Test
+    fun aRefusedViewerIsToldWhyWhileTheRejectedListCannotBeRead() = runTest {
+        dir.resolve("rejected.json").resolve("blocker").createDirectories()
+        val h = harness()
+        assertTrue(h.rejected.loadFailed.value)
+        h.message("m1", "!sr ${link(idA)}", viewer = "u1")
+        awaitUntil("queued") { h.twitch.sends.size == 1 }
+        h.intake.blockViewer("u3", "login_u3", null)
+        h.message("m2", "!sr ${link(idA)}", viewer = "u3") // a blocked viewer still hears nothing
+        h.message("m3", "!sr ${link(idA)}", viewer = "u2")
+
+        awaitUntil("told why") { h.twitch.sends.size == 2 }
+        settle()
+        assertEquals(listOf("m1", "m3"), h.twitch.sends.map { it.replyTo })
+        assertTrue("already" in h.twitch.sends.last().message, h.twitch.sends.last().message)
     }
 
     @Test

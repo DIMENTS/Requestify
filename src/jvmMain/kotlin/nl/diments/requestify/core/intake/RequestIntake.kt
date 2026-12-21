@@ -48,8 +48,17 @@ import nl.diments.requestify.core.spotify.follow
 sealed interface IntakeOutcome {
     data class Accepted(val request: Request, val position: Int, val waitMs: Long) : IntakeOutcome
 
-    /** [listed]: it is in the Rejected list (false for free requests of blocked viewers). */
-    data class Rejected(val reason: RejectReason, val track: Track?, val listed: Boolean) : IntakeOutcome
+    /**
+     * [listed]: it is in the Rejected list (false for free requests of blocked viewers, and while [notSaved]).
+     * [notSaved]: a free request that belongs in the list, which cannot take it now (its file could not be read at
+     * start). Its viewer is no blocked one, so they are told why like anybody else.
+     */
+    data class Rejected(
+        val reason: RejectReason,
+        val track: Track?,
+        val listed: Boolean,
+        val notSaved: Boolean = false,
+    ) : IntakeOutcome
 
     /** Link-only input without any Spotify link: not a request. */
     data object Ignored : IntakeOutcome
@@ -600,7 +609,8 @@ class RequestIntake(
     }
 
     private fun reject(incoming: IncomingRequest, reason: RejectReason, track: Track?): IntakeOutcome.Rejected {
-        return IntakeOutcome.Rejected(reason, track, record(incoming, reason, track))
+        val listed = record(incoming, reason, track)
+        return IntakeOutcome.Rejected(reason, track, listed, notSaved = !listed && isListed(incoming.payment, incoming.requester))
     }
 
     /** Every rejection is listed except free requests of blocked viewers. */
