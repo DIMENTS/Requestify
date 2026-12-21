@@ -15,7 +15,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -169,21 +171,16 @@ class AstroClient(
         var resumeToken: String? = null
         var failures = 0
         while (true) {
-            val socket = try {
-                connector.connect(resumeToken?.let { "$url?reconnect_token=${java.net.URLEncoder.encode(it, Charsets.UTF_8)}" } ?: url)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            }
+            val socket = open(resumeToken?.let { "$url?reconnect_token=${java.net.URLEncoder.encode(it, Charsets.UTF_8)}" } ?: url)
             // Anything unexpected in a session (a send on a socket that just closed) is a broken connection: tried again.
             val ended = if (socket == null) {
                 Ended.Broke(0)
             } else {
                 try {
                     session(socket, resumed = resumeToken != null)
-                } catch (e: CancellationException) {
-                    throw e
+                } catch (_: CancellationException) {
+                    currentCoroutineContext().ensureActive() // only this client's own cancellation ends the run
+                    Ended.Broke(0)
                 } catch (_: Exception) {
                     Ended.Broke(0)
                 }
@@ -202,6 +199,27 @@ class AstroClient(
                     failures++
                 }
             }
+        }
+    }
+
+    /**
+     * Connects to [url]; null when that does not work out, no answer in time included: this is the only thing that
+     * tries again, so it must never wait for ever.
+     */
+    private suspend fun open(url: String): AstroSocket? {
+        var socket: AstroSocket? = null
+        var handedOver = false
+        try {
+            withTimeoutOrNull(HANDSHAKE_MS) { connector.connect(url).also { socket = it } }
+            handedOver = true
+            return socket
+        } catch (_: CancellationException) {
+            currentCoroutineContext().ensureActive() // only this client's own cancellation ends the run
+            return null
+        } catch (_: Exception) {
+            return null
+        } finally {
+            if (!handedOver) socket?.close()
         }
     }
 
