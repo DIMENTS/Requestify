@@ -151,6 +151,11 @@ class EventSubClient(
     /** Fires after a fresh session's subscriptions are in place: re-sync over REST, events in between were lost. */
     val freshSessions: SharedFlow<Unit> = _freshSessions.asSharedFlow()
 
+    private val _rewardSubscribed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** Fires once a reward linked during a session ([rewardChanged]) has its subscriptions: nothing heard what came before. */
+    val rewardSubscribed: SharedFlow<Unit> = _rewardSubscribed.asSharedFlow()
+
     private val seen = RecentIds(SEEN_IDS)
 
     private val lock = Any()
@@ -410,7 +415,7 @@ class EventSubClient(
                 val owner = account() ?: continue
                 val reward = reward() ?: continue
                 when (subscribeAll(rewardSubscriptions(owner, reward))) {
-                    Pass.Done -> Unit
+                    Pass.Done -> _rewardSubscribed.emit(Unit)
                     Pass.LoginNeeded -> return end(SessionEnd.LoginNeeded)
                     Pass.NoAccount -> return end(SessionEnd.NoAccount)
                 }

@@ -512,9 +512,12 @@ class EventSubClientTest {
         runCurrent()
         assertEquals(4, h.subs.size)
 
+        var heardFrom = 0
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { h.client.rewardSubscribed.collect { heardFrom = h.subs.size } }
         h.rewardId = "rw-2"
         h.client.rewardChanged()
         runCurrent()
+        assertEquals(7, heardFrom, "said once all of them are in place")
         val reward = mapOf("broadcaster_user_id" to BROADCASTER, "reward_id" to "rw-2")
         assertEquals(
             listOf(

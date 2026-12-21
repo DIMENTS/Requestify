@@ -81,6 +81,7 @@ class ChannelPointsSourceTest {
         val outbox: RedemptionOutbox,
         val source: ChannelPointsSource,
         val freshSessions: MutableSharedFlow<Unit>,
+        val rewardSubscribed: MutableSharedFlow<Unit>,
     ) {
         val sends get() = rig.twitch.sends
         val outboxed: List<OutboxEntry> get() = outbox.entries.value
@@ -110,6 +111,7 @@ class ChannelPointsSourceTest {
         helix.unfulfilled += waiting
         val outbox = RedemptionOutbox(outboxFile(), helix.api, backgroundScope, context = inCallerSaveContext())
         val freshSessions = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+        val rewardSubscribed = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
         val source = ChannelPointsSource(
             events = rig.events,
             freshSessions = freshSessions,
@@ -122,13 +124,14 @@ class ChannelPointsSourceTest {
             sender = rig.sender,
             scope = backgroundScope,
             clock = { testScheduler.currentTime },
+            rewardSubscribed = rewardSubscribed,
         )
         rig.sender.start()
         if (start) {
             source.startSession() // starts the lifecycle part too
             runCurrent()
         }
-        return Harness(rig, helix, outbox, source, freshSessions)
+        return Harness(rig, helix, outbox, source, freshSessions, rewardSubscribed)
     }
 
     /** A Channel Points request of Requestify's own reward, as a request saved by an earlier run. */
@@ -237,6 +240,91 @@ class ChannelPointsSourceTest {
         settle()
         assertTrue(h.rig.settings.settings.value.twitch.channelPoints.rewardRemoved)
         assertEquals(REWARD, h.rig.settings.settings.value.twitch.channelPoints.rewardId, "not recreated by itself")
+    }
+
+    private fun TestScope.listed(h: Harness, times: Int) {
+        awaitUntil("the list asked $times times") { h.helix.lists.size == times }
+        settle()
+    }
+
+    @Test
+    fun aCatchUpTwitchDoesNotAnswerIsTriedAgain() = runTest {
+        val h = harness(start = false, waiting = listOf(waiting("redN", link(idA), "v1")))
+        h.helix.listStatus = 500
+        h.source.startSession()
+        listed(h, 1)
+        h.redeem("live", link(idB))
+        awaitUntil("a new redemption does not wait for it") { h.rig.queued.size == 1 }
+
+        advanceTimeBy(5_001)
+        listed(h, 2)
+        h.helix.listStatus = 200
+        advanceTimeBy(9_000)
+        settle()
+        assertEquals(2, h.helix.lists.size, "10 s the second time")
+        advanceTimeBy(1_001)
+        awaitUntil("queued") { h.rig.queued.size == 2 }
+        assertEquals(listOf("live", "redN"), h.rig.queued.map { it.id })
+        advanceTimeBy(600_000)
+        settle()
+        assertEquals(3, h.helix.lists.size, "answered: not asked again")
+    }
+
+    @Test
+    fun aFreshSessionsCatchUpTakesThePlaceOfTheWaitingOne() = runTest {
+        val h = harness(start = false)
+        h.helix.listStatus = 500
+        h.source.startSession()
+        listed(h, 1)
+        advanceTimeBy(1_000)
+        h.freshSessions.emit(Unit)
+        listed(h, 2)
+        advanceTimeBy(6_000)
+        settle()
+        assertEquals(2, h.helix.lists.size, "one waits at a time")
+        advanceTimeBy(5_000)
+        listed(h, 3)
+
+        h.source.stopSession()
+        advanceTimeBy(600_000)
+        settle()
+        assertEquals(3, h.helix.lists.size, "nothing without a session")
+    }
+
+    @Test
+    fun aCatchUpTwitchRefusesIsNotTriedAgain() = runTest {
+        val h = harness(start = false)
+        h.helix.listStatus = 403
+        h.source.startSession()
+        listed(h, 1)
+        advanceTimeBy(600_000)
+        settle()
+        assertEquals(1, h.helix.lists.size)
+    }
+
+    @Test
+    fun switchingChannelPointsOnPicksUpWhatWaited() = runTest {
+        val h = harness(start = false, waiting = listOf(waiting("redN", link(idA), "v1")))
+        fun switch(on: Boolean) =
+            h.rig.settings.setForTest { it.copy(twitch = it.twitch.copy(channelPoints = it.twitch.channelPoints.copy(enabled = on))) }
+        switch(false)
+        h.source.startSession()
+        listed(h, 1)
+        assertTrue(h.rig.queued.isEmpty(), "switched off: it waits")
+
+        switch(true)
+        awaitUntil("queued") { h.rig.queued.singleOrNull()?.id == "redN" }
+    }
+
+    @Test
+    fun linkingAnotherRewardPicksUpWhatWaited() = runTest {
+        val h = harness()
+        listed(h, 1)
+        h.helix.unfulfilled += Redemption("redN", "rw2", "v1", "login_v1", "Name v1", link(idA), redeemedAtEpochMs = 1_000)
+        h.rig.settings.setForTest { it.copy(twitch = it.twitch.copy(channelPoints = it.twitch.channelPoints.copy(rewardId = "rw2"))) }
+        h.rewardSubscribed.emit(Unit) // from now on its events are heard
+        awaitUntil("queued") { h.rig.queued.singleOrNull()?.id == "redN" }
+        assertEquals(listOf(REWARD, "rw2"), h.helix.lists)
     }
 
     @Test

@@ -6,7 +6,15 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -56,10 +64,11 @@ import nl.diments.requestify.core.twitch.eventsub.EventSubEvent
  * Replies are plain chat messages (a redemption has no chat message to reply to) starting with "@name", saying it was
  * added or why not; nothing for a blocked viewer.
  *
- * **Catch-up** ([catchUp]: on [startSession] and after every fresh EventSub session, whose events in between are
- * lost) reads the reward's unfulfilled redemptions and settles each by what the app knows of it: queued, handed over
- * or in the outbox: left alone; playing or in history: fulfilled (unless refunded); known in this run (handled,
- * settled or sent) but gone from the queue without playing: refunded; otherwise a new redemption.
+ * **Catch-up** ([catchUp]: on [startSession], after every fresh EventSub session, whose events in between are lost,
+ * after another reward was linked and when Channel Points are switched on) reads the reward's unfulfilled redemptions
+ * and settles each by what the app knows of it: queued, handed over or in the outbox: left alone; playing or in
+ * history: fulfilled (unless refunded); known in this run (handled, settled or sent) but gone from the queue without
+ * playing: refunded; otherwise a new redemption. While Twitch does not answer it is tried again.
  *
  * Redemptions and catch-ups are handled one at a time, in order, and each redemption once.
  */
@@ -75,6 +84,8 @@ class ChannelPointsSource(
     private val sender: ChatReplySender,
     private val scope: CoroutineScope,
     private val clock: () -> Long,
+    /** Fires when another reward was linked and its events are heard from now on. */
+    private val rewardSubscribed: Flow<Unit> = emptyFlow(),
 ) {
     constructor(
         eventSub: EventSubClient,
@@ -87,7 +98,10 @@ class ChannelPointsSource(
         sender: ChatReplySender,
         scope: CoroutineScope,
         clock: () -> Long,
-    ) : this(eventSub.events, eventSub.freshSessions, intake, controller, api, outbox, settings, replies, sender, scope, clock)
+    ) : this(
+        eventSub.events, eventSub.freshSessions, intake, controller, api, outbox, settings, replies, sender, scope, clock,
+        eventSub.rewardSubscribed,
+    )
 
     private sealed interface Work {
         data class Redeem(val redemption: EventSubEvent.Redemption) : Work
@@ -132,12 +146,14 @@ class ChannelPointsSource(
             startLifecycleLocked()
             if (session?.isActive == true) return
             session = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                // Both flows are subscribed before startSession() returns: neither replays.
+                // All flows are subscribed before startSession() returns: none replays.
                 val inbox = Channel<Work>(Channel.UNLIMITED)
                 coroutineScope {
-                    launch(start = CoroutineStart.UNDISPATCHED) { freshSessions.collect { inbox.trySend(Work.CatchUp) } }
+                    for (signal in listOf(freshSessions, rewardSubscribed, switchedOn())) {
+                        launch(start = CoroutineStart.UNDISPATCHED) { signal.collect { inbox.trySend(Work.CatchUp) } }
+                    }
                     inbox.trySend(Work.CatchUp)
-                    launch { for (work in inbox) doSafely(work) }
+                    launch { handleAll(inbox) }
                     try {
                         events.collect { event -> if (event is EventSubEvent.Redemption) inbox.trySend(Work.Redeem(event)) }
                     } finally {
@@ -162,32 +178,70 @@ class ChannelPointsSource(
         lifecycle = scope.launch(start = CoroutineStart.UNDISPATCHED) { controller.events.collect { settle(it) } }
     }
 
-    /** Settles the linked reward's unfulfilled redemptions (Requestify's own reward only); see the class comment. */
-    suspend fun catchUp() {
+    /**
+     * Settles the linked reward's unfulfilled redemptions (Requestify's own reward only); see the class comment. Null
+     * when nothing is left to ask Twitch; when it did not answer, how long to leave it alone before trying again (0:
+     * it did not say).
+     */
+    suspend fun catchUp(): Long? {
         val channelPoints = settings.settings.value.twitch.channelPoints
-        val rewardId = channelPoints.rewardId ?: return
-        if (!channelPoints.managed) return
+        val rewardId = channelPoints.rewardId ?: return null
+        if (!channelPoints.managed) return null
         turn.withLock {
             val waiting = when (val result = api.unfulfilledRedemptions(rewardId)) {
                 is TwitchResult.Ok -> result.value
-                TwitchResult.NotFound -> return markRemoved(rewardId) // deleted on Twitch while nobody listened
-                else -> return // the next session start or fresh session tries again
+                TwitchResult.NotFound -> { // deleted on Twitch while nobody listened
+                    markRemoved(rewardId)
+                    return null
+                }
+                is TwitchResult.RateLimited -> return result.retryAfterMs
+                // A login that is really dead ends the session, and this with it.
+                is TwitchResult.Failed, TwitchResult.LoginNeeded -> return 0
+                // These never change by themselves; a new login starts a new session.
+                TwitchResult.LoggedOut, is TwitchResult.BadRequest, is TwitchResult.Forbidden -> return null
             }
             for (redemption in waiting) caughtUp(redemption)
         }
+        return null
     }
 
-    private suspend fun doSafely(work: Work) {
-        try {
+    /** Channel Points going from off to on: what was redeemed before that still waits. */
+    private fun switchedOn(): Flow<Unit> =
+        settings.settings.map { it.twitch.channelPoints.enabled }.distinctUntilChanged().drop(1).filter { it }.map { }
+
+    /**
+     * The session's work, in order. A catch-up that Twitch did not answer comes back after a while
+     * (5 s, doubling to 60 s) unless another one comes first; redemptions go on meanwhile.
+     */
+    private suspend fun handleAll(inbox: Channel<Work>) = coroutineScope {
+        var retry: Job? = null
+        var failures = 0
+        for (work in inbox) {
             when (work) {
-                is Work.Redeem -> turn.withLock { redeemed(work.redemption) }
-                Work.CatchUp -> catchUp()
+                is Work.Redeem -> safely(Unit) { turn.withLock { redeemed(work.redemption) } }
+                Work.CatchUp -> {
+                    retry?.cancel()
+                    val againAfterMs = safely(0L) { catchUp() }
+                    if (againAfterMs == null) {
+                        failures = 0
+                        continue
+                    }
+                    val waitMs = maxOf(againAfterMs, RETRY_MS.getOrElse(failures++) { RETRY_MS.last() })
+                    retry = launch {
+                        delay(waitMs)
+                        inbox.trySend(Work.CatchUp)
+                    }
+                }
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // one broken redemption never ends the source; catch-up settles it later
         }
+    }
+
+    /** [block], or [onError]: one broken redemption never ends the source; a catch-up settles it later. */
+    private suspend fun <T> safely(onError: T, block: suspend () -> T): T = try {
+        block()
+    } catch (_: Exception) {
+        currentCoroutineContext().ensureActive() // only the session's own end ends it
+        onError
     }
 
     /** Caller holds [turn]. */
@@ -297,5 +351,6 @@ class ChannelPointsSource(
 
     private companion object {
         const val KNOWN_IDS = 1_000
+        val RETRY_MS = listOf(5_000L, 10_000L, 20_000L, 40_000L, 60_000L)
     }
 }
