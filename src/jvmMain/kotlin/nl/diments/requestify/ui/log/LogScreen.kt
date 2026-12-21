@@ -28,6 +28,7 @@ import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -44,6 +45,7 @@ import java.time.format.FormatStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.abs
+import kotlinx.coroutines.delay
 import nl.diments.requestify.core.model.IgnoredReason
 import nl.diments.requestify.core.log.LogConnectionState
 import nl.diments.requestify.core.log.LogKind
@@ -149,22 +151,33 @@ internal const val LOG_ROW_TAG = "log-row"
 /** The widest the Log grows on a wide window. */
 private val LogMaxWidth = 960.dp
 
+/** How often the open Log looks whether a new day has begun. */
+private const val TODAY_CHECK_MS = 60_000L
+
 /** The column the rows' chips share: room for the widest common one ("Kanaalpunten", "SE €1.234,56"). */
 private val LogChipSlot = 104.dp
 
 /**
  * The Logboek: what went right or wrong, and why. Rows by day, newest first; filter chips and a search narrow them;
- * a row opens its details with everything that happened to it. A banner says when the Log cannot save.
+ * a row opens its details with everything that happened to it. A banner says when the Log cannot save. [clock] says
+ * which day is today.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun LogScreen(vm: LogViewModel) {
+fun LogScreen(vm: LogViewModel, clock: () -> Long = System::currentTimeMillis) {
     val days by vm.days.collectAsState()
     val filter by vm.filter.collectAsState()
     val query by vm.query.collectAsState()
     val selected by vm.selected.collectAsState()
     val writeError by vm.writeError.collectAsState()
     val zone = vm.zone
+    // Looked at again and again, not once at midnight: a wait does not count on while the PC sleeps.
+    val today by produceState(dateOf(clock(), zone), zone) {
+        while (true) {
+            delay(TODAY_CHECK_MS)
+            value = dateOf(clock(), zone)
+        }
+    }
 
     Column(
         Modifier.fillMaxSize().padding(start = Spacing.xl, end = Spacing.xl, top = Spacing.xl).widthIn(max = LogMaxWidth),
@@ -202,7 +215,7 @@ fun LogScreen(vm: LogViewModel) {
             ) {
                 days.forEach { day ->
                     item(key = "day:${day.date}") {
-                        DayHeader(day.date, zone, Modifier.animateItem(motion.defaultEffectsSpec(), motion.defaultSpatialSpec(), motion.fastEffectsSpec()))
+                        DayHeader(day.date, today, Modifier.animateItem(motion.defaultEffectsSpec(), motion.defaultSpatialSpec(), motion.fastEffectsSpec()))
                     }
                     itemsIndexed(day.rows, key = { _, row -> row.id }) { index, row ->
                         LogRowItem(
@@ -250,8 +263,7 @@ private fun LogFilter.label() = when (this) {
 }
 
 @Composable
-private fun DayHeader(date: LocalDate, zone: ZoneId, modifier: Modifier = Modifier) {
-    val today = LocalDate.now(zone)
+private fun DayHeader(date: LocalDate, today: LocalDate, modifier: Modifier = Modifier) {
     val text = when (date) {
         today -> stringResource(Res.string.log_today)
         today.minusDays(1) -> stringResource(Res.string.log_yesterday)

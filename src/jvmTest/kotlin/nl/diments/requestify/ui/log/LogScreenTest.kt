@@ -233,6 +233,20 @@ class LogScreenTest {
     }
 
     @Test
+    fun yesterdaysRowsStopBeingTodaysAfterMidnight() = runComposeUiTest {
+        var now = Instant.parse("2026-11-18T23:59:30Z").toEpochMilli()
+        val vm = vm()
+        setContent { RequestifyTheme(BrandSeed, dark = true) { LogScreen(vm, clock = { now }) } }
+        onNodeWithText("Today").assertIsDisplayed()
+
+        now += MINUTE // nothing new is logged meanwhile
+        mainClock.advanceTimeBy(MINUTE)
+        waitForIdle()
+        onNodeWithText("Yesterday").assertIsDisplayed()
+        onAllNodesWithText("Today").assertCountEquals(0)
+    }
+
+    @Test
     fun aWriteErrorShowsTheBanner() = runComposeUiTest {
         val vm = vm(error = "disk full")
         setContent { RequestifyTheme(BrandSeed, dark = true) { LogScreen(vm) } }
