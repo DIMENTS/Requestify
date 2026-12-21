@@ -45,7 +45,8 @@ sealed interface AddMessage {
 
 /**
  * Everything the Home screen shows. [handedOver] is the request Spotify has queued but not started yet (it is
- * not in [queue]); [upcoming] is what Spotify itself plays after the requests, without [handedOver];
+ * not in [queue]), and with [handedOverRemovable] Spotify does not list it, so it can be removed;
+ * [upcoming] is what Spotify itself plays after the requests, without [handedOver];
  * [queueDurationMs] counts the requests only. A queue that cannot be saved shows in the app-wide save banner;
  * [loadFailing] is true while the saved queue could not be read yet (it is retried). While [lookingUp], [results] still
  * answer the previous input and must not be acted on.
@@ -59,6 +60,7 @@ data class HomeUiState(
     val results: List<Track>,
     val addMessage: AddMessage?,
     val handedOver: Request? = null,
+    val handedOverRemovable: Boolean = false,
     val lookingUp: Boolean = false,
     val loadFailing: Boolean = false,
     val upcoming: List<Track> = emptyList(),
@@ -88,10 +90,12 @@ class HomeViewModel(
         val lookingUp: Boolean = false,
     )
 
+    private class HandedOver(val request: Request?, val removable: Boolean)
+
     private class Playback(
         val queue: List<Request>,
         val queueDurationMs: Long,
-        val handedOver: Request?,
+        val handedOver: HandedOver,
         val upcoming: List<Track>,
         val history: List<PlayedEntry>,
         val nowPlaying: NowPlaying?,
@@ -110,7 +114,7 @@ class HomeViewModel(
     val state: StateFlow<HomeUiState> = combine(
         combine(
             controller.queue,
-            controller.handedOver,
+            combine(controller.handedOver, controller.handedOverOutOfSight, ::HandedOver),
             controller.upcoming,
             controller.history,
             controller.nowPlaying,
@@ -297,7 +301,7 @@ class HomeViewModel(
     private fun initialState() = uiState(
         playback(
             controller.queue.value,
-            controller.handedOver.value,
+            HandedOver(controller.handedOver.value, controller.handedOverOutOfSight.value),
             controller.upcoming.value,
             controller.history.value,
             controller.nowPlaying.value,
@@ -310,7 +314,7 @@ class HomeViewModel(
 
     private fun playback(
         queue: RequestQueue,
-        handedOver: Request?,
+        handedOver: HandedOver,
         upcoming: List<Track>,
         history: List<PlayedEntry>,
         nowPlaying: NowPlaying?,
@@ -330,7 +334,8 @@ class HomeViewModel(
         health = health,
         results = add.results,
         addMessage = add.message,
-        handedOver = playback.handedOver,
+        handedOver = playback.handedOver.request,
+        handedOverRemovable = playback.handedOver.removable,
         lookingUp = add.lookingUp,
         loadFailing = storage.loadError != null,
         blockFailing = storage.blockFailed,

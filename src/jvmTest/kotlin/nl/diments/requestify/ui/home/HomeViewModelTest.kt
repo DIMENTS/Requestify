@@ -367,6 +367,28 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun aHandedOverRequestThatSpotifyDoesNotListCanBeRemoved() = runTest {
+        val home = home()
+        val own = (1..20).map { track("own-$it") }
+        home.player.queueTracks = SpotifyResult.Ok(own) // a full list, without the request
+        home.player.plays(track("now"), progressMs = 185_000)
+        home.controller.enqueue(viewerRequest("a"))
+        home.controller.start()
+        settle()
+        assertEquals("a", home.vm.state.value.handedOver?.id)
+        assertEquals(false, home.vm.state.value.handedOverRemovable, "it may still be listed")
+        advanceTimeBy(5_000)
+        settle()
+        assertEquals(true, home.vm.state.value.handedOverRemovable)
+
+        home.vm.onRemove("a")
+        settle()
+        assertNull(home.vm.state.value.handedOver)
+        assertEquals(false, home.vm.state.value.handedOverRemovable)
+        assertTrue(home.vm.state.value.queue.isEmpty())
+    }
+
+    @Test
     fun removeAndMoveDelegate() = runTest {
         val home = home()
         listOf("a", "b", "c").forEach { home.controller.enqueue(request(it)) }

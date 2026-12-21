@@ -13,6 +13,7 @@
     <string name="home_queue_empty">The queue is empty. New requests show up here.</string>
     <string name="home_played_empty">Nothing has been played yet.</string>
     <string name="home_up_next_in_spotify">Up next in Spotify</string>
+    <string name="home_not_listed_by_spotify">Sent to Spotify, not in its list yet</string>
     <string name="queue_then_in_spotify">Then in Spotify</string>
     <string name="queue_your_music">Your music</string>
     <string name="queue_no_requests_yet">No requests yet — new requests show up here</string>

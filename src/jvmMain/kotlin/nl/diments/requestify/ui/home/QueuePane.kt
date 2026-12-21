@@ -147,6 +147,7 @@ fun QueuePane(
                 QueueTab.Queue -> QueueList(
                     queue = state.queue,
                     handedOver = state.handedOver,
+                    handedOverRemovable = state.handedOverRemovable,
                     upcoming = state.upcoming,
                     onRemove = onRemove,
                     onBlock = onBlock,
@@ -229,6 +230,7 @@ private fun QueueTabs(
 private fun QueueList(
     queue: List<Request>,
     handedOver: Request?,
+    handedOverRemovable: Boolean,
     upcoming: List<Track>,
     onRemove: (String) -> Unit,
     onBlock: (Request, BlockTarget) -> Unit,
@@ -276,6 +278,7 @@ private fun QueueList(
             item(key = HANDED_OVER_KEY) {
                 HandedOverRow(
                     handedOver,
+                    onRemove = if (handedOverRemovable) ({ onRemove(handedOver.id) }) else null,
                     Modifier
                         .animateItem(motion.defaultEffectsSpec(), motion.defaultSpatialSpec(), motion.fastEffectsSpec())
                         .padding(bottom = Spacing.s),

@@ -13,6 +13,7 @@
     <string name="home_queue_empty">De wachtrij is leeg. Nieuwe verzoeken verschijnen hier.</string>
     <string name="home_played_empty">Er is nog niets gespeeld.</string>
     <string name="home_up_next_in_spotify">Volgende in Spotify</string>
+    <string name="home_not_listed_by_spotify">Naar Spotify gestuurd, nog niet te zien</string>
     <string name="queue_then_in_spotify">Daarna in Spotify</string>
     <string name="queue_your_music">Je muziek</string>
     <string name="queue_no_requests_yet">Nog geen verzoeken — nieuwe verzoeken verschijnen hier</string>

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -41,6 +42,7 @@ import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.resources.Res
 import nl.diments.requestify.resources.home_drag_to_reorder
+import nl.diments.requestify.resources.home_not_listed_by_spotify
 import nl.diments.requestify.resources.home_paid_request
 import nl.diments.requestify.resources.block_artist
 import nl.diments.requestify.resources.block_song
@@ -167,10 +169,13 @@ internal fun QueueRowLayout(
     }
 }
 
-/** The request Spotify already has: distinct, and neither draggable nor removable. */
+/**
+ * The request Spotify already has: distinct, and not draggable. It can only be removed ([onRemove]) while Spotify does
+ * not list it, and then the row says so.
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun HandedOverRow(request: Request, modifier: Modifier = Modifier) {
+internal fun HandedOverRow(request: Request, onRemove: (() -> Unit)?, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(OuterCorner),
@@ -185,16 +190,26 @@ internal fun HandedOverRow(request: Request, modifier: Modifier = Modifier) {
             ) {
                 Icon(AppIcons.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
                 Text(
-                    stringResource(Res.string.home_up_next_in_spotify),
+                    stringResource(
+                        if (onRemove == null) Res.string.home_up_next_in_spotify else Res.string.home_not_listed_by_spotify,
+                    ),
                     style = MaterialTheme.typography.labelLargeEmphasized,
                 )
             }
             // Lined up with the queue rows' details: past the drag handle, short of the remove button.
-            RequestDetails(
-                request,
-                Modifier.padding(start = Spacing.xs + DragHandleSlot, end = Spacing.xs + RemoveButtonSize),
-                secondaryColor = LocalContentColor.current,
-            )
+            Row(
+                Modifier.padding(start = Spacing.xs + DragHandleSlot, end = Spacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RequestDetails(request, Modifier.weight(1f), secondaryColor = LocalContentColor.current)
+                if (onRemove != null) {
+                    IconButton(onClick = onRemove, shapes = IconButtonDefaults.shapes()) {
+                        Icon(AppIcons.Close, contentDescription = stringResource(Res.string.home_row_remove))
+                    }
+                } else {
+                    Spacer(Modifier.width(RemoveButtonSize))
+                }
+            }
         }
     }
 }

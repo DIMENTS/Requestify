@@ -67,14 +67,14 @@ class QueuePaneTest {
     }
 
     @Composable
-    private fun Pane(state: HomeUiState, onMove: (String, Int) -> Unit = { _, _ -> }) {
+    private fun Pane(state: HomeUiState, onRemove: (String) -> Unit = {}, onMove: (String, Int) -> Unit = { _, _ -> }) {
         RequestifyTheme(BrandSeed, dark = true) {
             QueuePane(
                 state = state,
                 onAddInput = {},
                 onAddSubmit = { false },
                 onAddTrack = {},
-                onRemove = {},
+                onRemove = onRemove,
                 onBlock = { _, _ -> },
                 onAddAnyway = {},
                 onDismiss = {},
@@ -272,6 +272,26 @@ class QueuePaneTest {
         assertTrue(tops.zipWithNext().all { (a, b) -> a < b }, "top to bottom: $order, but the tops are $tops")
         onNodeWithText("The queue is empty. New requests show up here.").assertDoesNotExist()
         onNodeWithText(noRequestsYet).assertDoesNotExist() // the handed-over request is one
+    }
+
+    @Test
+    fun aHandedOverRequestCanBeRemovedOnlyWhileSpotifyDoesNotListIt() = runDesktopComposeUiTest(width = 800, height = 900) {
+        val removed = mutableListOf<String>()
+        var state by mutableStateOf(stateWith(listOf(chatRequest(2))).copy(handedOver = chatRequest(1)))
+        setContent { Pane(state, onRemove = { removed += it }) }
+        onNodeWithText("Up next in Spotify").assertIsDisplayed()
+        onNodeWithContentDescription("Remove").assertDoesNotExist()
+        val title = onNodeWithText("Song 1").getBoundsInRoot()
+
+        state = state.copy(handedOverRemovable = true)
+        waitForIdle()
+        onNodeWithText("Up next in Spotify").assertDoesNotExist()
+        onNodeWithText("Sent to Spotify, not in its list yet").assertIsDisplayed()
+        assertEquals(title.left, onNodeWithText("Song 1").getBoundsInRoot().left)
+        val button = onNodeWithContentDescription("Remove").getBoundsInRoot()
+        assertEquals(onNodeWithContentDescription("Actions for Song 2").getBoundsInRoot().left, button.left, "in one column")
+        onNodeWithContentDescription("Remove").performClick()
+        assertEquals(listOf("r1"), removed)
     }
 
     private val noRequestsYet = "No requests yet — new requests show up here"
