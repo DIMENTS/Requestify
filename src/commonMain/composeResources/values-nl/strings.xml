@@ -564,9 +564,12 @@
     <string name="donations_linked">Gekoppeld aan %1$s</string>
     <string name="donations_key_valid_until">Sleutel geldig tot %1$s</string>
     <string name="donations_key_expires_in">Sleutel verloopt over %1$d dagen: maak op tijd een nieuwe.</string>
+    <string name="donations_key_expires_in_one_day">Sleutel verloopt over 1 dag: maak op tijd een nieuwe.</string>
+    <string name="donations_key_expires_in_hours">Sleutel verloopt binnen 24 uur: maak nu een nieuwe.</string>
     <string name="donations_key_refused_donolink">DonoLink weigerde deze sleutel. Maak een nieuwe en plak die hier.</string>
     <string name="donations_key_refused_streamelements">StreamElements weigerde deze token. Kopieer hem opnieuw en plak hem hier.</string>
-    <string name="donations_test_failed">Kon %1$s niet bereiken: %2$s</string>
+    <string name="donations_test_failed">Kon %1$s niet bereiken. Je sleutel is opgeslagen; Requestify blijft het proberen.</string>
+    <string name="donations_test_rate_limited">%1$s heeft het nu druk. Je sleutel is opgeslagen; Requestify blijft het proberen.</string>
     <string name="donations_minimum">Minimum per verzoek</string>
     <string name="donations_minimum_hint_donolink">In euro</string>
     <string name="donations_minimum_hint_streamelements">In de valuta van je kanaal; een tip in een andere valuta wacht bij Geweigerd</string>

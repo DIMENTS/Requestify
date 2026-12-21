@@ -2,6 +2,7 @@ package nl.diments.requestify.ui.setup
 
 import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -33,7 +34,21 @@ sealed interface DonationTest {
     data class Ok(val name: String, val keyExpiresAtEpochMs: Long?) : DonationTest
 
     data object Refused : DonationTest
-    data class Failed(val message: String) : DonationTest
+
+    /** The key could not be tested, or not even be saved. */
+    data class Failed(val problem: DonationTestProblem) : DonationTest
+}
+
+/** Why a key was not tested; the card says it in its own words, never a technical message. */
+enum class DonationTestProblem {
+    /** The key could not be saved: the one from before, if any, is still the one in use. */
+    SaveFailed,
+
+    /** The platform asked to wait. The key is saved, and its source keeps trying. */
+    RateLimited,
+
+    /** The platform could not be reached or gave no usable answer. The key is saved, and its source keeps trying. */
+    Unreachable,
 }
 
 /** What the Donations card shows. [keyDaysLeft]: whole days until the DonoLink key expires, when known. */
@@ -78,6 +93,9 @@ class DonationsSetupViewModel(
 ) {
     private val test = MutableStateFlow<DonationTest>(DonationTest.Idle)
 
+    /** The test that runs now; one of another source or an older key is ended, so its answer never shows. */
+    private var testJob: Job? = null
+
     /** Bumped when a key is saved, so [DonationsCardState.hasKey] is read again. */
     private val keysChanged = MutableStateFlow(0)
 
@@ -86,11 +104,13 @@ class DonationsSetupViewModel(
 
     private fun stateOf(s: Settings, t: DonationTest, h: DonationHealth): DonationsCardState {
         val kind = s.donations.source
+        val connected = h.kind == kind && h.status == DonationStatus.Connected
         val expires = (t as? DonationTest.Ok)?.keyExpiresAtEpochMs ?: h.keyExpiresAtEpochMs.takeIf { h.kind == kind }
         return DonationsCardState(
             kind = kind,
             hasKey = keyName(kind)?.let { secrets.get(it) } != null,
-            test = t,
+            // The source tries by itself too: once it is connected the key works, whatever its test ran into.
+            test = if (connected && t is DonationTest.Failed && t.problem != DonationTestProblem.SaveFailed) DonationTest.Idle else t,
             minimumCents = if (kind == DonationSourceKind.StreamElements) s.donations.streamElementsMinimumCents else s.donations.donoLinkMinimumCents,
             // Before its source runs: StreamElements is live-only (no confirmed way to fetch tips made meanwhile).
             health = if (h.kind == kind) h else DonationHealth(kind, canCatchUp = kind != DonationSourceKind.StreamElements),
@@ -104,6 +124,7 @@ class DonationsSetupViewModel(
         // Switched on: from now on. Saved before the source starts, so it never catches up the time it was off.
         if (kind != DonationSourceKind.None) cursors.resetToNow(kind, Instant.ofEpochMilli(clock()).toString())
         if (!settings.tryUpdate { it.copy(donations = it.donations.copy(source = kind)) }) return
+        testJob?.cancel()
         test.value = DonationTest.Idle
         if (keyName(kind)?.let { secrets.get(it) } != null) runTest(kind)
     }
@@ -117,10 +138,11 @@ class DonationsSetupViewModel(
         val name = keyName(kind) ?: return
         val key = text.filterNot { it.isWhitespace() || it.isISOControl() || it.category == CharCategory.FORMAT }
             .takeIf { it.isNotEmpty() } ?: return
+        testJob?.cancel()
         try {
             secrets.put(name, key)
-        } catch (e: Exception) {
-            test.value = DonationTest.Failed(e.message ?: "could not save")
+        } catch (_: Exception) {
+            test.value = DonationTest.Failed(DonationTestProblem.SaveFailed)
             return
         }
         keysChanged.value++
@@ -149,13 +171,13 @@ class DonationsSetupViewModel(
 
     private fun runTest(kind: DonationSourceKind) {
         test.value = DonationTest.Testing
-        scope.launch {
+        testJob = scope.launch {
             test.value = when (kind) {
                 DonationSourceKind.DonoLink -> when (val me = donoLink.me()) {
                     is DonoLinkResult.Ok -> DonationTest.Ok(me.value.ownerName, me.value.keyExpiresAtEpochMs)
                     is DonoLinkResult.KeyRefused -> DonationTest.Refused
-                    is DonoLinkResult.RateLimited -> DonationTest.Failed("rate limited")
-                    is DonoLinkResult.Failed -> DonationTest.Failed(me.message)
+                    is DonoLinkResult.RateLimited -> DonationTest.Failed(DonationTestProblem.RateLimited)
+                    is DonoLinkResult.Failed -> DonationTest.Failed(DonationTestProblem.Unreachable)
                 }
                 DonationSourceKind.StreamElements -> when (val channel = streamElements.channel()) {
                     is SeResult.Ok -> {
@@ -166,7 +188,7 @@ class DonationsSetupViewModel(
                         DonationTest.Ok(channel.value.name, null)
                     }
                     SeResult.Refused -> DonationTest.Refused
-                    is SeResult.Failed -> DonationTest.Failed(channel.message)
+                    is SeResult.Failed -> DonationTest.Failed(DonationTestProblem.Unreachable)
                 }
                 DonationSourceKind.None -> DonationTest.Idle
             }

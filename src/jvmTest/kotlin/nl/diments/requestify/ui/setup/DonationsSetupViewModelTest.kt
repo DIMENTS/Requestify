@@ -17,8 +17,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import nl.diments.requestify.core.storage.inCallerSaveContext
@@ -34,6 +36,7 @@ import nl.diments.requestify.core.donations.donolink.DonoLinkResult
 import nl.diments.requestify.core.donations.streamelements.StreamElementsApi
 import nl.diments.requestify.core.secrets.InMemorySecretStore
 import nl.diments.requestify.core.secrets.SecretKeys
+import nl.diments.requestify.core.secrets.SecretStore
 import nl.diments.requestify.core.settings.DonationSourceKind
 import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.SettingsStore
@@ -55,7 +58,15 @@ class DonationsSetupViewModelTest {
     private val donoLink = object : DonoLinkFeed {
         var answer: DonoLinkResult<DonoLinkMe> = DonoLinkResult.Ok(DonoLinkMe("DIMENTS", expiry))
         var calls = 0
-        override suspend fun me(): DonoLinkResult<DonoLinkMe> = answer.also { calls++ }
+
+        /** Set: the next call answers what this gives, once it gives it. */
+        var held: CompletableDeferred<DonoLinkResult<DonoLinkMe>>? = null
+        override suspend fun me(): DonoLinkResult<DonoLinkMe> {
+            calls++
+            val waiting = held ?: return answer
+            held = null
+            return waiting.await()
+        }
         override suspend fun activity(since: String, cursor: String?): DonoLinkResult<DonoLinkPage> = error("not used")
     }
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -67,13 +78,19 @@ class DonationsSetupViewModelTest {
     private fun settings() = SettingsStore(JsonFileStore(dir.resolve("settings.json"), Settings.serializer()) { Settings() }, inCallerSaveContext())
     private fun cursors() = DonationCursorStore(JsonFileStore(dir.resolve("donations.json"), DonationCursors.serializer()) { DonationCursors() }, inCallerSaveContext())
 
-    private fun TestScope.vm(settings: SettingsStore = settings(), cursors: DonationCursorStore = cursors(), se: StreamElementsApi = streamElements) = DonationsSetupViewModel(
+    private fun TestScope.vm(
+        settings: SettingsStore = settings(),
+        cursors: DonationCursorStore = cursors(),
+        se: StreamElementsApi = streamElements,
+        secrets: SecretStore = this@DonationsSetupViewModelTest.secrets,
+        health: StateFlow<DonationHealth> = MutableStateFlow(DonationHealth()),
+    ) = DonationsSetupViewModel(
         settings = settings,
         secrets = secrets,
         cursors = cursors,
         donoLink = donoLink,
         streamElements = se,
-        health = MutableStateFlow(DonationHealth()),
+        health = health,
         scope = backgroundScope,
         clock = { now },
         openBrowser = { true },
@@ -158,6 +175,83 @@ class DonationsSetupViewModelTest {
 
         assertEquals("eyJ.jwt.sig", secrets.get(SecretKeys.STREAMELEMENTS_JWT))
         assertEquals(DonationTest.Ok("DIMENTS", null), vm.state.value.test)
+    }
+
+    @Test
+    fun aTestOfTheSourceLeftNeverCountsForTheNewOne() = runTest {
+        secrets.put(SecretKeys.STREAMELEMENTS_JWT, "refused")
+        val refusing = StreamElementsApi(HttpClient(MockEngine { respond("", HttpStatusCode.Unauthorized) }), jwt = { "refused" })
+        val vm = vm(se = refusing)
+        val answer = CompletableDeferred<DonoLinkResult<DonoLinkMe>>()
+        donoLink.held = answer
+        vm.choose(DonationSourceKind.DonoLink)
+        vm.pasteKey("dl_live_abc")
+        awaitUntil("DonoLink asked") { donoLink.calls == 1 }
+
+        vm.choose(DonationSourceKind.StreamElements)
+        awaitUntil("the refusal") { vm.state.value.test == DonationTest.Refused }
+        answer.complete(DonoLinkResult.Ok(DonoLinkMe("DonoOwner", null)))
+        testScheduler.runCurrent()
+
+        assertEquals(DonationTest.Refused, vm.state.value.test, "DonoLink's owner says nothing about StreamElements")
+        assertFalse(vm.state.value.confirmed())
+    }
+
+    @Test
+    fun aTestOfTheOldKeyNeverCountsForTheNewOne() = runTest {
+        val vm = vm()
+        vm.choose(DonationSourceKind.DonoLink)
+        val old = CompletableDeferred<DonoLinkResult<DonoLinkMe>>()
+        donoLink.held = old
+        vm.pasteKey("dl_live_old")
+        awaitUntil("the old key asked") { donoLink.calls == 1 }
+        donoLink.answer = DonoLinkResult.KeyRefused(401)
+        vm.pasteKey("dl_live_new")
+        awaitUntil("the refusal") { vm.state.value.test == DonationTest.Refused }
+        old.complete(DonoLinkResult.Ok(DonoLinkMe("DIMENTS", null)))
+        testScheduler.runCurrent()
+
+        assertEquals(DonationTest.Refused, vm.state.value.test)
+    }
+
+    @Test
+    fun aKeyThatCannotBeSavedSaysSo() = runTest {
+        val locked = object : SecretStore by secrets {
+            override fun put(key: String, value: String) = throw java.io.IOException("secrets.json cannot be read yet")
+        }
+        secrets.put(SecretKeys.DONOLINK_KEY, "dl_live_old")
+        // The key from before still works: that says nothing about the new one.
+        val vm = vm(secrets = locked, health = MutableStateFlow(DonationHealth(DonationSourceKind.DonoLink, DonationStatus.Connected)))
+        val old = CompletableDeferred<DonoLinkResult<DonoLinkMe>>()
+        donoLink.held = old
+        vm.choose(DonationSourceKind.DonoLink)
+        awaitUntil("the old key asked") { donoLink.calls == 1 }
+        vm.pasteKey("dl_live_new")
+        old.complete(DonoLinkResult.Ok(DonoLinkMe("DIMENTS", null)))
+        testScheduler.runCurrent()
+
+        assertEquals(DonationTest.Failed(DonationTestProblem.SaveFailed), vm.state.value.test)
+    }
+
+    @Test
+    fun aFailedTestIsForgottenOnceTheSourceConnects() = runTest {
+        val answers = mapOf(
+            DonoLinkResult.RateLimited(30_000) to DonationTestProblem.RateLimited,
+            DonoLinkResult.Failed("HTTP 502") to DonationTestProblem.Unreachable,
+        )
+        for ((answer, problem) in answers) {
+            val health = MutableStateFlow(DonationHealth(DonationSourceKind.DonoLink, DonationStatus.Connecting))
+            val vm = vm(health = health)
+            donoLink.answer = answer
+            vm.choose(DonationSourceKind.DonoLink)
+            vm.pasteKey("dl_live_abc")
+            awaitUntil("the failed test") { vm.state.value.test == DonationTest.Failed(problem) }
+            assertFalse(vm.state.value.confirmed())
+
+            health.value = DonationHealth(DonationSourceKind.DonoLink, DonationStatus.Connected)
+            awaitUntil("the test forgotten") { vm.state.value.test == DonationTest.Idle }
+            assertTrue(vm.state.value.confirmed(), "the source works, so the key does")
+        }
     }
 
     @Test

@@ -564,9 +564,12 @@
     <string name="donations_linked">Linked to %1$s</string>
     <string name="donations_key_valid_until">Key valid until %1$s</string>
     <string name="donations_key_expires_in">Key expires in %1$d days: make a new one in time.</string>
+    <string name="donations_key_expires_in_one_day">Key expires in 1 day: make a new one in time.</string>
+    <string name="donations_key_expires_in_hours">Key expires within 24 hours: make a new one now.</string>
     <string name="donations_key_refused_donolink">DonoLink refused this key. Make a new one and paste it here.</string>
     <string name="donations_key_refused_streamelements">StreamElements refused this token. Copy it again and paste it here.</string>
-    <string name="donations_test_failed">Couldn’t reach %1$s: %2$s</string>
+    <string name="donations_test_failed">Couldn’t reach %1$s. Your key is saved; Requestify keeps trying.</string>
+    <string name="donations_test_rate_limited">%1$s is busy right now. Your key is saved; Requestify keeps trying.</string>
     <string name="donations_minimum">Minimum per request</string>
     <string name="donations_minimum_hint_donolink">In euros</string>
     <string name="donations_minimum_hint_streamelements">In your channel’s currency; a tip in another currency waits in Rejected</string>

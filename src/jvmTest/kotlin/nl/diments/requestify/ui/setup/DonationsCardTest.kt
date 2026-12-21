@@ -36,6 +36,8 @@ import nl.diments.requestify.core.donations.donolink.DonoLinkPage
 import nl.diments.requestify.core.donations.donolink.DonoLinkResult
 import nl.diments.requestify.core.donations.streamelements.StreamElementsApi
 import nl.diments.requestify.core.secrets.InMemorySecretStore
+import nl.diments.requestify.core.secrets.SecretKeys
+import nl.diments.requestify.core.secrets.SecretStore
 import nl.diments.requestify.core.settings.DonationSourceKind
 import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.SettingsStore
@@ -65,12 +67,17 @@ class DonationsCardTest {
     private val now = Instant.parse("2026-11-18T20:00:00Z").toEpochMilli()
     private val day = 24 * 3_600_000L
 
-    private fun vm(expiry: Long?, health: DonationHealth = DonationHealth()) = DonationsSetupViewModel(
+    private fun vm(
+        expiry: Long?,
+        health: DonationHealth = DonationHealth(),
+        secrets: SecretStore = InMemorySecretStore(),
+        me: DonoLinkResult<DonoLinkMe> = DonoLinkResult.Ok(DonoLinkMe("DIMENTS", expiry)),
+    ) = DonationsSetupViewModel(
         settings = SettingsStore(JsonFileStore(dir.resolve("settings.json"), Settings.serializer()) { Settings() }, inCallerSaveContext()),
-        secrets = InMemorySecretStore(),
+        secrets = secrets,
         cursors = DonationCursorStore(JsonFileStore(dir.resolve("donations.json"), DonationCursors.serializer()) { DonationCursors() }, inCallerSaveContext()),
         donoLink = object : DonoLinkFeed {
-            override suspend fun me(): DonoLinkResult<DonoLinkMe> = DonoLinkResult.Ok(DonoLinkMe("DIMENTS", expiry))
+            override suspend fun me(): DonoLinkResult<DonoLinkMe> = me
             override suspend fun activity(since: String, cursor: String?): DonoLinkResult<DonoLinkPage> = error("not used")
         },
         streamElements = StreamElementsApi(HttpClient(MockEngine { respond("", HttpStatusCode.Unauthorized) }), jwt = { "t" }),
@@ -99,6 +106,74 @@ class DonationsCardTest {
         setContent { RequestifyTheme(BrandSeed, dark = true) { DonationsCard(vm) } }
 
         onNodeWithText("Key expires in 6 days", substring = true).assertIsDisplayed()
+    }
+
+    /** The card after a restart: a key saved before, no test yet, and the source connected with [expiry]. */
+    private fun afterRestart(expiry: Long?) = vm(
+        expiry = expiry,
+        health = DonationHealth(DonationSourceKind.DonoLink, DonationStatus.Connected, keyExpiresAtEpochMs = expiry),
+        secrets = InMemorySecretStore().apply { put(SecretKeys.DONOLINK_KEY, "dl_live_abc") },
+        me = DonoLinkResult.Failed("not asked"),
+    ).apply { choose(DonationSourceKind.DonoLink) }
+
+    @Test
+    fun aSavedKeySaysWhenItExpires() {
+        val texts = mapOf(
+            now + 3 * day + 1 to "A key is saved. Key expires in 3 days: make a new one in time.",
+            now + day + 1 to "A key is saved. Key expires in 1 day: make a new one in time.",
+            now + day / 24 to "A key is saved. Key expires within 24 hours: make a new one now.",
+            now + 30 * day to "A key is saved. Key valid until",
+            null to "A key is saved.",
+        )
+        for ((expiry, text) in texts) runComposeUiTest {
+            setContent { RequestifyTheme(BrandSeed, dark = true) { DonationsCard(afterRestart(expiry)) } }
+            onNodeWithText(text, substring = true).assertIsDisplayed()
+            if (expiry == null) onAllNodesWithText("Key ", substring = true).assertCountEquals(0)
+        }
+    }
+
+    @Test
+    fun theLastDaysOfAPastedKeyAreNoPlural() {
+        val texts = mapOf(
+            now + day + 1 to "Linked to DIMENTS · Key expires in 1 day: make a new one in time.",
+            now + day / 24 to "Linked to DIMENTS · Key expires within 24 hours: make a new one now.",
+        )
+        for ((expiry, text) in texts) runComposeUiTest {
+            val vm = vm(expiry)
+            vm.choose(DonationSourceKind.DonoLink)
+            vm.pasteKey("dl_live_abc")
+            setContent { RequestifyTheme(BrandSeed, dark = true) { DonationsCard(vm) } }
+            onNodeWithText(text).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun aFailedTestSaysWhatHappensNextInItsOwnWords() {
+        val texts = mapOf(
+            DonoLinkResult.RateLimited(30_000) to "DonoLink is busy right now. Your key is saved; Requestify keeps trying.",
+            DonoLinkResult.Failed("HTTP 502") to "Couldn’t reach DonoLink. Your key is saved; Requestify keeps trying.",
+        )
+        for ((answer, text) in texts) runComposeUiTest {
+            val vm = vm(expiry = null, me = answer)
+            vm.choose(DonationSourceKind.DonoLink)
+            vm.pasteKey("dl_live_abc")
+            setContent { RequestifyTheme(BrandSeed, dark = true) { DonationsCard(vm) } }
+            onNodeWithText(text).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun aKeyThatCannotBeSavedIsNotAConnectionProblem() = runComposeUiTest {
+        val locked = object : SecretStore by InMemorySecretStore() {
+            override fun put(key: String, value: String) = throw java.io.IOException("secrets.json cannot be read yet")
+        }
+        val vm = vm(expiry = null, secrets = locked)
+        vm.choose(DonationSourceKind.DonoLink)
+        vm.pasteKey("dl_live_abc")
+        setContent { RequestifyTheme(BrandSeed, dark = true) { DonationsCard(vm) } }
+
+        onNodeWithText("Can’t change this yet: its file can’t be read. Try again in a moment.").assertIsDisplayed()
+        onAllNodesWithText("Couldn’t reach", substring = true).assertCountEquals(0)
     }
 
     @Test
