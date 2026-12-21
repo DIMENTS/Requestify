@@ -21,6 +21,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -473,6 +474,66 @@ class PlaybackControllerTest {
             ),
             events,
         )
+    }
+
+    @Test
+    fun aSecondSkipWhileSpotifyIsAMomentBehindStillStartsTheNextRequest() = runTest {
+        val player = fakePlayer()
+        val r2 = request("r2")
+        val controller = startAt60s(player)
+        controller.enqueue(r1)
+        controller.enqueue(r2)
+        runCurrent()
+
+        controller.skip()
+        backgroundScope.launch {
+            delay(700) // R1 plays already, but until then Spotify reports A
+            player.plays(r1.track)
+        }
+        advance(300)
+        controller.skip()
+        assertEquals(
+            listOf("addToQueue" to r1.track.uri, "skipNext" to null, "addToQueue" to r2.track.uri, "skipNext" to null),
+            player.commands().map { it.name to it.arg },
+        )
+        player.plays(r2.track)
+        advance(1_000)
+        assertEquals(r2, controller.nowPlaying.value?.request)
+        assertEquals(listOf(r1), controller.history.value.map { it.request })
+        assertTrue(controller.queue.value.items.isEmpty())
+    }
+
+    @Test
+    fun aSecondSkipOfALocalFileWaitsForSpotifyToo() = runTest {
+        val player = fakePlayer()
+        val r2 = request("r2")
+        player.playsLocalFile("one", progressMs = 60_000)
+        val controller = controller(player)
+        controller.enqueue(r1)
+        controller.enqueue(r2)
+        controller.start()
+        runCurrent()
+
+        controller.skip()
+        backgroundScope.launch {
+            delay(700)
+            player.plays(r1.track)
+        }
+        controller.skip()
+        assertEquals(listOf(r1.track.uri, r2.track.uri), player.callsTo("addToQueue").map { it.arg })
+    }
+
+    @Test
+    fun aSecondSkipWaitsTwoSecondsAtMost() = runTest {
+        val player = fakePlayer()
+        val controller = startAt60s(player)
+        controller.enqueue(r1)
+        runCurrent()
+        controller.skip()
+        val before = testScheduler.currentTime
+        controller.skip() // Spotify keeps reporting A
+        assertEquals(listOf(before, before + 2_000), player.callsTo("skipNext").map { it.atMs })
+        assertEquals(r1, controller.handedOver.value, "nobody saw it start")
     }
 
     @Test

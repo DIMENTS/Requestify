@@ -33,6 +33,7 @@ import nl.diments.requestify.core.queue.PersistedPlayback
 import nl.diments.requestify.core.queue.PlayedEntry
 import nl.diments.requestify.core.queue.QueueStore
 import nl.diments.requestify.core.queue.RequestQueue
+import nl.diments.requestify.core.spotify.CurrentlyPlaying
 import nl.diments.requestify.core.spotify.RecentTrack
 import nl.diments.requestify.core.spotify.SpotifyPlayer
 import nl.diments.requestify.core.spotify.SpotifyResult
@@ -499,20 +500,33 @@ class PlaybackController(
     }
 
     /**
-     * The track a skip ends now. While a request is handed over Spotify is asked: when it started since the last poll it
-     * is settled as started, so it does not count as gone (and come back to the queue) once it is skipped, and the next
-     * request can go. When Spotify does not answer, or still reports the song before it, the last poll decides. Caller
-     * holds [spotifyMutex].
+     * What a skip ends now. While a request is handed over Spotify is asked: when it started since the last poll it is
+     * settled as started, so it does not count as gone (and come back to the queue) once it is skipped, and the next
+     * request can go. Right after a skip Spotify can still report the song from before it: then it is asked again,
+     * [SKIP_ASKS_AGAIN] times at most. When it does not answer, or keeps reporting that song, the last poll decides.
+     * Caller holds [spotifyMutex].
      */
     private suspend fun trackToSkip(): String? {
-        if (!syncState() || _handedOver.value == null) return liveTrackId()
-        val now = player.currentlyPlaying() as? SpotifyResult.Ok ?: return liveTrackId()
-        val trackId = now.value?.itemId
-        withState {
-            val started = trackId != null && trackId != lastItemId && trackId == _handedOver.value?.track?.id
-            if (started) settleTrackChange(trackId, spotifyQueue = null, playedSince = null)
+        if (!syncState() || _handedOver.value == null) return liveItemId()
+        var now = player.currentlyPlaying()
+        var again = SKIP_ASKS_AGAIN
+        while (again-- > 0 && reportsSkipped(now)) {
+            delay(config.settlePollMs)
+            now = player.currentlyPlaying()
         }
-        return trackId
+        if (now !is SpotifyResult.Ok) return liveItemId()
+        val itemId = now.value?.itemId
+        withState {
+            val started = itemId != null && itemId != lastItemId && itemId == _handedOver.value?.track?.id
+            if (started) settleTrackChange(itemId, spotifyQueue = null, playedSince = null)
+        }
+        return itemId
+    }
+
+    /** Spotify is a moment behind: it still reports the song that was just skipped. Caller holds [spotifyMutex]. */
+    private fun reportsSkipped(now: SpotifyResult<CurrentlyPlaying?>): Boolean {
+        val itemId = (now as? SpotifyResult.Ok)?.value?.itemId ?: return false
+        return skipped?.isFor(itemId) == true
     }
 
     /** Skips [trackId], the track that plays. Caller holds [spotifyMutex]. */
@@ -550,6 +564,9 @@ class PlaybackController(
 
     /** The track the last poll found playing (or paused); null while the last played song is shown. */
     private fun liveTrackId(): String? = _nowPlaying.value?.takeIf { it.kind == NowPlayingKind.Live }?.track?.id
+
+    /** [liveTrackId], or the local file or podcast episode that plays. Caller holds [spotifyMutex]. */
+    private fun liveItemId(): String? = liveTrackId() ?: lastItemId
 
     /** The Spotify login changed: the permission is checked again by asking for the recently played song. */
     fun onLoginChanged() {
@@ -1112,6 +1129,9 @@ class PlaybackController(
 
 /** How often [PlaybackController.awaitSaved] tries queue.json again while it cannot be saved. */
 private const val SAVE_RETRY_MS = 1_000L
+
+/** How often a skip asks Spotify again while it still reports the song skipped before it. */
+private const val SKIP_ASKS_AGAIN = 2
 
 /** The longest the loop waits without looking at the clock. */
 private const val WAIT_STRETCH_MS = 60_000L
