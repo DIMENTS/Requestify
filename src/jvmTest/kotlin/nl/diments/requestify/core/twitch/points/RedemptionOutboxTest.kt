@@ -424,4 +424,22 @@ class RedemptionOutboxTest {
             results.toList(),
         )
     }
+
+    /** Twitch's list of waiting redemptions can be read just before a refund lands: the catch-up then refunds it again. */
+    @Test
+    fun aRefundSentTwiceIsReportedOnce() = runTest {
+        val helix = helix()
+        val outbox = outbox(helix)
+        val results = CopyOnWriteArrayList<OutboxResult>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { outbox.results.collect { results += it } }
+        outbox.start()
+        outbox.enqueue("rw1", "red1", CANCELED)
+        awaitUntil("sent") { results.isNotEmpty() }
+
+        helix.patchStatuses += 404 // no longer waiting: it was refunded
+        outbox.enqueue("rw1", "red1", CANCELED)
+        awaitUntil("dropped") { helix.patches.size == 2 && outbox.entries.value.isEmpty() }
+        settle()
+        assertEquals(listOf<OutboxResult>(OutboxResult.Sent("red1", CANCELED)), results.toList())
+    }
 }

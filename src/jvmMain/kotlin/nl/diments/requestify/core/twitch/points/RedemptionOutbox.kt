@@ -200,11 +200,12 @@ class RedemptionOutbox(
             } catch (e: Exception) {
                 TwitchResult.Failed(e::class.simpleName ?: "error") // never let one call end the sender
             }
+            val report = reportOf(head, result) // before [answered] counts this one as sent
             val waitMs = synchronized(lock) {
                 if (inFlight === head) inFlight = null
                 answered(head, result)
             }
-            reportOf(head, result)?.let { _results.tryEmit(it) }
+            report?.let { _results.tryEmit(it) }
             if (waitMs == null) return // until the next start
             if (waitMs > 0) delay(waitMs)
         }
@@ -236,15 +237,17 @@ class RedemptionOutbox(
         }
     }
 
-    /** The Log's view of an answer; null for one that only waits (logged out, rate limited). */
+    /**
+     * The Log's view of an answer; null for one that only waits (logged out, rate limited), and for a refund sent once
+     * more that Twitch no longer knows: what became of that redemption was reported the first time.
+     */
     private fun reportOf(head: OutboxEntry, result: TwitchResult<Unit>): OutboxResult? = when (result) {
         is TwitchResult.Ok -> OutboxResult.Sent(head.redemptionId, head.status)
-        TwitchResult.NotFound ->
-            if (head.status == RedemptionStatus.CANCELED && head.tries == 0) {
-                OutboxResult.SettledElsewhere(head.redemptionId, head.status)
-            } else {
-                OutboxResult.Sent(head.redemptionId, head.status)
-            }
+        TwitchResult.NotFound -> when {
+            head.status != RedemptionStatus.CANCELED || head.tries > 0 -> OutboxResult.Sent(head.redemptionId, head.status)
+            wasSent(head.redemptionId) -> null
+            else -> OutboxResult.SettledElsewhere(head.redemptionId, head.status)
+        }
         is TwitchResult.Forbidden -> OutboxResult.GaveUp(head.redemptionId, head.status)
         is TwitchResult.BadRequest, is TwitchResult.Failed, TwitchResult.LoginNeeded ->
             OutboxResult.Retrying(head.redemptionId, head.status, head.tries + 1)
