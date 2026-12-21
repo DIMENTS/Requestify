@@ -837,4 +837,52 @@ class RequestsGateTest {
         runCurrent()
         assertEquals(minute, saved().lastSeenLiveMs, "Bits since then may be missed")
     }
+
+    /** The app was closed while live, [ago] ago. */
+    private fun TestScope.closedWhileLive(ago: Long) {
+        JsonFileStore(dir.resolve("stream.json"), StreamState.serializer()) { StreamState() }
+            .write(StreamState(live = true, lastSeenLiveMs = 0, streamStartedAtEpochMs = 0))
+        slept = ago - testScheduler.currentTime
+    }
+
+    @Test
+    fun requestsOpenedByHandBeforeTwitchSaysOfflineStayOpen() = runTest {
+        closedWhileLive(60 * minute)
+        val gate = gate()
+        gate.toggle()
+        gate.onLive(false, read = true)
+        runCurrent()
+        assertTrue(gate.open.value)
+        assertTrue(gate.status.value.manual)
+        assertTrue(gate.status.value.clearPostponed)
+        assertEquals(0, cleared)
+
+        gate.toggle()
+        runCurrent()
+        assertEquals(1, cleared, "closing clears, as after any manual open while offline")
+    }
+
+    @Test
+    fun requestsOpenedByHandBeforeAnOfflineEventStayOpenThroughTheGrace() = runTest {
+        closedWhileLive(2 * minute)
+        val gate = gate()
+        gate.toggle()
+        gate.onLive(false)
+        assertTrue(gate.open.value)
+        wait(grace)
+        assertTrue(gate.open.value)
+        assertEquals(0, cleared)
+    }
+
+    @Test
+    fun anOpenAndCloseBeforeTwitchAnswersFollowsTheNormalEnd() = runTest {
+        closedWhileLive(60 * minute)
+        val gate = gate()
+        gate.toggle()
+        gate.toggle()
+        gate.onLive(false, read = true)
+        runCurrent()
+        assertFalse(gate.open.value)
+        assertEquals(1, cleared)
+    }
 }

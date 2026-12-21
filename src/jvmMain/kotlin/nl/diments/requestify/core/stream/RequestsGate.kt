@@ -142,7 +142,10 @@ class RequestsGate(
      */
     private var heard = false
 
-    /** Toggled by hand while a saved "live" was not confirmed yet: the toggle decides, as while live. */
+    /**
+     * Toggled by hand while a saved "live" was not confirmed yet: the toggle decides. When Twitch then says offline, an
+     * open was made after that stream, as the title bar showed it.
+     */
     private var toggledUnconfirmed = false
 
     /** Between [start] and [stop]: the heartbeat may run. */
@@ -253,7 +256,8 @@ class RequestsGate(
                 else -> {
                     happened += GateEvent.WentOffline(now)
                     val since = if (leftover && read) minOf(now, s.lastSeenLiveMs ?: now) else now
-                    val offline = s.copy(live = false, offlineSinceMs = since)
+                    val opened = unconfirmed && toggledUnconfirmed && s.override == true
+                    val offline = s.copy(live = false, offlineSinceMs = since, overrideAfterStream = opened, clearPostponed = opened)
                     // Offline since longer than the grace: the stream ended while nobody looked.
                     if (since + graceMs > now) offline else ended(offline).also { clear = it.second }.first
                 }
