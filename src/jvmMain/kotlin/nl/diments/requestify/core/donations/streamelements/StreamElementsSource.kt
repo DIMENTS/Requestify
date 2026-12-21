@@ -30,8 +30,9 @@ import nl.diments.requestify.core.settings.DonationSourceKind
 /**
  * StreamElements tips as requests, live only: no confirmed way exists to fetch tips made while Requestify could not
  * hear them (docs/superpowers/specs/2026-11-18-streamelements-api-notes.md), so every such time is reported on [gaps]
- * for the Log instead: a lost connection, and the time the app was off (from when it was last connected, kept in the
- * cursor store every minute and at [stop], and reported once that can be read). A blip shorter than a minute is no gap.
+ * for the Log instead: a lost connection, the time the PC slept, and the time the app was off (from when it was last
+ * connected, kept in the cursor store every minute and at [stop], and reported once that can be read). A blip shorter
+ * than a minute is no gap.
  */
 class StreamElementsSource(
     private val feed: AstroFeed,
@@ -54,6 +55,9 @@ class StreamElementsSource(
     /** The last connected moment of an earlier run was looked at: only then may [remember] replace it. Guarded by [lock]. */
     private var savedRead = false
 
+    /** When this run was last known to be running while connected (every minute); null before it connected. Guarded by [lock]. */
+    private var lastBeat: Long? = null
+
     private val _health = MutableStateFlow(DonationHealth(DonationSourceKind.StreamElements, canCatchUp = false))
     override val health: StateFlow<DonationHealth> = _health.asStateFlow()
 
@@ -66,6 +70,7 @@ class StreamElementsSource(
             lostAt = null
             firstConnectedAt = null
             savedRead = false
+            lastBeat = null
             job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 launch(start = CoroutineStart.UNDISPATCHED) { feed.tips.collect(::onTip) }
                 launch(start = CoroutineStart.UNDISPATCHED) { readOffSince() }
@@ -138,20 +143,21 @@ class StreamElementsSource(
                         synchronized(lock) {
                             reportGap(lostAt, now)
                             lostAt = null
+                            lastBeat = now
                             if (firstConnectedAt == null) firstConnectedAt = now
                         }
                         set(DonationStatus.Connected, null)
                         heartbeat?.cancel()
                         heartbeat = launch {
                             while (true) {
-                                remember()
+                                beat()
                                 delay(HEARTBEAT_MS)
                             }
                         }
                     }
                     is AstroState.Disconnected -> {
                         heartbeat?.cancel()
-                        synchronized(lock) { if (lostAt == null) lostAt = state.sinceEpochMs }
+                        synchronized(lock) { if (lostAt == null) lostAt = sleptSince(state.sinceEpochMs) ?: state.sinceEpochMs }
                         set(DonationStatus.Retrying, state.sinceEpochMs)
                     }
                     AstroState.Refused -> {
@@ -173,6 +179,19 @@ class StreamElementsSource(
         _health.value = health.value.copy(status = status, retryingSinceMs = retryingSince)
     }
 
+    /** Every minute while connected. After a sleep that is late, and what was sent meanwhile is gone. */
+    private fun beat() {
+        synchronized(lock) {
+            val now = clock()
+            reportGap(sleptSince(now), now)
+            lastBeat = now
+            remember()
+        }
+    }
+
+    /** Since when the PC slept, when the last [beat] is too long before [now] for anything else; null when it did not. */
+    private fun sleptSince(now: Long): Long? = lastBeat?.takeIf { now - it > SLEPT_MS }
+
     /** Keeps "connected until now", so the next start knows since when the app was off. */
     private fun remember() {
         synchronized(lock) {
@@ -186,6 +205,9 @@ class StreamElementsSource(
     private companion object {
         const val HEARTBEAT_MS = 60_000L
         const val MIN_GAP_MS = 60_000L
+
+        /** Two beats: a busy PC is late too, but not by that much. */
+        const val SLEPT_MS = 120_000L
         val RETRY_MS = listOf(5_000L, 10_000L, 20_000L, 40_000L, 60_000L)
     }
 }

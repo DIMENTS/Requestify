@@ -71,6 +71,7 @@ class StreamElementsSourceTest {
         val kept = mutableListOf<Donation>()
         val ignored = mutableListOf<Pair<String, IgnoredReason>>()
         var failures = 0
+
         suspend fun handle(d: Donation) {
             calls += d.id
             if (failures > 0) {
@@ -115,7 +116,10 @@ class StreamElementsSourceTest {
 
     private class Run(val source: StreamElementsSource, val feed: FakeFeed, val sink: Sink, val gaps: List<LogRecord.GapNoticed>)
 
-    private fun TestScope.now() = base + testScheduler.currentTime
+    /** How long the PC slept so far: the clock went on, the app did not. */
+    private var slept = 0L
+
+    private fun TestScope.now() = base + testScheduler.currentTime + slept
 
     private fun TestScope.start(store: DonationCursorStore = cursors()): Run {
         val feed = FakeFeed()
@@ -228,6 +232,41 @@ class StreamElementsSourceTest {
         r.feed.state.value = AstroState.Refused
         runCurrent()
         assertEquals(DonationStatus.KeyRefused, r.source.health.value.status)
+    }
+
+    @Test
+    fun aSleepLeavesAGap() = runTest {
+        val r = start()
+        r.feed.state.value = AstroState.Connected
+        wait(5 * minute)
+        val lastBeat = now()
+        wait(30_000)
+        slept = 600 * minute
+        wait(30_000) // the PC is awake: the app notices before the connection does
+        val awake = now()
+        assertEquals(listOf(gap(lastBeat, awake)), r.gaps)
+
+        r.feed.state.value = AstroState.Disconnected(now())
+        wait(1_000)
+        r.feed.state.value = AstroState.Connected
+        wait(5 * minute)
+        assertEquals(1, r.gaps.size, "reported once")
+        assertEquals(iso(now()), cursors().get(DonationSourceKind.StreamElements)?.since)
+    }
+
+    @Test
+    fun aSleepThatTheConnectionNoticesFirstLeavesOneGap() = runTest {
+        val r = start()
+        r.feed.state.value = AstroState.Connected
+        wait(5 * minute)
+        val lastBeat = now()
+        wait(30_000)
+        slept = 600 * minute
+        r.feed.state.value = AstroState.Disconnected(now())
+        wait(1_000)
+        r.feed.state.value = AstroState.Connected
+        wait(5 * minute)
+        assertEquals(listOf(gap(lastBeat, now() - 5 * minute)), r.gaps)
     }
 
     @Test
