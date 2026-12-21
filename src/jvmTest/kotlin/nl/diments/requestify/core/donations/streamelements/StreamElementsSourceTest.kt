@@ -3,8 +3,10 @@ package nl.diments.requestify.core.donations.streamelements
 import java.nio.file.Path
 import java.time.Instant
 import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteRecursively
+import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -15,6 +17,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -25,6 +28,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.JsonPrimitive
 import nl.diments.requestify.core.model.IgnoredReason
+import nl.diments.requestify.core.storage.SaveContext
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.donations.Donation
 import nl.diments.requestify.core.donations.DonationCursor
@@ -81,6 +85,21 @@ class StreamElementsSourceTest {
         JsonFileStore(dir.resolve("donations.json"), DonationCursors.serializer(), retryDelaysMs = emptyList()) { DonationCursors() },
         inCallerSaveContext(),
     )
+
+    /** A store whose donations.json cannot be read yet (a folder is in its place); [becomesReadable] ends that. */
+    private fun TestScope.unreadableCursors(): DonationCursorStore {
+        dir.resolve("donations.json").resolve("blocker").createDirectories()
+        return DonationCursorStore(
+            JsonFileStore(dir.resolve("donations.json"), DonationCursors.serializer(), retryDelaysMs = emptyList()) { DonationCursors() },
+            SaveContext(backgroundScope, { now() }, StandardTestDispatcher(testScheduler)),
+        )
+    }
+
+    /** donations.json can be read again: last connected at [sinceMs]. The store reads it within 5 s. */
+    private fun becomesReadable(sinceMs: Long) {
+        dir.resolve("donations.json").deleteRecursively()
+        dir.resolve("donations.json").writeText("""{"streamElements":{"since":"${iso(sinceMs)}"}}""")
+    }
 
     private fun tip(id: String) = buildJsonObject {
         put("_id", id)
@@ -223,5 +242,38 @@ class StreamElementsSourceTest {
         wait(5_000 + 10_000)
         assertEquals(listOf("se-t1"), r.sink.kept.map { it.id }, "a paid tip is never dropped")
         assertEquals(3, r.sink.calls.size)
+    }
+
+    @Test
+    fun theTimeTheAppWasOffIsReportedOnceItCanBeRead() = runTest {
+        val r = start(unreadableCursors())
+        wait(2_000)
+        r.feed.state.value = AstroState.Connected
+        r.feed.tips.emit(tip("t1"))
+        runCurrent()
+        val connectedAt = now()
+        assertEquals(listOf("se-t1"), r.sink.calls, "tips do not wait for the file")
+        assertTrue(r.gaps.isEmpty(), "not known yet")
+
+        wait(2 * minute)
+        becomesReadable(sinceMs = base - 30 * minute)
+        wait(5_000)
+        assertEquals(listOf(gap(base - 30 * minute, connectedAt)), r.gaps, "off until it connected")
+        assertEquals(DonationStatus.Connected, r.source.health.value.status)
+        r.source.stop()
+        runCurrent()
+        assertEquals(iso(now()), cursors().get(DonationSourceKind.StreamElements)?.since)
+    }
+
+    @Test
+    fun theTimeTheAppWasOffReadBeforeItConnectsIsOneGap() = runTest {
+        val r = start(unreadableCursors())
+        r.feed.state.value = AstroState.Disconnected(now())
+        becomesReadable(sinceMs = base - 30 * minute)
+        wait(5_000)
+        assertTrue(r.gaps.isEmpty())
+        r.feed.state.value = AstroState.Connected
+        runCurrent()
+        assertEquals(listOf(gap(base - 30 * minute, now())), r.gaps)
     }
 }

@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import nl.diments.requestify.core.model.IgnoredReason
@@ -30,7 +31,7 @@ import nl.diments.requestify.core.settings.DonationSourceKind
  * StreamElements tips as requests, live only: no confirmed way exists to fetch tips made while Requestify could not
  * hear them (docs/superpowers/specs/2026-11-18-streamelements-api-notes.md), so every such time is reported on [gaps]
  * for the Log instead: a lost connection, and the time the app was off (from when it was last connected, kept in the
- * cursor store every minute and at [stop]). A blip shorter than a minute is no gap.
+ * cursor store every minute and at [stop], and reported once that can be read). A blip shorter than a minute is no gap.
  */
 class StreamElementsSource(
     private val feed: AstroFeed,
@@ -44,6 +45,15 @@ class StreamElementsSource(
     private val lock = Any()
     private var job: Job? = null
 
+    /** Since when tips can have been missed; null while connected. Guarded by [lock]. */
+    private var lostAt: Long? = null
+
+    /** When this run first connected; null before that. Guarded by [lock]. */
+    private var firstConnectedAt: Long? = null
+
+    /** The last connected moment of an earlier run was looked at: only then may [remember] replace it. Guarded by [lock]. */
+    private var savedRead = false
+
     private val _health = MutableStateFlow(DonationHealth(DonationSourceKind.StreamElements, canCatchUp = false))
     override val health: StateFlow<DonationHealth> = _health.asStateFlow()
 
@@ -53,11 +63,13 @@ class StreamElementsSource(
     override fun start() {
         synchronized(lock) {
             if (job?.isActive == true) return
-            // Off since the last connected moment of an earlier run (none on the very first start).
-            val lostAt = cursors.get(DonationSourceKind.StreamElements)?.since?.let { Instant.parse(it).toEpochMilli() }
+            lostAt = null
+            firstConnectedAt = null
+            savedRead = false
             job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 launch(start = CoroutineStart.UNDISPATCHED) { feed.tips.collect(::onTip) }
-                launch(start = CoroutineStart.UNDISPATCHED) { followState(lostAt) }
+                launch(start = CoroutineStart.UNDISPATCHED) { readOffSince() }
+                launch(start = CoroutineStart.UNDISPATCHED) { followState() }
             }
             feed.start()
         }
@@ -96,16 +108,38 @@ class StreamElementsSource(
         }
     }
 
-    private suspend fun followState(offSince: Long?) {
-        var lostAt = offSince
+    /**
+     * Off since the last connected moment of an earlier run (none on the very first start): at once, or, when
+     * donations.json could not be read at start, once it can be. Until then the tips come in as usual.
+     */
+    private suspend fun readOffSince() {
+        cursors.loadFailed.first { !it }
+        synchronized(lock) {
+            val offSince = cursors.get(DonationSourceKind.StreamElements)?.since?.let { Instant.parse(it).toEpochMilli() }
+            savedRead = true
+            val connected = firstConnectedAt
+            if (connected == null) lostAt = offSince ?: lostAt else reportGap(offSince, connected)
+            if (feed.state.value == AstroState.Connected) remember()
+        }
+    }
+
+    /** Reports the time from [from] (null: nothing was missed) to [to], unless it is only a blip. */
+    private fun reportGap(from: Long?, to: Long) {
+        if (from != null && to - from >= MIN_GAP_MS) _gaps.tryEmit(gap(from, to))
+    }
+
+    private suspend fun followState() {
         var heartbeat: Job? = null
         coroutineScope {
             feed.state.collect { state ->
                 when (state) {
                     AstroState.Connected -> {
                         val now = clock()
-                        lostAt?.let { if (now - it >= MIN_GAP_MS) _gaps.tryEmit(gap(it, now)) }
-                        lostAt = null
+                        synchronized(lock) {
+                            reportGap(lostAt, now)
+                            lostAt = null
+                            if (firstConnectedAt == null) firstConnectedAt = now
+                        }
                         set(DonationStatus.Connected, null)
                         heartbeat?.cancel()
                         heartbeat = launch {
@@ -117,7 +151,7 @@ class StreamElementsSource(
                     }
                     is AstroState.Disconnected -> {
                         heartbeat?.cancel()
-                        if (lostAt == null) lostAt = state.sinceEpochMs
+                        synchronized(lock) { if (lostAt == null) lostAt = state.sinceEpochMs }
                         set(DonationStatus.Retrying, state.sinceEpochMs)
                     }
                     AstroState.Refused -> {
@@ -141,7 +175,9 @@ class StreamElementsSource(
 
     /** Keeps "connected until now", so the next start knows since when the app was off. */
     private fun remember() {
-        cursors.save(DonationSourceKind.StreamElements, DonationCursor(Instant.ofEpochMilli(clock()).toString()))
+        synchronized(lock) {
+            if (savedRead) cursors.save(DonationSourceKind.StreamElements, DonationCursor(Instant.ofEpochMilli(clock()).toString()))
+        }
     }
 
     private fun gap(from: Long, to: Long) =

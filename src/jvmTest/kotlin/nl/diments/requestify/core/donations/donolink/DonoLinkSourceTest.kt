@@ -6,14 +6,17 @@ import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteRecursively
+import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -21,6 +24,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import nl.diments.requestify.core.storage.SaveContext
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.donations.Donation
 import nl.diments.requestify.core.donations.DonationCursor
@@ -88,6 +92,21 @@ class DonoLinkSourceTest {
         JsonFileStore(dir.resolve("donations.json"), DonationCursors.serializer(), retryDelaysMs = emptyList()) { DonationCursors() },
         inCallerSaveContext(),
     )
+
+    /** A store whose donations.json cannot be read yet (a folder is in its place); [becomesReadable] ends that. */
+    private fun TestScope.unreadableCursors(): DonationCursorStore {
+        dir.resolve("donations.json").resolve("blocker").createDirectories()
+        return DonationCursorStore(
+            JsonFileStore(dir.resolve("donations.json"), DonationCursors.serializer(), retryDelaysMs = emptyList()) { DonationCursors() },
+            SaveContext(backgroundScope, { now() }, StandardTestDispatcher(testScheduler)),
+        )
+    }
+
+    /** donations.json can be read again, with DonoLink's cursor at [sinceMs]; the store reads it within 5 s. */
+    private fun becomesReadable(sinceMs: Long) {
+        dir.resolve("donations.json").deleteRecursively()
+        dir.resolve("donations.json").writeText("""{"donoLink":{"since":"${iso(sinceMs)}"}}""")
+    }
 
     /** Every hand-over (calls) and what a handler that drops known ids would keep (kept). */
     private class Sink {
@@ -318,5 +337,64 @@ class DonoLinkSourceTest {
         feed.me = DonoLinkResult.KeyRefused(0) // no key saved yet
         val src = source(feed, Sink())
         assertEquals(DonationStatus.NoKey, src.health.value.status, "no key yet is not a refused key")
+    }
+
+    @Test
+    fun aCursorReadLateStillCatchesUpTheTimeTheAppWasOff() = runTest {
+        val store = unreadableCursors()
+        val feed = FakeFeed()
+        feed.items += item("don_off", base - 600_000) // while Requestify was off
+        feed.items += item("don_live", base + 1_000)
+        val sink = Sink()
+        source(feed, sink, store)
+        wait(5_000)
+        assertEquals(listOf("dl-don_live"), sink.calls, "live donations do not wait for the file")
+
+        becomesReadable(sinceMs = base - 3_600_000)
+        wait(10_000)
+        assertEquals(listOf("dl-don_live", "dl-don_off"), sink.calls, "caught up, and the live one not handed over again")
+        assertEquals(DonationCursor(iso(base + 1_000), setOf("don_live")), cursors().get(DonationSourceKind.DonoLink))
+    }
+
+    @Test
+    fun aCursorReadWhileAPageIsHandledIsNotOverwritten() = runTest {
+        val store = unreadableCursors()
+        val feed = FakeFeed()
+        feed.items += item("don_off", base - 600_000)
+        feed.items += item("don_live", base + 1_000)
+        val saved = CompletableDeferred<Unit>()
+        val handled = mutableListOf<String>()
+        val src = DonoLinkSource(feed, { d -> saved.await(); handled += d.id }, store, backgroundScope, clock = { now() })
+        feed.now = { now() }
+        src.start()
+        wait(5_000) // the live one is being handled
+        becomesReadable(sinceMs = base - 3_600_000)
+        wait(5_000)
+        assertFalse(store.loadFailed.value)
+        saved.complete(Unit)
+        runCurrent()
+        src.stop() // the app closes right after that page
+        assertEquals(listOf("dl-don_live"), handled)
+        assertEquals(iso(base - 3_600_000), cursors().get(DonationSourceKind.DonoLink)?.since)
+
+        src.start()
+        wait(5_000)
+        assertEquals(listOf("dl-don_live", "dl-don_off"), handled)
+    }
+
+    @Test
+    fun switchedOnWhileTheCursorIsUnreadableSkipsTheOffPeriod() = runTest {
+        val store = unreadableCursors()
+        assertFalse(store.resetToNow(DonationSourceKind.DonoLink, iso(base)), "cannot be saved yet")
+        val feed = FakeFeed()
+        feed.items += item("don_while_off", base - 600_000)
+        val sink = Sink()
+        source(feed, sink, store)
+        becomesReadable(sinceMs = base - 3_600_000)
+        feed.items += item("don_live", base + 1_000)
+        wait(15_000)
+
+        assertEquals(listOf("dl-don_live"), sink.calls)
+        assertEquals(DonationCursor(iso(base + 1_000), setOf("don_live")), cursors().get(DonationSourceKind.DonoLink))
     }
 }

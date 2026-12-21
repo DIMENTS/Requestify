@@ -1,6 +1,7 @@
 package nl.diments.requestify.core.donations.donolink
 
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -23,7 +24,9 @@ import nl.diments.requestify.core.settings.DonationSourceKind
  * DonoLink donations as requests. DonoLink has no push, so this asks every [pollMs] for what was recorded since the
  * saved [DonationCursor] and hands every new donation to [handle], oldest first, before the cursor moves past it: a
  * donation is handed over at least once (the handler drops one it already knows), never skipped. The very first start
- * begins at "now"; after that, a restart catches up from the saved cursor, page by page.
+ * begins at "now"; after that, a restart catches up from the saved cursor, page by page. While the saved cursor cannot
+ * be read ([DonationCursorStore.loadFailed]) it asks from "now" and saves nothing; once it can be, it goes back to the
+ * saved one, and what it handed over meanwhile is not handed over again.
  *
  * A refused key stops it until the next [start] ([DonationStatus.KeyRefused]); a rate limit waits as long as DonoLink
  * asks; anything else is tried again after 5 s, doubling to 60 s ([DonationStatus.Retrying]). The key's expiry is read
@@ -43,6 +46,9 @@ class DonoLinkSource(
     private var job: Job? = null
     private val _health = MutableStateFlow(DonationHealth(DonationSourceKind.DonoLink))
     override val health: StateFlow<DonationHealth> = _health.asStateFlow()
+
+    /** The items handed over while the saved cursor could not be read: that cursor brings them round again. */
+    private val handedOverUnsaved: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     override fun start() {
         synchronized(lock) {
@@ -68,11 +74,15 @@ class DonoLinkSource(
     }
 
     private suspend fun run() {
-        var cursor = cursors.get(DonationSourceKind.DonoLink)
-            ?: DonationCursor(Instant.ofEpochMilli(clock()).toString()).also { cursors.save(DonationSourceKind.DonoLink, it) }
+        var savedUnread = cursors.loadFailed.value // before the cursor: what is found after this is the saved one
+        var cursor = savedOr(DonationCursor(Instant.ofEpochMilli(clock()).toString()))
         var nextMeAt = 0L
         var failures = 0
         while (true) {
+            if (savedUnread && !cursors.loadFailed.value) {
+                savedUnread = false
+                cursor = savedOr(cursor)
+            }
             if (clock() >= nextMeAt) {
                 when (val me = guarded { feed.me() }) {
                     is DonoLinkResult.Ok -> {
@@ -85,7 +95,7 @@ class DonoLinkSource(
             }
             // Whatever goes wrong unexpectedly is one more failure, tried again with the backoff: never the end.
             val (polled, moved) = try {
-                poll(cursor)
+                poll(cursor, savedUnread)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -111,6 +121,10 @@ class DonoLinkSource(
         }
     }
 
+    /** The saved cursor; [unsaved], saved at once, when there is none. */
+    private fun savedOr(unsaved: DonationCursor): DonationCursor =
+        cursors.get(DonationSourceKind.DonoLink) ?: unsaved.also { cursors.save(DonationSourceKind.DonoLink, it) }
+
     /** Stops: status 0 means no key is saved yet, anything else that DonoLink refused the key. A pasted key restarts it. */
     private fun refused(status: Int) {
         val now = if (status == 0) DonationStatus.NoKey else DonationStatus.KeyRefused
@@ -127,9 +141,10 @@ class DonoLinkSource(
 
     /**
      * Reads every page recorded since [start]'s cursor and hands each new donation over; returns how it ended and the
-     * cursor as far as it got (saved after each page).
+     * cursor as far as it got: saved after each page, unless the saved one was not read yet when this began
+     * ([savedUnread]), as that may be further back.
      */
-    private suspend fun poll(start: DonationCursor): Pair<Polled, DonationCursor> {
+    private suspend fun poll(start: DonationCursor, savedUnread: Boolean): Pair<Polled, DonationCursor> {
         var cursor = start
         // DonoLink's times may come with a space instead of the T: read leniently, like every other time from it.
         val startMs = parseInstant(start.since) ?: clock()
@@ -148,9 +163,11 @@ class DonoLinkSource(
                 val recordedMs = parseInstant(recorded) ?: continue
                 val cursorMs = parseInstant(cursor.since) ?: startMs
                 if (recordedMs < cursorMs || (recordedMs == cursorMs && id in cursor.seenAtSince)) continue
-                parseDonoLinkDonation(item, clock())?.let { donation ->
+                val donation = if (id in handedOverUnsaved) null else parseDonoLinkDonation(item, clock())
+                if (donation != null) {
                     try {
                         handle(donation)
+                        if (savedUnread) handedOverUnsaved += id
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -159,7 +176,7 @@ class DonoLinkSource(
                 }
                 cursor = if (recordedMs == cursorMs) cursor.copy(seenAtSince = cursor.seenAtSince + id) else DonationCursor(recorded, setOf(id))
             }
-            cursors.save(DonationSourceKind.DonoLink, cursor)
+            if (!savedUnread) cursors.save(DonationSourceKind.DonoLink, cursor)
             pageCursor = page.nextCursor
             if (++pages >= maxPagesPerPoll) return Polled.Done to cursor
             if (!page.hasMore || pageCursor == null) return Polled.Done to cursor
