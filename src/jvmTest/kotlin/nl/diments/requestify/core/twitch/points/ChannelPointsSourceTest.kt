@@ -362,6 +362,18 @@ class ChannelPointsSourceTest {
     }
 
     @Test
+    fun aRequestCommandTypedInTheRewardIsNoPartOfTheSong() = runTest {
+        val h = harness()
+        h.redeem("red1", " !SR mr brightside")
+        awaitUntil("answered") { h.sends.isNotEmpty() }
+        assertEquals(listOf("search:mr brightside:5"), h.rig.catalog.calls)
+
+        h.redeem("red2", "!song for you", viewer = "u2") // no request: a title may start like this
+        awaitUntil("answered too") { h.sends.size == 2 }
+        assertEquals("search:!song for you:5", h.rig.catalog.calls.last())
+    }
+
+    @Test
     fun blockedViewerIsRefundedWithoutReply() = runTest {
         val h = harness()
         h.rig.blacklist.addViewer("u1", "login_u1", null, 0)

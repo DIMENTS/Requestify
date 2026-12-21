@@ -36,8 +36,10 @@ import nl.diments.requestify.core.twitch.Redemption
 import nl.diments.requestify.core.twitch.RedemptionStatus
 import nl.diments.requestify.core.twitch.TwitchApi
 import nl.diments.requestify.core.twitch.TwitchResult
+import nl.diments.requestify.core.twitch.chat.ChatCommand
 import nl.diments.requestify.core.twitch.chat.ChatReplies
 import nl.diments.requestify.core.twitch.chat.ChatReplySender
+import nl.diments.requestify.core.twitch.chat.parseChatCommand
 import nl.diments.requestify.core.twitch.eventsub.EventSubClient
 import nl.diments.requestify.core.twitch.eventsub.EventSubEvent
 
@@ -308,9 +310,11 @@ class ChannelPointsSource(
         userInput: String,
         managed: Boolean,
     ) {
+        // Out of habit some viewers type "!sr" here too; it is no part of the song.
+        val command = parseChatCommand(userInput, settings.settings.value.twitch.commands) as? ChatCommand.Request
         val incoming = IncomingRequest(
             id = redemptionId,
-            input = userInput,
+            input = command?.input ?: userInput,
             linkOnly = false,
             requester = Requester(userName, userLogin, userId),
             source = RequestSource.CHANNEL_POINTS,
