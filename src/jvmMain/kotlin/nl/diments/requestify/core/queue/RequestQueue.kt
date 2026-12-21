@@ -8,10 +8,16 @@ data class RequestQueue(val items: List<Request> = emptyList()) {
     val head: Request? get() = items.firstOrNull()
     val totalDurationMs: Long get() = items.sumOf { it.track.durationMs }
 
-    /** Free requests append. With [paidPriority], a paid one goes right after the last paid request (or at 0). */
+    /**
+     * Free requests append. With [paidPriority], a paid one goes right after the last paid request (or at 0). One that
+     * had to wait for Spotify goes before the paid ones there that came in later; one "added anyway" counts from now.
+     */
     fun add(request: Request, paidPriority: Boolean): RequestQueue {
-        if (!paidPriority || !request.isPaid) return RequestQueue(items + request)
-        val index = items.indexOfLast { it.isPaid } + 1
+        if (!request.isPaid) return RequestQueue(items + request)
+        var index = if (paidPriority) items.indexOfLast { it.isPaid } + 1 else items.size
+        if (!request.rulesWaived) {
+            while (index > 0 && items[index - 1].let { it.isPaid && it.createdAtEpochMs > request.createdAtEpochMs }) index--
+        }
         return RequestQueue(items.toMutableList().apply { add(index, request) })
     }
 

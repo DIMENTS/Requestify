@@ -1075,4 +1075,19 @@ class RequestIntakeTest {
             p.rejected.entries.value.associate { it.id to it.reason },
         )
     }
+
+    @Test
+    fun pendingPaidRequestsAreQueuedInTheOrderTheyCameIn() = runTest {
+        catalog.tracks[idA] = track(idA)
+        catalog.tracks[idB] = track(idB)
+        catalog.failure = SpotifyResult.Failed("boom")
+        val p = parts()
+        p.intake.submit(cheer("p1", link(idA), at = 0))
+        pass(21_000) // tried at 5 s and 20 s; again at 35 s
+        p.intake.submit(cheer("p2", link(idB), at = 21_000)) // tried first at 26 s
+        catalog.failure = null
+        pass(5_001)
+
+        assertEquals(listOf("p1", "p2"), p.controller.queue.value.items.map { it.id }, "one answer from Spotify lets the others try at once")
+    }
 }

@@ -9,13 +9,13 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class RequestQueueTest {
-    private fun req(id: String, paid: Boolean = false) = Request(
+    private fun req(id: String, paid: Boolean = false, at: Long = 0) = Request(
         id = id,
         track = Track(id, "spotify:track:$id", "Song $id", listOf("Artist"), 200_000, false, null),
         requester = Requester("Viewer"),
         source = RequestSource.MANUAL,
         payment = if (paid) Payment.Bits(100) else null,
-        createdAtEpochMs = 0,
+        createdAtEpochMs = at,
     )
 
     private fun RequestQueue.ids() = items.map { it.id }
@@ -36,6 +36,15 @@ class RequestQueueTest {
     @Test fun manualMoveIsRespected() {
         val q = RequestQueue(listOf(req("p1", paid = true), req("f1"))).move("f1", 0)
         assertEquals(listOf("f1", "p1", "p2"), q.add(req("p2", paid = true), true).ids())
+    }
+
+    @Test fun aPaidRequestThatHadToWaitGoesBeforeThePaidOnesThatCameLater() {
+        val waited = req("p1", paid = true, at = 1)
+        val later = listOf(req("p0", paid = true, at = 0), req("p2", paid = true, at = 2), req("p3", paid = true, at = 3))
+        assertEquals(listOf("p0", "p1", "p2", "p3", "f0"), RequestQueue(later + req("f0", at = 0)).add(waited, true).ids())
+        assertEquals(listOf("f9", "p1", "p2"), RequestQueue(listOf(req("f9", at = 9), later[1])).add(waited, true).ids(), "never past a free one")
+        assertEquals(listOf("f0", "p1", "p2"), RequestQueue(listOf(req("f0"), later[1])).add(waited, false).ids(), "also without paid priority")
+        assertEquals(listOf("p2", "p1"), RequestQueue(listOf(later[1])).add(waited.copy(rulesWaived = true), true).ids(), "added anyway: from now")
     }
 
     @Test fun moveClampsIndex() = assertEquals(
