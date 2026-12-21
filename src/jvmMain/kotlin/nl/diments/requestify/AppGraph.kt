@@ -581,7 +581,7 @@ class AppGraph(
             gate = gate.events,
             connections = merge(
                 twitchSession.health.map { LogService.Twitch to it.toSnapshot() },
-                donationConnections(donationSources.health, System::currentTimeMillis),
+                donationConnections(donationSources.health, clockTicks(System::currentTimeMillis, ZoneId.systemDefault()), System::currentTimeMillis),
             ),
             gaps = merge(bitsGaps.gaps, streamElementsSource.gaps),
             saves = saveHealth.problems,

@@ -1,6 +1,7 @@
 package nl.diments.requestify.core.log
 
 import java.nio.file.Path
+import java.time.ZoneOffset
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteRecursively
@@ -20,7 +21,11 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import nl.diments.requestify.core.donations.DonationHealth
+import nl.diments.requestify.core.donations.DonationStatus
+import nl.diments.requestify.core.health.clockTicks
 import nl.diments.requestify.core.model.IgnoredReason
+import nl.diments.requestify.core.settings.DonationSourceKind
 import nl.diments.requestify.core.storage.SaveProblem
 import nl.diments.requestify.core.intake.IncomingRequest
 import nl.diments.requestify.core.intake.IntakeOutcome
@@ -344,6 +349,22 @@ class LogbookTest {
         advanceTimeBy(31 * 24 * 3_600_000L)
         runCurrent()
         assertEquals(emptyList(), log.rows.value, "older than 30 days: gone from the screen too, not only from disk")
+    }
+
+    @Test
+    fun aKeyThatStartsToExpireWhileTheAppRunsIsNewsOnce() = runTest {
+        val day = 24 * 3_600_000L
+        val health = MutableStateFlow(DonationHealth(DonationSourceKind.DonoLink, DonationStatus.Connected, keyExpiresAtEpochMs = 8 * day))
+        val clock = { testScheduler.currentTime }
+        backgroundScope.launch { donationConnections(health, clockTicks(clock, ZoneOffset.UTC), clock).collect(connections::emit) }
+        val log = logbook()
+        assertEquals(emptyList(), log.rows.value, "eight days left: nothing to say yet")
+
+        advanceTimeBy(3 * day) // the connection stays as it is the whole time
+        runCurrent()
+        val changes = log.rows.value.single().records.map { it as LogRecord.ConnectionChanged }
+        assertEquals(listOf(LogConnectionState.KeyExpiring), changes.map { it.state })
+        assertEquals(day, changes.single().atEpochMs, "from the moment a week is left")
     }
 
     @Test
