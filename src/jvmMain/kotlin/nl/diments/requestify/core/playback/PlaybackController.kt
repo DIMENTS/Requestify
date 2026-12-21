@@ -186,7 +186,7 @@ class PlaybackController(
      */
     val needsExtraPermission: StateFlow<Boolean> = lastPlayedBook.needsExtraPermission
 
-    /** Newest first, at most [QueueStore.MAX_HISTORY] entries. */
+    /** Newest first, what [QueueStore.kept] keeps. */
     val history: StateFlow<List<PlayedEntry>> = _history.asStateFlow()
     val health: StateFlow<SpotifyHealth> = _health.asStateFlow()
 
@@ -986,7 +986,7 @@ class PlaybackController(
 
     /** [request] played; it is the newest in [history]. Caller holds [stateMutex]. */
     private fun addToHistory(request: Request) {
-        _history.value = (listOf(PlayedEntry(request, clock())) + _history.value).take(QueueStore.MAX_HISTORY)
+        _history.value = QueueStore.kept(listOf(PlayedEntry(request, clock())) + _history.value)
     }
 
     /** Caller holds [stateMutex]. */

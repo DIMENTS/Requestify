@@ -3,6 +3,7 @@ package nl.diments.requestify.core.queue
 import kotlinx.serialization.Serializable
 import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.Track
+import nl.diments.requestify.core.rules.Rules
 import nl.diments.requestify.core.storage.JsonFileStore
 
 @Serializable
@@ -38,14 +39,25 @@ class QueueStore(private val file: JsonFileStore<PersistedPlayback>) {
     /** Throws [nl.diments.requestify.core.storage.StoreReadException] while the file cannot be read; never save then. */
     fun load(): PersistedPlayback = file.read()
 
-    /** Keeps only the [MAX_HISTORY] most recently played history entries. */
+    /** Keeps only the played entries that [kept] keeps. */
     fun save(p: PersistedPlayback) {
-        val capped = p.history.sortedByDescending { it.playedAtEpochMs }.take(MAX_HISTORY)
-        file.write(p.copy(history = capped))
+        file.write(p.copy(history = kept(p.history.sortedByDescending { it.playedAtEpochMs })))
     }
 
     companion object {
-        /** How many played entries are kept. */
+        /** How many played entries the Played tab shows; at least these are kept. */
         const val MAX_HISTORY = 50
+
+        /** The most played entries kept: queue.json is written at every change. */
+        private const val MAX_KEPT = 300
+
+        /**
+         * The played entries worth keeping of [newestFirst]: the [MAX_HISTORY] newest, and up to [MAX_KEPT] that the
+         * longest "no duplicates" window ([Rules.MAX_DUPLICATE_WINDOW_MINUTES]) can still ask for.
+         */
+        fun kept(newestFirst: List<PlayedEntry>): List<PlayedEntry> {
+            val since = (newestFirst.firstOrNull() ?: return newestFirst).playedAtEpochMs - Rules.MAX_DUPLICATE_WINDOW_MINUTES * 60_000L
+            return newestFirst.take(MAX_KEPT).filterIndexed { i, entry -> i < MAX_HISTORY || entry.playedAtEpochMs >= since }
+        }
     }
 }

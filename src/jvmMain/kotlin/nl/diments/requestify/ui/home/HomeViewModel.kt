@@ -23,6 +23,7 @@ import nl.diments.requestify.core.playback.NowPlaying
 import nl.diments.requestify.core.playback.PlaybackController
 import nl.diments.requestify.core.playback.SpotifyHealth
 import nl.diments.requestify.core.queue.PlayedEntry
+import nl.diments.requestify.core.queue.QueueStore
 import nl.diments.requestify.core.queue.RequestQueue
 import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.SettingsStore
@@ -329,7 +330,7 @@ class HomeViewModel(
     ) = HomeUiState(
         queue = playback.queue,
         queueDurationMs = playback.queueDurationMs,
-        history = playback.history,
+        history = playback.history.take(QueueStore.MAX_HISTORY),
         nowPlaying = playback.nowPlaying,
         health = health,
         results = add.results,

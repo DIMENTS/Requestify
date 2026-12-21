@@ -1224,13 +1224,27 @@ class PlaybackControllerTest {
         val player = fakePlayer()
         player.plays(trackB, progressMs = 0)
         val controller = controller(player)
-        advanceTimeBy(1_000) // R1 ends after every older entry
+        advanceTimeBy(5 * 3_600_000) // R1 ends hours after every older entry
         controller.start()
         runCurrent()
         val history = controller.history.value
         assertEquals(50, history.size)
         assertEquals(r1, history.first().request)
         assertEquals(history, store().load().history)
+    }
+
+    @Test
+    fun historyKeepsMoreThan50WhileNoDuplicatesCanAskForThem() = runTest {
+        val older = (1..50).map { PlayedEntry(request("old$it"), playedAtEpochMs = it.toLong()) }.reversed()
+        store().save(PersistedPlayback(playing = r1, history = older))
+        val player = fakePlayer()
+        player.plays(trackB, progressMs = 0)
+        val controller = controller(player)
+        advanceTimeBy(3 * 3_600_000)
+        controller.start()
+        runCurrent()
+        assertEquals(51, controller.history.value.size)
+        assertEquals(controller.history.value, store().load().history)
     }
 
     private val lastPlayedA = LastPlayed(trackA, progressMs = 42_000, playedAtEpochMs = 1_000)

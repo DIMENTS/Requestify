@@ -32,6 +32,7 @@ import nl.diments.requestify.core.playback.FakeSpotifyPlayer
 import nl.diments.requestify.core.playback.PlaybackConfig
 import nl.diments.requestify.core.playback.PlaybackController
 import nl.diments.requestify.core.queue.PersistedPlayback
+import nl.diments.requestify.core.queue.PlayedEntry
 import nl.diments.requestify.core.queue.QueueStore
 import nl.diments.requestify.core.queue.RequestQueue
 import nl.diments.requestify.core.settings.Settings
@@ -133,6 +134,21 @@ class HomeViewModelTest {
         assertTrue(home.catalog.searches.isEmpty())
         assertEquals(listOf("4cOdK2wGLETKBW3PvgPWqT"), home.vm.state.value.results.map { it.id })
         assertNull(home.vm.state.value.addMessage)
+    }
+
+    @Test
+    fun thePlayedTabShowsThe50Newest() = runTest {
+        val played = (1..60).map { n ->
+            PlayedEntry(
+                Request("r$n", Track("t$n", "spotify:track:t$n", "Song $n", listOf("Artist"), 180_000, false, null), Requester("V"), RequestSource.CHAT, null, 0L),
+                playedAtEpochMs = n.toLong(),
+            )
+        }.reversed()
+        JsonFileStore(dir.resolve("queue.json"), PersistedPlayback.serializer()) { PersistedPlayback() }.write(PersistedPlayback(history = played))
+        val home = home()
+        home.controller.loadedSnapshot()
+        settle()
+        assertEquals(played.take(50), home.vm.state.value.history)
     }
 
     @Test

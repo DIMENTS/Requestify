@@ -14,4 +14,9 @@ data class Rules(
     val minDurationMs: Long = 30_000,
     val maxDurationMs: Long = 420_000,
     val blockExplicit: Boolean = false,
-)
+) {
+    companion object {
+        /** The longest [duplicateWindowMinutes] on the Rules screen; the played history is kept for it. */
+        const val MAX_DUPLICATE_WINDOW_MINUTES = 240
+    }
+}

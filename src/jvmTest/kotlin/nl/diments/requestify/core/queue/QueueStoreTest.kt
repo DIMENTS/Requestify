@@ -100,13 +100,27 @@ class QueueStoreTest {
         assertEquals(PersistedPlayback(), store().load())
     }
 
-    @Test fun historyCappedTo50() {
-        val history = (1L..60L).map { PlayedEntry(req("r$it"), playedAtEpochMs = it) }.shuffled()
+    /** What is left of requests played at [times] (minutes, in any order) after a save. */
+    private fun keptOf(times: LongRange): Set<Long> {
         val store = store()
-        store.save(PersistedPlayback(history = history))
+        store.save(PersistedPlayback(history = times.map { PlayedEntry(req("r$it"), playedAtEpochMs = it * 60_000) }.shuffled()))
+        return store.load().history.map { it.playedAtEpochMs / 60_000 }.toSet()
+    }
+
+    @Test fun historyCappedTo50() {
+        val hours = (1L..60L).map { PlayedEntry(req("r$it"), playedAtEpochMs = it * 3_600_000) }.shuffled()
+        val store = store()
+        store.save(PersistedPlayback(history = hours))
         val loaded = store.load().history
         assertEquals(50, loaded.size)
-        assertEquals((11L..60L).toSet(), loaded.map { it.playedAtEpochMs }.toSet())
+        assertEquals((11L..60L).toSet(), loaded.map { it.playedAtEpochMs / 3_600_000 }.toSet())
+    }
+
+    @Test fun historyKeepsWhatNoDuplicatesCanAskFor() {
+        assertEquals((60L..300L).toSet(), keptOf(1L..300L), "the longest window, 240 minutes")
+        val busy = store()
+        busy.save(PersistedPlayback(history = (1L..400L).map { PlayedEntry(req("r$it"), playedAtEpochMs = it) }))
+        assertEquals((101L..400L).toSet(), busy.load().history.map { it.playedAtEpochMs }.toSet(), "but never without end")
     }
 
     @Test fun settingsStoreUpdatePersistsAndEmits() {
