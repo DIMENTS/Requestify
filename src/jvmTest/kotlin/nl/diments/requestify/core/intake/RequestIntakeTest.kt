@@ -701,6 +701,28 @@ class RequestIntakeTest {
     }
 
     @Test
+    fun aPaidRequestIsInPendingJsonWhileItWaitsForItsTurn() = runTest {
+        catalog.tracks[idA] = track(idA)
+        val p = parts()
+        val track = cheer("p1")
+        val album = cheer("p2", "https://open.spotify.com/album/$idB") // answered without a lookup
+        listOf(track, album).forEach(p.intake::keepUntilSubmitted)
+        p.intake.start() // the file could only be read now, say
+        pass(60_000)
+        assertEquals(listOf("p1", "p2"), pendingOnDisk())
+        assertTrue(catalog.calls.isEmpty(), "its source still hands it over")
+
+        assertIs<IntakeOutcome.Accepted>(p.intake.submit(track))
+        assertIs<IntakeOutcome.Rejected>(p.intake.submit(album))
+        runCurrent()
+        assertEquals(emptyList(), pendingOnDisk())
+        assertEquals(listOf("p1"), queueOnDisk().queue.items.map { it.id })
+        assertEquals(listOf("p2"), rejectedOnDisk())
+        pass(60_000)
+        assertEquals(1, catalog.calls.size, "nothing tries them again")
+    }
+
+    @Test
     fun aPaidRequestCutOffDuringItsLookupIsPickedUpAtTheNextStart() = runTest {
         catalog.tracks[idA] = track(idA)
         catalog.trackGates[idA] = CompletableDeferred()

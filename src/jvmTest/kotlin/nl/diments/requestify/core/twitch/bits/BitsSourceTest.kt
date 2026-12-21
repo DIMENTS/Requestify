@@ -276,6 +276,74 @@ class BitsSourceTest {
         assertTrue("Alpha" in reply.message, reply.message)
     }
 
+    /** A kill, a power cut or Windows shutting down: nobody calls stop(). */
+    @Test
+    fun aCheerWaitingBehindASlowLookupIsOnDiskFromItsArrival() = runTest {
+        val h = harness()
+        h.rig.catalog.tracks[idB] = h.rig.track(idB, "Bravo")
+        h.rig.catalog.trackGates[idA] = CompletableDeferred() // a slow Spotify
+        h.cheer("c1", "Cheer100 ${link(idA)}")
+        awaitUntil("looking up") { h.rig.catalog.calls.isNotEmpty() }
+        h.cheer("c2", "Cheer100 ${link(idB)}", viewer = "u2")
+        h.cheer("c3", "Cheer50 ${link(idB)}", bits = 50, viewer = "u3")
+        h.cheer("c4", "Cheer100 https://open.spotify.com/album/$idB", viewer = "u4")
+
+        val next = TwitchTestRig(this, dir) // what the next start would find
+        assertEquals(listOf("c1", "c2", "c4"), next.pending.pending.value.map { it.id })
+        assertEquals("c3", next.rejectedEntries.single().id, "never waiting: the rules alone would let it in")
+        assertEquals(RejectReason.BelowMinimum(100), next.rejectedEntries.single().reason)
+
+        // The app goes on: each has one outcome, in the order they came.
+        h.rig.catalog.trackGates.getValue(idA).complete(Unit)
+        awaitUntil("replies") { h.sends.size == 4 }
+        assertEquals(listOf("c1", "c2"), h.rig.queued.map { it.id })
+        assertEquals(setOf("c3", "c4"), h.rig.rejectedEntries.map { it.id }.toSet())
+        assertEquals("Bravo", h.rig.rejectedEntries.single { it.id == "c3" }.request?.track?.name)
+        awaitUntil("no longer waiting") { h.rig.pending.pending.value.isEmpty() }
+        advanceTimeBy(60_000)
+        settle()
+        assertEquals(4, h.sends.size, "nothing is tried or answered again")
+    }
+
+    @Test
+    fun whatAViewerCheeredForCountsAlsoWhenTheSettingsChangeWhileItWaits() = runTest {
+        val h = harness()
+        h.rig.catalog.tracks[idB] = h.rig.track(idB, "Bravo")
+        h.rig.catalog.trackGates[idA] = CompletableDeferred()
+        h.cheer("c1", "Cheer100 ${link(idA)}")
+        awaitUntil("looking up") { h.rig.catalog.calls.isNotEmpty() }
+        h.cheer("c2", "Cheer100 ${link(idB)}", viewer = "u2")
+        h.rig.settings.setForTest { it.copy(twitch = it.twitch.copy(bitsEnabled = false, bitsMinimum = 500)) }
+
+        h.rig.catalog.trackGates.getValue(idA).complete(Unit)
+        awaitUntil("both queued") { h.rig.queued.size == 2 }
+        awaitUntil("no longer waiting") { h.rig.pending.pending.value.isEmpty() }
+        assertTrue(h.rig.rejectedEntries.isEmpty())
+    }
+
+    @Test
+    fun aRefusedCheerIsNotAnsweredAfterANewLogin() = runTest {
+        val h = harness()
+        h.rig.catalog.tracks[idB] = h.rig.track(idB, "Bravo")
+        h.rig.catalog.trackGates[idA] = CompletableDeferred()
+        val slow = CompletableDeferred<Unit>()
+        h.rig.catalog.trackGates[idB] = slow
+        h.cheer("c1", "Cheer100 ${link(idA)}")
+        awaitUntil("looking up") { h.rig.catalog.calls.isNotEmpty() }
+        h.cheer("c2", "Cheer50 ${link(idB)}", bits = 50, viewer = "u2")
+        h.bits.stop() // the Twitch login died
+        h.rig.sender.stop()
+        slow.complete(Unit)
+        awaitUntil("its track, for Add anyway") { h.rig.rejectedEntries.single().request?.track?.name == "Bravo" }
+
+        advanceTimeBy(3_600_000)
+        h.rig.sender.start()
+        h.bits.start()
+        settle()
+        assertTrue(h.sends.isEmpty(), "${h.sends}")
+        assertEquals("c2", h.rig.rejectedEntries.single().id)
+    }
+
     /** Nothing runs between the stop and the checks, like at Quit, which holds the thread these coroutines need. */
     @Test
     fun cheersNotHandledYetAreKeptWhenTheSourceStops() = runTest {

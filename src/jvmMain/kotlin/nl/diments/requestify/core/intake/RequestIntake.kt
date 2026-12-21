@@ -82,10 +82,11 @@ data class IntakeRecord(
  * are retried, across restarts too).
  *
  * A paid request is on disk in at least one file at every moment. It is in pending.json from before its link is looked
- * up ([keepPending]) until the file that holds its outcome is saved, the queue or the Rejected list ([settled]); only
- * then does it leave, so a crash in between leaves it in two files, never in none, and [start] drops it from
- * pending.json when it finds it settled. It gets one outcome per run: from then on it only has to leave. A file that
- * could not be read at start takes what it missed as soon as it can be read.
+ * up ([keepPending]), or from its arrival when it waits for its turn first ([keepUntilSubmitted]), until the file that
+ * holds its outcome is saved, the queue or the Rejected list ([settled]); only then does it leave, so a crash in
+ * between leaves it in two files, never in none, and [start] drops it from pending.json when it finds it settled. It
+ * gets one outcome per run: from then on it only has to leave. A file that could not be read at start takes what it
+ * missed as soon as it can be read.
  */
 class RequestIntake(
     private val controller: PlaybackController,
@@ -119,7 +120,7 @@ class RequestIntake(
         _records.tryEmit(IntakeRecord(incoming, outcome, clock()))
     }
 
-    /** A donation that arrived but is no request ([reason]): only the Log hears of it. */
+    /** A donation or cheer that arrived but is no request ([reason]): only the Log hears of it. */
     fun recordIgnored(incoming: IncomingRequest, reason: IgnoredReason) {
         _records.tryEmit(IntakeRecord(incoming, IntakeOutcome.Ignored, clock(), reason))
     }
@@ -192,7 +193,8 @@ class RequestIntake(
     suspend fun submit(incoming: IncomingRequest): IntakeOutcome = decide(incoming).also { recorded(incoming, it) }
 
     private suspend fun decide(incoming: IncomingRequest): IntakeOutcome {
-        if (incoming.payment == null || !needsLookup(incoming)) {
+        // What is answered at once needs no keeping, unless it is in pending.json already ([keepUntilSubmitted]).
+        if (incoming.payment == null || (!needsLookup(incoming) && incoming.id !in taken)) {
             return answer(incoming) ?: reject(incoming, RejectReason.SpotifyUnavailable, null)
         }
         taken.add(incoming.id)
@@ -216,13 +218,22 @@ class RequestIntake(
     }
 
     /**
-     * For a source that stops with a paid request it did not get to: keeps [incoming] in pending.json and tries it on
-     * the retry schedule, or at the next start. It returns at once, so it works while the app closes. Only for what the
-     * source would [submit]: one it refuses before the rules goes to [rejectBeforeRules].
+     * For a source that handles its paid requests one at a time: keeps [incoming] in pending.json from its arrival,
+     * while it waits for its turn. The source then calls [submit], or [keepForLater] when it stops first. Only for what
+     * it would [submit]: one it refuses before the rules goes to [rejectBeforeRules].
      */
-    fun keepForLater(incoming: IncomingRequest) {
+    fun keepUntilSubmitted(incoming: IncomingRequest) {
         taken.add(incoming.id)
         keepPending(incoming)
+    }
+
+    /**
+     * For a source that stops with a paid request it did not get to: like [keepUntilSubmitted], but the intake tries
+     * [incoming] itself, on the retry schedule or at the next start. It returns at once, so it works while the app
+     * closes.
+     */
+    fun keepForLater(incoming: IncomingRequest) {
+        keepUntilSubmitted(incoming)
         retryLater(incoming)
     }
 

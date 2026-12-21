@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import nl.diments.requestify.core.intake.IncomingRequest
 import nl.diments.requestify.core.intake.IntakeOutcome
 import nl.diments.requestify.core.intake.RequestIntake
+import nl.diments.requestify.core.model.IgnoredReason
 import nl.diments.requestify.core.model.Payment
 import nl.diments.requestify.core.model.RejectReason
 import nl.diments.requestify.core.model.RequestSource
@@ -39,10 +40,11 @@ internal fun isBitsRequest(message: String): Boolean = when (classifySpotifyInpu
  *
  * Replies are plain chat messages (not threaded: a cheer has no chat message to reply to), starting with "@name"; an
  * anonymous cheerer is shown as "Anonymous" and addressed by no name. A request that had to wait for Spotify is
- * answered when it settles (`pendingResolved`), the others at once. Cheers are handled one at a time, in order.
+ * answered when it settles (`pendingResolved`), the others at once. Requests are handled one at a time, in order.
  *
- * Twitch keeps no history of cheers, so one that arrived is never dropped: what [stop] finds unhandled goes to the
- * intake too, which keeps it on disk.
+ * Twitch keeps no history of cheers, so one that arrived is never dropped: what it is gets decided on arrival, and
+ * from then on it is on disk (also when the app is killed), a request that waits for its turn in pending.json, one
+ * below the minimum in the Rejected list.
  */
 class BitsSource(
     private val events: Flow<EventSubEvent>,
@@ -66,8 +68,8 @@ class BitsSource(
     private val lock = Any()
     private var job: Job? = null
 
-    /** The cheers the intake does not have yet, oldest first. Guarded by [lock]. */
-    private val waiting = ArrayDeque<EventSubEvent.Cheer>()
+    /** The requests that wait for their turn, oldest first; the intake keeps them meanwhile. Guarded by [lock]. */
+    private val waiting = ArrayDeque<IncomingRequest>()
 
     /** Tells the worker to look at [waiting] again. */
     private val arrived = Channel<Unit>(Channel.CONFLATED)
@@ -80,81 +82,81 @@ class BitsSource(
         synchronized(lock) {
             if (job?.isActive == true) return
             job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                val untilStop = this
                 // Both are subscribed before anything can arrive or settle (neither flow replays).
                 launch(start = CoroutineStart.UNDISPATCHED) {
-                    intake.pendingResolved.collect { (incoming, outcome) -> settled(incoming, outcome) }
+                    intake.pendingResolved.collect { (incoming, outcome) ->
+                        if (incoming.source == RequestSource.BITS) safely { reply(incoming, outcome) }
+                    }
                 }
-                launch { handleWaiting() }
-                // Unconfined: a cheer is in [waiting] before the connection goes on, so a stop() right after finds it.
+                launch {
+                    anonymousName = getString(Res.string.bits_anonymous)
+                    handleWaiting()
+                }
+                // Unconfined: a cheer is kept, and in [waiting] for a stop() right after, before the connection goes on.
                 launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) {
-                    events.collect { event -> if (event is EventSubEvent.Cheer) take(event) }
+                    events.collect { event -> if (event is EventSubEvent.Cheer) safely { take(event, untilStop) } }
                 }
             }
         }
     }
 
-    /**
-     * Stops listening. The cheers not handled yet are with the intake when this returns: at Quit no coroutine gets a
-     * turn after it. The one being handled is there already.
-     */
+    /** Stops listening. The intake goes on with the requests that still waited for their turn, now or at the next start. */
     fun stop() {
         val left = synchronized(lock) {
             job?.cancel()
             job = null
             waiting.toList().also { waiting.clear() }
         }
-        left.forEach(::handOver)
+        left.forEach(intake::keepForLater)
     }
 
-    private fun handOver(cheer: EventSubEvent.Cheer) {
+    /** Decides what [cheer] is, by the settings of this moment, and has it kept before this returns. */
+    private fun take(cheer: EventSubEvent.Cheer, untilStop: CoroutineScope) {
         val twitch = settings.settings.value.twitch
-        if (twitch.bitsEnabled && isBitsRequest(cheer.message) && cheer.bits >= twitch.bitsMinimum) {
-            intake.keepForLater(incomingOf(cheer))
-        } else {
-            // One below the minimum is in the Rejected list before anything in here waits.
-            scope.launch(start = CoroutineStart.UNDISPATCHED) { handleSafely(cheer) }
+        if (!twitch.bitsEnabled) return
+        val incoming = incomingOf(cheer)
+        when {
+            !isBitsRequest(cheer.message) -> intake.recordIgnored(incoming, IgnoredReason.NoLink) // nothing is said in chat
+            cheer.bits < twitch.bitsMinimum -> refuse(incoming, twitch.bitsMinimum, untilStop)
+            else -> {
+                intake.keepUntilSubmitted(incoming)
+                synchronized(lock) { waiting.addLast(incoming) }
+                arrived.trySend(Unit)
+            }
         }
     }
 
-    private fun take(cheer: EventSubEvent.Cheer) {
-        synchronized(lock) { waiting.addLast(cheer) }
-        arrived.trySend(Unit)
+    /**
+     * Lists [incoming] as below the [minimum] at once, and with its track when the link resolves, so the streamer can
+     * still "Add anyway". That goes on after [stop], but the reply does not: after a new login it would answer an old
+     * session.
+     */
+    private fun refuse(incoming: IncomingRequest, minimum: Int, untilStop: CoroutineScope) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            safely {
+                val outcome = intake.rejectBeforeRules(incoming, RejectReason.BelowMinimum(minimum))
+                untilStop.launch { safely { reply(incoming, outcome) } }
+            }
+        }
     }
 
     private suspend fun handleWaiting() {
         while (true) {
-            // Here, as nothing may wait between taking a cheer out of [waiting] and handing it to the intake.
-            anonymousName = getString(Res.string.bits_anonymous)
-            val cheer = synchronized(lock) { waiting.removeFirstOrNull() }
-            if (cheer == null) arrived.receive() else handleSafely(cheer)
+            // Nothing may wait between these two: a request that left [waiting] is the intake's to go on with.
+            val incoming = synchronized(lock) { waiting.removeFirstOrNull() }
+            if (incoming == null) arrived.receive() else safely { reply(incoming, intake.submit(incoming)) }
         }
     }
 
-    private suspend fun handleSafely(cheer: EventSubEvent.Cheer) {
+    /** One broken cheer or reply never ends the source. */
+    private suspend fun safely(block: suspend () -> Unit) {
         try {
-            handle(cheer)
+            block()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // one broken cheer never ends the source
         }
-    }
-
-    private suspend fun handle(cheer: EventSubEvent.Cheer) {
-        val twitch = settings.settings.value.twitch
-        if (!twitch.bitsEnabled) return
-        val incoming = incomingOf(cheer)
-        if (!isBitsRequest(cheer.message)) {
-            intake.submit(incoming) // which ignores it and reports that for the Log; nothing is said in chat
-            return
-        }
-        val outcome = if (cheer.bits < twitch.bitsMinimum) {
-            // Listed with its track when the link resolves, so the streamer can still "Add anyway".
-            intake.rejectBeforeRules(incoming, RejectReason.BelowMinimum(twitch.bitsMinimum))
-        } else {
-            intake.submit(incoming)
-        }
-        reply(incoming, outcome)
     }
 
     private fun incomingOf(cheer: EventSubEvent.Cheer) = IncomingRequest(
@@ -166,18 +168,6 @@ class BitsSource(
         payment = Payment.Bits(cheer.bits),
         receivedAtEpochMs = clock(),
     )
-
-    /** A paid request that waited for Spotify has settled. */
-    private suspend fun settled(incoming: IncomingRequest, outcome: IntakeOutcome) {
-        if (incoming.source != RequestSource.BITS) return
-        try {
-            reply(incoming, outcome)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // never let one reply end the collector
-        }
-    }
 
     private suspend fun reply(incoming: IncomingRequest, outcome: IntakeOutcome) {
         // A cheerer with no id is the anonymous one: addressed by no name.
