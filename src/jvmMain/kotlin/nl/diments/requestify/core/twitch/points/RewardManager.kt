@@ -93,6 +93,10 @@ class RewardManager(
     private var known: Known? = null
     private var jobs: List<Job> = emptyList()
 
+    /** The app is closing or logging out: the reward stays paused, until [resumeAfterExitPause] or the next [start]. */
+    @Volatile
+    private var pausedForExit = false
+
     /** Bumped by every sync outcome: a retry that was scheduled before the latest one is stale and does nothing. */
     private var retryGeneration = 0L
     private var retryDelayMs = retryFirstMs
@@ -168,21 +172,29 @@ class RewardManager(
         sync()
     }
 
-    /** Pauses Requestify's own reward when the app closes; nothing for a switched-off or a foreign reward. */
+    /**
+     * Pauses Requestify's own reward when the app closes; nothing for a switched-off or a foreign reward. It then stays
+     * paused, also when Twitch reports this very change while requests are still open.
+     */
     suspend fun pauseForExit() = lock.withLock {
         val p = points()
         val id = p.rewardId
         if (id == null || !p.managed || !p.enabled || p.rewardRemoved) return@withLock
+        pausedForExit = true
         if (api.updateReward(id, RewardPatch(isPaused = true)) is TwitchResult.Ok) known = null
     }
 
     /** The exit pause was not followed by an exit (a logout that could not go on): back to what the requests want. */
-    suspend fun resumeAfterExitPause() = sync()
+    suspend fun resumeAfterExitPause() {
+        pausedForExit = false
+        sync()
+    }
 
     /** Follows the switch, the reward and whether requests are open, and Twitch's own reward events. */
     @Synchronized
     fun start() {
         if (jobs.isNotEmpty()) return
+        pausedForExit = false
         jobs = listOf(
             scope.launch {
                 combine(requestsOpen, settings.settings.map { it.twitch.channelPoints.wanted() }) { open, wanted -> open to wanted }
@@ -236,7 +248,7 @@ class RewardManager(
     private suspend fun trySync(): Synced {
         val p = points()
         val id = p.rewardId
-        if (id == null || !p.managed || p.rewardRemoved) return Synced.Yes
+        if (id == null || !p.managed || p.rewardRemoved || pausedForExit) return Synced.Yes
         val current = known?.takeIf { it.id == id }
         val wantPaused = !requestsOpen.value
         val patch = RewardPatch(

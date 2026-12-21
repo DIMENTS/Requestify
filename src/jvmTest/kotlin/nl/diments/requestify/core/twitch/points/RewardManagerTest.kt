@@ -423,6 +423,26 @@ class RewardManagerTest {
     }
 
     @Test
+    fun twitchReportingTheExitPauseDoesNotUndoIt() = runBlocking {
+        val h = harness(points = managedPoints).withOwnReward()
+        h.manager.start()
+        eventually("the first sync") { h.helix.patches.isNotEmpty() }
+        h.manager.pauseForExit()
+        val sent = h.helix.patches.size
+
+        // Requests are still open, and everything keeps running until the exit.
+        h.events.emit(EventSubEvent.RewardUpdated(h.helix.rewards.single().copy(title = "Renamed")))
+        eventually("the event") { h.points.title == "Renamed" }
+        h.manager.setEnabled(true) // waits its turn, so the event is handled
+        assertEquals(sent, h.helix.patches.size, "nothing sent after the pause")
+        assertTrue(h.helix.rewards.single().isPaused)
+
+        h.manager.stop() // that was a logout; the next login starts it again
+        h.manager.start()
+        eventually("the reward to follow the requests again") { !h.helix.rewards.single().isPaused }
+    }
+
+    @Test
     fun pausingForExitPausesOnlyAnOwnEnabledReward() = runBlocking {
         val h = harness(points = managedPoints).withOwnReward()
         h.manager.pauseForExit()
