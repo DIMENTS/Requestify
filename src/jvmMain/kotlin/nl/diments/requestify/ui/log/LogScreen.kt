@@ -95,6 +95,8 @@ import nl.diments.requestify.resources.log_step_ignored
 import nl.diments.requestify.resources.log_step_received_given_at
 import nl.diments.requestify.resources.log_conn_ended_with_app
 import nl.diments.requestify.resources.log_conn_messages_dropped
+import nl.diments.requestify.resources.log_conn_messages_over_after
+import nl.diments.requestify.resources.log_conn_solved_after
 import nl.diments.requestify.resources.log_service_twitch_bot
 import nl.diments.requestify.resources.log_service_twitch_chat
 import nl.diments.requestify.resources.log_conn_source_changed
@@ -333,11 +335,7 @@ private fun LogRow.title(zone: ZoneId): String = when (kind) {
                 stringResource(Res.string.log_save_failing, changes.first().detail.orEmpty())
             }
         } else if (last.state == LogConnectionState.Restored) {
-            val limited = changes.all { it.state == LogConnectionState.LimitReached || it.state == LogConnectionState.Restored }
-            stringResource(
-                if (limited) Res.string.log_conn_limit_over_after else Res.string.log_conn_restored_after,
-                shortDuration(last.atEpochMs - changes.first().atEpochMs),
-            )
+            changes.first().state.overAfter(shortDuration(last.atEpochMs - changes.first().atEpochMs))
         } else {
             last.state.text(last.detail)
         }
@@ -414,6 +412,19 @@ private fun LogConnectionState.text(detail: String? = null): String = if (this =
     },
 )
 
+/**
+ * What a row that began with this state says once it is over, [took] after it began. Only a connection that was lost is
+ * called one: with a key about to expire, or messages held back, it was there all the time.
+ */
+@Composable
+private fun LogConnectionState.overAfter(took: String): String = when (this) {
+    LogConnectionState.LimitReached -> stringResource(Res.string.log_conn_limit_over_after, took)
+    LogConnectionState.MessagesDropped -> stringResource(Res.string.log_conn_messages_over_after, took)
+    LogConnectionState.LoginExpired, LogConnectionState.KeyRefused, LogConnectionState.KeyExpiring ->
+        stringResource(Res.string.log_conn_solved_after, text(), took)
+    else -> stringResource(Res.string.log_conn_restored_after, took)
+}
+
 @Composable
 private fun LogStreamChange.text(row: LogRow): String = when (this) {
     LogStreamChange.Live -> stringResource(Res.string.log_stream_live)
@@ -457,7 +468,11 @@ private fun LogRecord.text(row: LogRow, zone: ZoneId): String = when (this) {
         ?.let { stringResource(Res.string.log_step_received_given_at, timeOf(it, zone)) }
         ?: stringResource(Res.string.log_step_received)
     is LogRecord.RequestStep -> step.text()
-    is LogRecord.ConnectionChanged -> state.text(detail)
+    is LogRecord.ConnectionChanged -> if (service == LogService.Files && state == LogConnectionState.Lost) {
+        stringResource(Res.string.log_save_failing, detail.orEmpty())
+    } else {
+        state.text(detail)
+    }
     is LogRecord.StreamChanged -> change.text(row)
     is LogRecord.GapNoticed -> text(zone)
     is LogRecord.AppStopped -> crashLine ?: stringResource(Res.string.log_app_no_crash)

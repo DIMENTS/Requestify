@@ -444,6 +444,8 @@
     <string name="log_conn_limit_over_after">Spotify limit reached · over after %1$s</string>
     <string name="log_conn_restored">Restored</string>
     <string name="log_conn_restored_after">Connection lost · restored after %1$s</string>
+    <string name="log_conn_messages_over_after">Messages held back · over after %1$s</string>
+    <string name="log_conn_solved_after">%1$s · solved after %2$s</string>
     <string name="log_conn_login_expired">Login expired</string>
     <string name="log_conn_key_refused">Key refused</string>
     <string name="log_conn_key_expiring">Key expires soon</string>

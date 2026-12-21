@@ -46,6 +46,11 @@ class LogScreenTest {
         scope.cancel()
     }
 
+    private companion object {
+        const val MINUTE = 60_000L
+        const val HOUR = 60 * MINUTE
+    }
+
     private val at = Instant.parse("2026-11-18T21:42:00Z").toEpochMilli()
     private val track = Track("t1", "spotify:track:t1", "Mr. Brightside", listOf("The Killers"), 222_000, false, null)
 
@@ -153,6 +158,48 @@ class LogScreenTest {
         rows.value = foldRows(listOf(limited, LogRecord.ConnectionChanged("c1", at + 40_000, LogService.Spotify, LogConnectionState.Restored)))
         waitForIdle()
         onNodeWithText("Spotify limit reached · over after 40 s").assertIsDisplayed()
+    }
+
+    /** The Log with only [records]. */
+    private fun vmOf(vararg records: LogRecord) =
+        LogViewModel(MutableStateFlow(foldRows(records.toList())), MutableStateFlow(null), scope, ZoneOffset.UTC, Dispatchers.Unconfined)
+
+    private fun change(row: String, atMs: Long, service: LogService, state: LogConnectionState, detail: String? = null) =
+        LogRecord.ConnectionChanged(row, atMs, service, state, detail)
+
+    @Test
+    fun onlyALostConnectionIsCalledOne() = runComposeUiTest {
+        val vm = vmOf(
+            change("c1", at, LogService.TwitchChat, LogConnectionState.MessagesDropped, "Slow mode"),
+            change("c1", at + 12 * MINUTE, LogService.TwitchChat, LogConnectionState.Restored),
+            // Renewed three days later; a short drop in between does not make it three days without donations.
+            change("c2", at, LogService.DonoLink, LogConnectionState.KeyExpiring),
+            change("c2", at + 24 * HOUR, LogService.DonoLink, LogConnectionState.Lost),
+            change("c2", at + 24 * HOUR + MINUTE, LogService.DonoLink, LogConnectionState.KeyExpiring),
+            change("c2", at + 72 * HOUR, LogService.DonoLink, LogConnectionState.Restored),
+            change("c3", at, LogService.Twitch, LogConnectionState.LoginExpired),
+            change("c3", at + 2 * HOUR, LogService.Twitch, LogConnectionState.Restored),
+        )
+        setContent { RequestifyTheme(BrandSeed, dark = true) { LogScreen(vm) } }
+
+        onAllNodesWithText("Connection lost", substring = true).assertCountEquals(0)
+        onNodeWithText("Messages held back · over after 12 min").assertIsDisplayed()
+        onNodeWithText("Key expires soon · solved after 72 h").assertIsDisplayed()
+        onNodeWithText("Login expired · solved after 2 h").assertIsDisplayed()
+    }
+
+    @Test
+    fun aFileThatCouldNotBeSavedIsNoLostConnectionInItsDetails() = runComposeUiTest {
+        val vm = vmOf(
+            change("c1", at, LogService.Files, LogConnectionState.Lost, "queue.json: disk full"),
+            change("c1", at + MINUTE, LogService.Files, LogConnectionState.Restored),
+        )
+        setContent { RequestifyTheme(BrandSeed, dark = true) { LogScreen(vm) } }
+
+        onAllNodesWithTag(LOG_ROW_TAG).onFirst().performClick()
+        waitForIdle()
+        onNodeWithText("Can’t save: queue.json: disk full").assertIsDisplayed()
+        onAllNodesWithText("Connection lost", substring = true).assertCountEquals(0)
     }
 
     @Test

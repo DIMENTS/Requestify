@@ -444,6 +444,8 @@
     <string name="log_conn_limit_over_after">Spotify-limiet bereikt · na %1$s voorbij</string>
     <string name="log_conn_restored">Hersteld</string>
     <string name="log_conn_restored_after">Verbinding verbroken · na %1$s hersteld</string>
+    <string name="log_conn_messages_over_after">Berichten tegengehouden · na %1$s voorbij</string>
+    <string name="log_conn_solved_after">%1$s · na %2$s opgelost</string>
     <string name="log_conn_login_expired">Login verlopen</string>
     <string name="log_conn_key_refused">Sleutel geweigerd</string>
     <string name="log_conn_key_expiring">Sleutel verloopt binnenkort</string>
