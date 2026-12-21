@@ -263,6 +263,45 @@ class DonoLinkSourceTest {
     }
 
     @Test
+    fun aWaitOfNoTimeStillWaitsForTheNextPoll() = runTest {
+        val feed = FakeFeed()
+        repeat(3) { feed.scripted += DonoLinkResult.RateLimited(0) }
+        source(feed, Sink())
+        wait(5_000)
+        assertEquals(listOf(0L, 5_000L), feed.calls.map { it.first - base }, "never more often than the normal poll")
+    }
+
+    @Test
+    fun aLongMaintenanceShowsAsRetrying() = runTest {
+        val feed = FakeFeed()
+        val src = source(feed, Sink())
+        wait(5_000)
+        assertEquals(DonationStatus.Connected, src.health.value.status)
+
+        repeat(3) { feed.scripted += DonoLinkResult.RateLimited(30_000) }
+        wait(5_000)
+        assertEquals(DonationStatus.Connected, src.health.value.status, "one short wait is nothing")
+        wait(30_000)
+        assertEquals(DonationStatus.Retrying, src.health.value.status)
+        assertEquals(base + 10_000, src.health.value.retryingSinceMs, "since the first wait")
+        wait(30_000)
+        assertEquals(base + 10_000, src.health.value.retryingSinceMs)
+
+        wait(30_000)
+        assertEquals(DonationStatus.Connected, src.health.value.status)
+        assertEquals(null, src.health.value.retryingSinceMs)
+    }
+
+    @Test
+    fun aWaitOfMinutesShowsAsRetryingAtOnce() = runTest {
+        val feed = FakeFeed()
+        feed.scripted += DonoLinkResult.RateLimited(300_000)
+        val src = source(feed, Sink())
+        assertEquals(DonationStatus.Retrying, src.health.value.status)
+        assertEquals(base, src.health.value.retryingSinceMs)
+    }
+
+    @Test
     fun failuresBackOffAndRecover() = runTest {
         val feed = FakeFeed()
         repeat(3) { feed.scripted += DonoLinkResult.Failed("down") }

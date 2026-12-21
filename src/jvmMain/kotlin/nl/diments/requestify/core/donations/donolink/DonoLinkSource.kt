@@ -28,9 +28,10 @@ import nl.diments.requestify.core.settings.DonationSourceKind
  * be read ([DonationCursorStore.loadFailed]) it asks from "now" and saves nothing; once it can be, it goes back to the
  * saved one, and what it handed over meanwhile is not handed over again.
  *
- * A refused key stops it until the next [start] ([DonationStatus.KeyRefused]); a rate limit waits as long as DonoLink
- * asks; anything else is tried again after 5 s, doubling to 60 s ([DonationStatus.Retrying]). The key's expiry is read
- * at start and once a day.
+ * A refused key stops it until the next [start] ([DonationStatus.KeyRefused]); a rate limit or maintenance waits as
+ * long as DonoLink asks (never shorter than [pollMs]); anything else is tried again after 5 s, doubling to 60 s. While
+ * failures go on it is [DonationStatus.Retrying], and so it is while waits do: from the second in a row, or the first
+ * of a minute or more. The key's expiry is read at start and once a day.
  */
 class DonoLinkSource(
     private val feed: DonoLinkFeed,
@@ -78,6 +79,7 @@ class DonoLinkSource(
         var cursor = savedOr(DonationCursor(Instant.ofEpochMilli(clock()).toString()))
         var nextMeAt = 0L
         var failures = 0
+        var downSince: Long? = null // the first wait or failure since the last answer
         while (true) {
             if (savedUnread && !cursors.loadFailed.value) {
                 savedUnread = false
@@ -105,15 +107,21 @@ class DonoLinkSource(
             when (polled) {
                 Polled.Done -> {
                     failures = 0
+                    downSince = null
                     _health.value = health.value.copy(status = DonationStatus.Connected, retryingSinceMs = null)
                     delay(pollMs)
                 }
                 is Polled.Refused -> return refused(polled.status)
-                is Polled.Wait -> delay(polled.ms)
+                is Polled.Wait -> {
+                    val since = downSince
+                    if (since != null || polled.ms >= LONG_WAIT_MS) retrying(since ?: clock())
+                    downSince = since ?: clock()
+                    delay(maxOf(polled.ms, pollMs)) // DonoLink may ask for no wait at all
+                }
                 Polled.Failed -> {
-                    if (health.value.status != DonationStatus.Retrying) {
-                        _health.value = health.value.copy(status = DonationStatus.Retrying, retryingSinceMs = clock())
-                    }
+                    val since = downSince ?: clock()
+                    downSince = since
+                    retrying(since)
                     delay(BACKOFF_MS.getOrElse(failures) { BACKOFF_MS.last() })
                     failures++
                 }
@@ -124,6 +132,10 @@ class DonoLinkSource(
     /** The saved cursor; [unsaved], saved at once, when there is none. */
     private fun savedOr(unsaved: DonationCursor): DonationCursor =
         cursors.get(DonationSourceKind.DonoLink) ?: unsaved.also { cursors.save(DonationSourceKind.DonoLink, it) }
+
+    private fun retrying(sinceMs: Long) {
+        _health.value = health.value.copy(status = DonationStatus.Retrying, retryingSinceMs = sinceMs)
+    }
 
     /** Stops: status 0 means no key is saved yet, anything else that DonoLink refused the key. A pasted key restarts it. */
     private fun refused(status: Int) {
@@ -184,6 +196,8 @@ class DonoLinkSource(
     }
 
     private companion object {
+        /** A wait this long shows at once: the next answer is that far away. */
+        const val LONG_WAIT_MS = 60_000L
         const val DAY_MS = 24 * 3_600_000L
         const val HOUR_MS = 3_600_000L
         val BACKOFF_MS = listOf(5_000L, 10_000L, 20_000L, 40_000L, 60_000L)
