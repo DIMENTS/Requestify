@@ -1,5 +1,8 @@
 package nl.diments.requestify.ui.welcome
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.getBoundsInRoot
@@ -31,6 +34,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import nl.diments.requestify.AppGraph
 import nl.diments.requestify.core.secrets.InMemorySecretStore
+import nl.diments.requestify.core.secrets.SecretKeys
 import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.TwitchAccount
 import nl.diments.requestify.core.settings.TwitchSettings
@@ -38,6 +42,7 @@ import nl.diments.requestify.core.settings.WizardStep
 import nl.diments.requestify.core.storage.AppPaths
 import nl.diments.requestify.core.storage.JsonFileStore
 import nl.diments.requestify.ui.AppScaffold
+import nl.diments.requestify.ui.Destination
 
 @OptIn(ExperimentalTestApi::class, ExperimentalPathApi::class)
 class WelcomeWizardTest {
@@ -122,6 +127,56 @@ class WelcomeWizardTest {
         onNodeWithText("Requestify now starts with Windows", substring = true).assertIsDisplayed()
         click("Open Requestify")
         onNodeWithTag(WIZARD_TAG).assertDoesNotExist()
+    }
+
+    /** A new streamer whose Spotify login is done as soon as the Client ID is there ([connectSpotify]). */
+    private fun graphLoggingInToSpotify() = AppGraph(
+        AppPaths(dir, updatesDir = dir.resolve("updates")),
+        InMemorySecretStore().apply { put(SecretKeys.SPOTIFY_REFRESH_TOKEN, "r0") },
+        MockEngine { respondError(HttpStatusCode.ServiceUnavailable) }, scope, welcomeWizard = true,
+    )
+
+    private fun AppGraph.connectSpotify() {
+        settings.tryUpdate { it.copy(spotifyClientId = "0123456789abcdef0123456789abcdef") }
+    }
+
+    /** In a wizard in progress, so that a saved login does not mark an existing user. */
+    private fun startWizard() = JsonFileStore(dir.resolve("settings.json"), Settings.serializer()) { Settings() }
+        .write(Settings(welcomeStep = WizardStep.Welcome))
+
+    @Test
+    fun withSpotifyConnectedItEndsOnHome() = runDesktopComposeUiTest(width = 1180, height = 760) {
+        startWizard()
+        val graph = graphLoggingInToSpotify()
+        setContent { AppScaffold(graph) }
+        graph.connectSpotify()
+        click("Skip")
+        onNodeWithTag(WIZARD_TAG).assertDoesNotExist()
+        onNodeWithText("Queue").assertIsDisplayed()
+    }
+
+    @Test
+    fun withoutSpotifyItEndsOnConnections() = runDesktopComposeUiTest(width = 1180, height = 760) {
+        setContent { AppScaffold(graph()) }
+        click("Skip")
+        onNodeWithText("Connect Requestify to Spotify and Twitch. You only need to do this once.").assertIsDisplayed()
+    }
+
+    @Test
+    fun aNotificationClickedDuringTheWizardOpensItsScreenAfterIt() = runDesktopComposeUiTest(width = 1180, height = 760) {
+        startWizard()
+        val graph = graphLoggingInToSpotify()
+        var openOn by mutableStateOf<Destination?>(null)
+        setContent { AppScaffold(graph, openOn = openOn, onOpened = { openOn = null }) }
+        graph.connectSpotify()
+        openOn = Destination.Log
+        waitForIdle()
+        click("Skip")
+        onNodeWithText("What went right or wrong, and why. Kept for 30 days.").assertIsDisplayed()
+        assertEquals(null, openOn)
+
+        click("Home") // from here on the streamer navigates freely
+        onNodeWithText("Queue").assertIsDisplayed()
     }
 
     @Test

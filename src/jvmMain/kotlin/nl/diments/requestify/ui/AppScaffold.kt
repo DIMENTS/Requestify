@@ -142,10 +142,14 @@ fun AppScaffold(graph: AppGraph, window: Frame? = null, openOn: Destination? = n
     val dark = resolveDark(settings.darkMode, isSystemInDarkTheme())
     val caption = rememberWindowCaption(window, dark)
 
-    var destination by remember { mutableStateOf(startDestination(settings, graph.auth.status.value)) }
-    // A notification click asks for a screen once; after that the streamer navigates freely.
-    LaunchedEffect(openOn) {
-        if (openOn != null) {
+    // Chosen again when the welcome wizard closes: it connected what the first choice depended on.
+    var destination by remember(welcomeVisible) {
+        mutableStateOf(openOn ?: startDestination(settings, graph.auth.status.value))
+    }
+    // A notification click asks for a screen once (after the wizard, when that shows); after that the streamer
+    // navigates freely.
+    LaunchedEffect(openOn, welcomeVisible) {
+        if (openOn != null && !welcomeVisible) {
             destination = openOn
             onOpened()
         }
