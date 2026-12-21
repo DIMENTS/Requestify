@@ -58,6 +58,9 @@ class DonoLinkSourceTest {
         var meCalls = 0
         lateinit var now: () -> Long
 
+        /** DonoLink's own time (the Date header of its answers); null: it does not say. */
+        var serverNow: (() -> Long)? = null
+
         override suspend fun me(): DonoLinkResult<DonoLinkMe> = me.also { meCalls++ }
 
         override suspend fun activity(since: String, cursor: String?): DonoLinkResult<DonoLinkPage> {
@@ -70,7 +73,7 @@ class DonoLinkSourceTest {
             val offset = cursor?.toInt() ?: 0
             val page = matching.drop(offset).take(pageSize)
             val more = offset + page.size < matching.size
-            return DonoLinkResult.Ok(DonoLinkPage(page, more, if (more) (offset + page.size).toString() else null))
+            return DonoLinkResult.Ok(DonoLinkPage(page, more, if (more) (offset + page.size).toString() else null, serverNow?.invoke()))
         }
     }
 
@@ -299,6 +302,34 @@ class DonoLinkSourceTest {
         val src = source(feed, Sink())
         assertEquals(DonationStatus.Retrying, src.health.value.status)
         assertEquals(base, src.health.value.retryingSinceMs)
+    }
+
+    /** The PC's clock is five minutes ahead of DonoLink's. */
+    @Test
+    fun aFastPcClockSkipsNoDonation() = runTest {
+        val behind = 300_000L
+        val feed = FakeFeed()
+        feed.serverNow = { now() - behind }
+        feed.items += item("don_old", base - behind - 60_000)
+        val sink = Sink()
+        source(feed, sink)
+        wait(60_000)
+        feed.items += item("don_test", now() - behind)
+        wait(5_000)
+        assertEquals(listOf("dl-don_test"), sink.calls, "and nothing from before it was switched on")
+        assertEquals(DonationCursor(iso(base + 60_000 - behind), setOf("don_test")), cursors().get(DonationSourceKind.DonoLink))
+    }
+
+    /** The Date header is in whole seconds: a donation of this very second looks later than it. */
+    @Test
+    fun aDonationOfThisSecondIsNotHandedOverAgain() = runTest {
+        val feed = FakeFeed()
+        feed.serverNow = { base + 4_000 }
+        val sink = Sink()
+        source(feed, sink)
+        feed.items += item("don_a", base + 4_900)
+        wait(15_000)
+        assertEquals(listOf("dl-don_a"), sink.calls)
     }
 
     @Test

@@ -24,9 +24,10 @@ import nl.diments.requestify.core.settings.DonationSourceKind
  * DonoLink donations as requests. DonoLink has no push, so this asks every [pollMs] for what was recorded since the
  * saved [DonationCursor] and hands every new donation to [handle], oldest first, before the cursor moves past it: a
  * donation is handed over at least once (the handler drops one it already knows), never skipped. The very first start
- * begins at "now"; after that, a restart catches up from the saved cursor, page by page. While the saved cursor cannot
- * be read ([DonationCursorStore.loadFailed]) it asks from "now" and saves nothing; once it can be, it goes back to the
- * saved one, and what it handed over meanwhile is not handed over again.
+ * begins at "now" (DonoLink's own, when this PC's clock is ahead of it); after that, a restart catches up from the
+ * saved cursor, page by page. While the saved cursor cannot be read ([DonationCursorStore.loadFailed]) it asks from
+ * "now" and saves nothing; once it can be, it goes back to the saved one, and what it handed over meanwhile is not
+ * handed over again.
  *
  * A refused key stops it until the next [start] ([DonationStatus.KeyRefused]); a rate limit or maintenance waits as
  * long as DonoLink asks (never shorter than [pollMs]); anything else is tried again after 5 s, doubling to 60 s. While
@@ -169,6 +170,7 @@ class DonoLinkSource(
                 is DonoLinkResult.RateLimited -> return Polled.Wait(answer.retryAfterMs) to cursor
                 is DonoLinkResult.Failed -> return Polled.Failed to cursor
             }
+            cursor = notAheadOf(page.serverTimeMs, cursor)
             for (item in page.items) {
                 val id = (item["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: continue
                 val recorded = recordedAtOf(item) ?: continue
@@ -193,6 +195,16 @@ class DonoLinkSource(
             if (++pages >= maxPagesPerPoll) return Polled.Done to cursor
             if (!page.hasMore || pageCursor == null) return Polled.Done to cursor
         }
+    }
+
+    /**
+     * [cursor], but no later than DonoLink's own time [serverMs]: "now" by a PC clock that runs ahead would skip every
+     * donation until DonoLink's clock gets there. A cursor taken from a donation (it has ids) is DonoLink's time already.
+     */
+    private fun notAheadOf(serverMs: Long?, cursor: DonationCursor): DonationCursor {
+        if (serverMs == null || cursor.seenAtSince.isNotEmpty()) return cursor
+        val sinceMs = parseInstant(cursor.since) ?: return cursor
+        return if (sinceMs > serverMs) DonationCursor(Instant.ofEpochMilli(serverMs).toString()) else cursor
     }
 
     private companion object {

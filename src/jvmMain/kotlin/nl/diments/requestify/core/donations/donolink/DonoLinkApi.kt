@@ -9,6 +9,9 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.isSuccess
 import java.io.IOException
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
@@ -35,8 +38,11 @@ sealed interface DonoLinkResult<out T> {
 /** The key's owner and when the key stops working (null when DonoLink does not say). */
 data class DonoLinkMe(val ownerName: String, val keyExpiresAtEpochMs: Long?)
 
-/** One page of the activity feed; [items] are the raw activity objects, oldest first. */
-data class DonoLinkPage(val items: List<JsonObject>, val hasMore: Boolean, val nextCursor: String?)
+/**
+ * One page of the activity feed; [items] are the raw activity objects, oldest first. [serverTimeMs]: DonoLink's own
+ * time when it answered, in whole seconds (null when it does not say).
+ */
+data class DonoLinkPage(val items: List<JsonObject>, val hasMore: Boolean, val nextCursor: String?, val serverTimeMs: Long? = null)
 
 /** What [DonoLinkSource] needs from DonoLink. */
 interface DonoLinkFeed {
@@ -55,7 +61,7 @@ class DonoLinkApi(
     private val key: () -> String?,
     private val baseUrl: String = "https://donolink.nl/api/v1",
 ) : DonoLinkFeed {
-    override suspend fun me(): DonoLinkResult<DonoLinkMe> = call("me", {}) { body ->
+    override suspend fun me(): DonoLinkResult<DonoLinkMe> = call("me", {}) { body, _ ->
         val data = body["data"] as? JsonObject ?: return@call null
         val name = data.text("display_name")?.takeIf { it.isNotBlank() } ?: data.text("username") ?: return@call null
         val expires = (data["key"] as? JsonObject)?.text("expires_at")?.let(::parseInstant)
@@ -72,20 +78,21 @@ class DonoLinkApi(
             parameter("limit", PAGE_SIZE)
             if (cursor != null) parameter("cursor", cursor)
         },
-    ) { body ->
+    ) { body, serverTimeMs ->
         val items = (body["data"] as? JsonArray)?.mapNotNull { it as? JsonObject } ?: return@call null
         val pagination = body["pagination"] as? JsonObject
         DonoLinkPage(
             items = items,
             hasMore = (pagination?.get("has_more") as? JsonPrimitive)?.booleanOrNull ?: false,
             nextCursor = pagination?.text("next_cursor"),
+            serverTimeMs = serverTimeMs,
         )
     }
 
     private suspend fun <T> call(
         path: String,
         params: io.ktor.client.request.HttpRequestBuilder.() -> Unit,
-        read: (JsonObject) -> T?,
+        read: (body: JsonObject, serverTimeMs: Long?) -> T?,
     ): DonoLinkResult<T> {
         val apiKey = key()?.takeIf { it.isNotBlank() } ?: return DonoLinkResult.KeyRefused(0)
         val response: HttpResponse = try {
@@ -107,7 +114,7 @@ class DonoLinkApi(
             !response.status.isSuccess() -> DonoLinkResult.Failed("HTTP $status")
             else -> try {
                 val body = AppJson.instance.parseToJsonElement(response.bodyAsText()).jsonObject
-                read(body)?.let { DonoLinkResult.Ok(it) } ?: DonoLinkResult.Failed("unexpected answer")
+                read(body, timeMs(response.headers[HttpHeaders.Date]))?.let { DonoLinkResult.Ok(it) } ?: DonoLinkResult.Failed("unexpected answer")
             } catch (e: CancellationException) {
                 throw e
             } catch (_: SerializationException) {
@@ -122,6 +129,12 @@ class DonoLinkApi(
 
     private fun retryAfterMs(header: String?): Long =
         header?.trim()?.toLongOrNull()?.let { (it * 1_000).coerceIn(0, MAX_WAIT_MS) } ?: DEFAULT_WAIT_MS
+
+    private fun timeMs(dateHeader: String?): Long? = try {
+        dateHeader?.let { ZonedDateTime.parse(it.trim(), DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() }
+    } catch (_: DateTimeParseException) {
+        null
+    }
 
     private fun JsonObject.text(name: String): String? = (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 
