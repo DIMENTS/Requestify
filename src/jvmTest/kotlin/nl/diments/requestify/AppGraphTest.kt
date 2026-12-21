@@ -679,6 +679,27 @@ class AppGraphTest {
         assertTrue(saved.lastSeenLiveMs!! <= lostAt, "saved ${saved.lastSeenLiveMs}, lost at $lostAt")
     }
 
+    /** While the reward is paused nobody hears Twitch, so a cheer then has to fall in the gap the next start reports. */
+    @Test
+    fun aSlowExitCountsTheStreamAsHeardUntilTheExitBegan() = runBlocking {
+        val services = Services().apply { rewardsTakeMs = 0 }
+        val secrets = loggedInToBoth()
+        val settingsFile = JsonFileStore(AppPaths(dir).settingsFile, Settings.serializer()) { Settings() }
+        val points = ChannelPointsSettings(enabled = true, rewardId = "rw-1", managed = true)
+        settingsFile.write(settingsFile.read().let { it.copy(twitch = it.twitch.copy(channelPoints = points)) })
+        withGraph(services, secrets) { graph ->
+            awaitTwitch(graph, services, sockets = 1)
+            await("requests open: Twitch says the stream is live") { graph.gate.open.value }
+            services.rewardsTakeMs = 1_000
+            val began = System.currentTimeMillis()
+            graph.stopGracefully()
+            assertTrue(System.currentTimeMillis() - began >= 1_000, "it waited for the reward to be paused")
+
+            val saved = JsonFileStore(AppPaths(dir).streamFile, StreamState.serializer()) { StreamState() }.read()
+            assertTrue((saved.lastSeenLiveMs ?: 0) - began in 0..500, "saved ${saved.lastSeenLiveMs}, the exit began at $began")
+        }
+    }
+
     /** Saves a queue holding one request of Requestify's own reward (redemption `red-1`). */
     private fun queueRedemption() {
         val request = Request(
@@ -820,6 +841,9 @@ class AppGraphTest {
         /** While set, Spotify's track lookups wait for it. */
         @Volatile var trackHold: CompletableDeferred<Unit>? = null
 
+        /** While set, Twitch takes this long for a call about the rewards, which then fails; null: there are none. */
+        @Volatile var rewardsTakeMs: Long? = null
+
         /** What `GET /helix/streams` says. */
         @Volatile var streamLive = true
         private val sentIds = AtomicInteger()
@@ -879,6 +903,10 @@ class AppGraphTest {
                 )
                 host == "api.twitch.tv" && path == "/helix/streams" ->
                     respond(if (streamLive) """{"data":[{"id":"s1","type":"live"}]}""" else """{"data":[]}""", HttpStatusCode.OK, json)
+                host == "api.twitch.tv" && path.startsWith("/helix/channel_points/") -> rewardsTakeMs?.let {
+                    delay(it)
+                    respondError(HttpStatusCode.ServiceUnavailable)
+                } ?: respondError(HttpStatusCode.NotFound)
                 host == "api.twitch.tv" && path == "/helix/chat/messages" -> {
                     val body = Json.parseToJsonElement((request.body as TextContent).text).jsonObject
                     sends += Sent(

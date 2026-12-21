@@ -213,9 +213,12 @@ class RequestsGate(
         if (owed) clearFreeRequests()
     }
 
-    /** The app stops: remembers that the stream was live until now, if it can know that, and stops the heartbeat. */
-    fun stop() {
-        followLive()
+    /**
+     * The app stops: remembers that the stream was live until [heardUntilMs], if it can know that, and stops the
+     * heartbeat.
+     */
+    fun stop(heardUntilMs: Long = clock()) {
+        followLive(heardUntilMs)
         synchronized(lock) {
             running = false
             syncHeartbeat()
@@ -424,14 +427,14 @@ class RequestsGate(
     /**
      * The app is awake while the stream is live. That it was seen live is saved only while Twitch would have said
      * otherwise ([sessionConnected]). After a gap ([unfollowedForLong]) nothing changes: the connection can still look
-     * fine right after a sleep, and only Twitch's next answer tells.
+     * fine right after a sleep, and only Twitch's next answer tells. [heardUntilMs] is until when Twitch was heard.
      */
-    private fun followLive() {
+    private fun followLive(heardUntilMs: Long = clock()) {
         change(event = true) { s ->
             val now = clock()
             if (!s.live || !heard || s.unfollowedForLong(now)) return@change s
             followedAtMs = now
-            if (sessionConnected()) s.copy(lastSeenLiveMs = now) else s
+            if (sessionConnected()) s.copy(lastSeenLiveMs = heardUntilMs) else s
         }
     }
 

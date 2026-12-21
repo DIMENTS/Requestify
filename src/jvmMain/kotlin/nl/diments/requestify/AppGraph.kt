@@ -616,10 +616,11 @@ class AppGraph(
 
     /**
      * Stops everything [start] started, in reverse but for the gate. A queue save still in flight when the app exits right after can be
-     * cut off; the atomic write then keeps the previous file, so at most the last change is lost.
+     * cut off; the atomic write then keeps the previous file, so at most the last change is lost. [heardUntilMs] is
+     * until when Twitch was listened to.
      */
-    fun stop() {
-        gate.stop() // while Twitch is still connected: remembers that the stream was live until now, for the next start
+    fun stop(heardUntilMs: Long = System.currentTimeMillis()) {
+        gate.stop(heardUntilMs) // while Twitch is still connected: remembers that the stream was live until then, for the next start
         twitchBot.stop()
         twitchSession.stop()
         stopFollowingTwitchSession()
@@ -693,8 +694,10 @@ class AppGraph(
      * file that keeps failing never holds the exit up longer.
      */
     suspend fun stopGracefully() {
+        // Quit holds the thread that hears Twitch during the pause: a cheer from now on is in the gap of the next start.
+        val heardUntilMs = System.currentTimeMillis()
         withTimeoutOrNull(EXIT_PAUSE_TIMEOUT_MS) { withContext(Dispatchers.IO) { rewardManager.pauseForExit() } }
-        stop()
+        stop(heardUntilMs)
         coroutineScope {
             launch { withTimeoutOrNull(EXIT_PAUSE_TIMEOUT_MS) { logStore.stop() } }
             launch { flushAll(EXIT_PAUSE_TIMEOUT_MS) }
