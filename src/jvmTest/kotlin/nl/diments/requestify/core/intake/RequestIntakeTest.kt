@@ -26,6 +26,9 @@ import kotlinx.serialization.builtins.ListSerializer
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.blacklist.Blacklist
 import nl.diments.requestify.core.blacklist.BlacklistStore
+import nl.diments.requestify.core.blacklist.BlockedArtist
+import nl.diments.requestify.core.blacklist.BlockedTrack
+import nl.diments.requestify.core.blacklist.BlockedViewer
 import nl.diments.requestify.core.model.Payment
 import nl.diments.requestify.core.model.RejectReason
 import nl.diments.requestify.core.model.Request
@@ -1037,5 +1040,39 @@ class RequestIntakeTest {
         p.controller.enqueue(paidRequest("own", source = RequestSource.MANUAL))
         p.intake.removeBlocked("own", RejectReason.ArtistBlocked)
         assertTrue(p.controller.queue.value.items.isEmpty())
+    }
+
+    @Test
+    fun aBlacklistReadLateStillTakesOutWhatItBlocks() = runTest {
+        catalog.tracks[idA] = track(idA)
+        catalog.tracks[idB] = track(idB, artistId = "bad")
+        JsonFileStore(dir.resolve("blacklist.json"), Blacklist.serializer()) { Blacklist() }.write(
+            Blacklist(
+                tracks = listOf(BlockedTrack(track(idA), 0)),
+                artists = listOf(BlockedArtist("bad", "Bad", 0)),
+                viewers = listOf(BlockedViewer("troll", "troll", 0)),
+            ),
+        )
+        val saved = dir.resolve("blacklist.json").toFile().readText()
+        dir.resolve("blacklist.json").toFile().delete()
+        makeUnreadable("blacklist.json")
+        val p = parts()
+        p.intake.start()
+        val c = "C".repeat(22)
+        catalog.tracks[c] = track(c)
+        catalog.tracks["D".repeat(22)] = track("D".repeat(22))
+        p.intake.submit(incoming("song", link(idA)))
+        p.intake.submit(incoming("artist", link(idB)))
+        p.intake.submit(incoming("viewer", link(c), viewer = "troll"))
+        p.intake.submit(incoming("fine", link("D".repeat(22))))
+        assertEquals(4, p.controller.queue.value.items.size, "nothing is known to be blocked yet")
+
+        putBack("blacklist.json", saved)
+        pass(5_001)
+        assertEquals(listOf("fine"), p.controller.queue.value.items.map { it.id })
+        assertEquals(
+            mapOf("song" to RejectReason.TrackBlocked, "artist" to RejectReason.ArtistBlocked),
+            p.rejected.entries.value.associate { it.id to it.reason },
+        )
     }
 }

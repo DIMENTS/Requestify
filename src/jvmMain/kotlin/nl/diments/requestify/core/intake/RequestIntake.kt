@@ -145,8 +145,20 @@ class RequestIntake(
     /** Bumped to make every waiting rejection try again at once ([awaitRejectionsSavedLater]). */
     private val retryRejectionsNow = MutableStateFlow(0L)
 
-    /** Resumes the paid requests the last run did not settle, as soon as pending.json can be read. */
+    /**
+     * Resumes the paid requests the last run did not settle, as soon as pending.json can be read. When blacklist.json
+     * could not be read, what it blocks and was let in meanwhile leaves the queue once it can.
+     */
     fun start() {
+        if (blacklist.loadFailed.value) {
+            scope.launch {
+                blacklist.loadFailed.first { !it }
+                rejected.loadFailed.first { !it } // it lists what leaves
+                sweepBlockedViewers()
+                sweepBlockedTracks()
+                sweepBlockedArtists()
+            }
+        }
         scope.launch {
             pending.loadFailed.first { !it }
             val s = controller.loadedSnapshot()
@@ -367,21 +379,30 @@ class RequestIntake(
 
     suspend fun blockTrack(track: Track, by: String?): Boolean {
         if (!blacklist.addTrack(track, by, clock())) return false
-        sweep(RejectReason.TrackBlocked) { r -> blacklist.blacklist.value.blocksTrack(r.track) }
+        sweepBlockedTracks()
         return true
     }
 
     suspend fun blockArtist(id: String?, name: String, by: String?): Boolean {
         if (!blacklist.addArtist(id, name, by, clock())) return false
-        sweep(RejectReason.ArtistBlocked) { r -> blacklist.blacklist.value.blocksArtistOf(r.track) }
+        sweepBlockedArtists()
         return true
     }
 
     suspend fun blockViewer(userId: String, login: String, by: String?): Boolean {
         if (!blacklist.addViewer(userId, login, by, clock())) return false
-        sweep(RejectReason.ViewerBlocked) { r -> blacklist.blacklist.value.blocksViewer(r.requester) }
+        sweepBlockedViewers()
         return true
     }
+
+    private suspend fun sweepBlockedTracks() =
+        sweep(RejectReason.TrackBlocked) { r -> blacklist.blacklist.value.blocksTrack(r.track) }
+
+    private suspend fun sweepBlockedArtists() =
+        sweep(RejectReason.ArtistBlocked) { r -> blacklist.blacklist.value.blocksArtistOf(r.track) }
+
+    private suspend fun sweepBlockedViewers() =
+        sweep(RejectReason.ViewerBlocked) { r -> blacklist.blacklist.value.blocksViewer(r.requester) }
 
     /**
      * Moves the queued viewer requests that [matches] to the Rejected list, before it returns (a skip right after a
