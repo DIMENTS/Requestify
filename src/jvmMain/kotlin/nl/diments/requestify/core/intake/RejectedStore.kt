@@ -3,6 +3,8 @@ package nl.diments.requestify.core.intake
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import nl.diments.requestify.core.model.Payment
 import nl.diments.requestify.core.model.RejectReason
@@ -56,6 +58,16 @@ class RejectedStore(file: JsonFileStore<List<RejectedEntry>>, context: SaveConte
     /** The number of paid entries: the badge. */
     val paidCount: StateFlow<Int> = _paidCount.asStateFlow()
 
+    init {
+        // A list that could not be read at start comes in later, without a [change].
+        if (loadFailed.value) {
+            context.scope.launch {
+                loadFailed.first { !it }
+                change { it }
+            }
+        }
+    }
+
     @Synchronized
     fun add(entry: RejectedEntry): Boolean = change {
         if (it.any { e -> e.id == entry.id }) it else capped(listOf(entry) + it)
@@ -69,6 +81,7 @@ class RejectedStore(file: JsonFileStore<List<RejectedEntry>>, context: SaveConte
     @Synchronized
     fun remove(id: String): Boolean = change { list -> list.filterNot { it.id == id } }
 
+    @Synchronized
     private fun change(f: (List<RejectedEntry>) -> List<RejectedEntry>): Boolean {
         val ok = state.change(f)
         _paidCount.value = paidIn(state.value.value)
