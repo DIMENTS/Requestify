@@ -146,8 +146,9 @@ class SpotifySetupViewModelTest {
         withContext(Dispatchers.Default) { withTimeout(10.seconds) { state.first(predicate) } }
 
     /**
-     * Logs in for real (the browser step is answered from another thread) and returns the state once Premium
-     * has been checked. Runs on real threads: the loopback callback cannot follow the test's virtual time.
+     * Logs in for real (the browser step is answered from another thread) and returns the state once it shows the
+     * login and Premium has been checked. Runs on real threads: the loopback callback cannot follow the test's virtual
+     * time.
      */
     private suspend fun loginAndCheckPremium(premium: SpotifyResult<Boolean?>): SpotifySetupState {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -156,7 +157,7 @@ class SpotifySetupViewModelTest {
             val vm = viewModel(settings, auth(settings, openBrowser = ::allowInBrowser), scope, premium)
             vm.onClientIdChange(VALID_ID)
             vm.onLogin()
-            return vm.awaitState { it.premium != null }
+            return vm.awaitState { it.premium != null && it.auth == SpotifyAuthStatus.LoggedIn }
         } finally {
             scope.cancel()
         }
