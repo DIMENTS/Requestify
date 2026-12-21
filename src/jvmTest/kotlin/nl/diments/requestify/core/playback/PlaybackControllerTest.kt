@@ -1155,6 +1155,59 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun aRequestResumedAfterSpotifyWentIdleKeepsItsRequester() = runTest {
+        val player = fakePlayer()
+        val controller = startWithR1HandedOver(player)
+        player.plays(r1.track, progressMs = 60_000, isPlaying = false) // paused for a break
+        advance(1_000)
+        player.currentlyPlayingResult = SpotifyResult.Ok(null) // and after a while Spotify lets the device go
+        advance(3_000)
+        assertEquals(listOf(r1), controller.history.value.map { it.request })
+
+        player.plays(r1.track, progressMs = 60_000)
+        advance(3_000)
+        assertEquals(r1, controller.nowPlaying.value?.request)
+        assertTrue(controller.history.value.isEmpty(), "it plays again, so it is not in Played yet")
+        assertEquals(r1, store().load().playing)
+
+        player.plays(trackB)
+        advance(3_000)
+        assertEquals(listOf(r1), controller.history.value.map { it.request })
+    }
+
+    @Test
+    fun aRequestResumedAfterARestartWhileIdleKeepsItsRequester() = runTest {
+        val player = fakePlayer()
+        val controller = startWithR1HandedOver(player)
+        player.plays(r1.track, progressMs = 60_000, isPlaying = false)
+        advance(1_000)
+        player.currentlyPlayingResult = SpotifyResult.Ok(null)
+        advance(3_000)
+        controller.stop()
+
+        player.plays(r1.track, progressMs = 60_000)
+        val restarted = controller(player)
+        restarted.start()
+        runCurrent()
+        assertEquals(r1, restarted.nowPlaying.value?.request)
+        assertTrue(restarted.history.value.isEmpty())
+    }
+
+    @Test
+    fun theSongOfARequestThatEndedPlayedAgainLaterIsTheStreamersOwn() = runTest {
+        val player = fakePlayer()
+        val controller = startWithR1HandedOver(player)
+        player.plays(r1.track, progressMs = 198_000)
+        advance(1_000)
+        player.currentlyPlayingResult = SpotifyResult.Ok(null) // it ended, and nothing came after it
+        advance(3_000)
+        player.plays(r1.track)
+        advance(3_000)
+        assertNull(controller.nowPlaying.value?.request)
+        assertEquals(listOf(r1), controller.history.value.map { it.request })
+    }
+
+    @Test
     fun newerSpotifyRecentWinsOverLocal() = runTest {
         val player = fakePlayer()
         player.recentResult = SpotifyResult.Ok(RecentTrack(trackB, playedAtEpochMs = 2_000))

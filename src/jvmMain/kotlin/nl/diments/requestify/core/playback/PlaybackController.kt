@@ -895,7 +895,20 @@ class PlaybackController(
             }
             clearHandedOver()
         }
+        if (lastTrackId == null && playing == null) resumeInterrupted(trackId)
         lastTrackId = trackId
+    }
+
+    /**
+     * After a long pause Spotify reports nothing active, so the request that was playing went to history. When its song
+     * goes on, it is that request playing again and not the streamer's own music: it leaves [history] until it ends.
+     * Caller holds [stateMutex].
+     */
+    private fun resumeInterrupted(trackId: String?) {
+        val request = lastPlayedBook.interrupted(trackId) ?: return
+        if (_history.value.firstOrNull()?.request?.id != request.id) return
+        playing = request
+        _history.value = _history.value.drop(1)
     }
 
     /** [request] played; it is the newest in [history]. Caller holds [stateMutex]. */
