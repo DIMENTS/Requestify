@@ -140,6 +140,23 @@ class DonationHandlerTest {
         assertEquals(listOf("dl-1"), onDisk.map { it.id })
     }
 
+    /** StreamElements has no cursor to hold back, and sends a tip once: the next one must not wait in memory. */
+    @Test
+    fun aSaveOutageDoesNotHoldBackTheNextTip() = runTest {
+        val h = harness()
+        h.rig.settings.tryUpdate { it.copy(donations = it.donations.copy(streamElementsMinimumCents = 200, streamElementsCurrency = "USD")) }
+        dir.resolve("rejected.json.tmp").toFile().mkdirs() // rejected.json cannot be written
+        val done = CompletableDeferred<Unit>()
+        backgroundScope.launch {
+            h.handler.decide(donation(id = "se-1", currency = "USD", cents = 150, source = RequestSource.STREAMELEMENTS))
+            h.handler.decide(donation(id = "se-2", currency = "USD", cents = 250, source = RequestSource.STREAMELEMENTS))
+            done.complete(Unit)
+        }
+        awaitUntil("both decided") { done.isCompleted }
+        assertEquals(listOf("se-1"), h.rig.rejectedEntries.map { it.id })
+        assertEquals(listOf("se-2"), h.rig.queued.map { it.id })
+    }
+
     @Test
     fun aTipInAnotherCurrencyThanTheChannelsIsOtherCurrency() = runTest {
         val h = harness()

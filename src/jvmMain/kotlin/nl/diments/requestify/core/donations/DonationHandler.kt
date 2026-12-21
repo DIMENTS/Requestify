@@ -67,12 +67,16 @@ class DonationHandler(
     }
 
     /**
-     * What became of [d]; null when it was here already. Returns only once that is on disk, so the source saves its
-     * cursor past [d] only then ([RequestIntake.awaitSaved]).
+     * [decide], for a source that can fetch [d] again: returns only once the outcome is on disk, so the source saves
+     * its cursor past [d] only then ([RequestIntake.awaitSaved]).
      */
     suspend fun handle(d: Donation): IntakeOutcome? = decide(d).also { intake.awaitSaved() }
 
-    private suspend fun decide(d: Donation): IntakeOutcome? {
+    /**
+     * What became of [d]; null when it was here already. Does not wait for the disk: a source that hears of a donation
+     * once has nothing to fetch it again with, and while a file cannot be saved its next donations must not wait.
+     */
+    suspend fun decide(d: Donation): IntakeOutcome? {
         if (intake.isKnown(d.id)) return null
         val currency = d.currency.uppercase()
         val incoming = incomingOf(d)

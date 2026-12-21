@@ -451,7 +451,7 @@ class AppGraph(
             scope = scope,
             clock = System::currentTimeMillis,
         ),
-        handle = { donationHandler.handle(it) },
+        handle = { donationHandler.decide(it) },
         ignore = { donation, reason -> donationHandler.ignore(donation, reason) },
         cursors = donationCursors,
         scope = scope,
