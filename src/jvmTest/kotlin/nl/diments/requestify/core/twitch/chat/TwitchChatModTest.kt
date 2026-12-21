@@ -15,6 +15,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import nl.diments.requestify.core.spotify.SpotifyResult
 import nl.diments.requestify.core.twitch.eventsub.EventSubEvent
 
 @OptIn(ExperimentalCoroutinesApi::class, ExperimentalPathApi::class)
@@ -108,13 +109,47 @@ class TwitchChatModTest {
         h.message("a", "!sr ${link(idB)}", viewer = "u1")
         awaitUntil("queued") { h.sends.size == 1 }
         h.message("m1", "!skip", viewer = "mod1", badges = setOf("moderator"))
-        h.message("m2", "!skip", viewer = "mod2", badges = setOf("moderator"))
-        h.message("probe", "!queue", viewer = "u2")
+        h.message("m2", "!skip", viewer = "mod2", badges = setOf("moderator")) // Spotify still reports Alpha
+        awaitUntil("skipped") { h.sends.size == 2 }
+        settle()
 
+        h.rig.player.plays(h.rig.track(idB, "Bravo"))
+        testScheduler.advanceTimeBy(3_000)
+        awaitUntil("Bravo shows") { h.rig.controller.snapshot().nowPlaying?.track?.id == idB }
+        h.message("m3", "!skip", viewer = "mod3", badges = setOf("moderator")) // heard Alpha on the delayed stream
+        h.message("probe", "!queue", viewer = "u2")
         awaitUntil("probe reply") { h.sends.any { it.replyTo == "probe" } }
         settle()
         assertEquals(1, h.rig.player.callsTo("skipNext").size, "the request that came next is not skipped with it")
         assertEquals(listOf("a", "m1", "probe"), h.sends.map { it.replyTo })
+
+        testScheduler.advanceTimeBy(2_000)
+        h.message("m4", "!skip", viewer = "mod1", badges = setOf("moderator"))
+        awaitUntil("skipped again") { h.sends.size == 4 }
+        assertEquals(2, h.rig.player.callsTo("skipNext").size, "a while later it is another skip")
+        assertTrue("Bravo" in h.sends.last().message, h.sends.last().message)
+    }
+
+    @Test
+    fun aSkipOfASongTheStreamerJustPickedSkipsAndNamesThatOne() = runTest {
+        val h = harness(playing = true)
+        h.rig.player.plays(h.rig.track(idC, "Charlie")) // picked in Spotify itself: no poll has seen it yet
+        h.message("m1", "!skip", viewer = "mod1", badges = setOf("moderator"))
+
+        awaitUntil("reply") { h.sends.isNotEmpty() }
+        assertEquals(1, h.rig.player.callsTo("skipNext").size)
+        assertTrue("Skipped" in h.sends.single().message && "Charlie" in h.sends.single().message, h.sends.single().message)
+    }
+
+    @Test
+    fun aSkipWhenTheMusicJustStoppedSaysNothingPlays() = runTest {
+        val h = harness(playing = true)
+        h.rig.player.currentlyPlayingResult = SpotifyResult.Ok(null) // no poll has seen it yet
+        h.message("m1", "!skip", viewer = "mod1", badges = setOf("moderator"))
+
+        awaitUntil("reply") { h.sends.isNotEmpty() }
+        assertTrue("nothing" in h.sends.single().message.lowercase(), h.sends.single().message)
+        assertTrue(h.rig.player.callsTo("skipNext").isEmpty())
     }
 
     @Test

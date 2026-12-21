@@ -14,6 +14,7 @@ import nl.diments.requestify.core.intake.IncomingRequest
 import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.model.Track
+import nl.diments.requestify.core.playback.ChatSkip
 import nl.diments.requestify.core.playback.NowPlayingKind
 import nl.diments.requestify.core.playback.PlaybackController
 import nl.diments.requestify.core.playback.RemoveReason
@@ -217,12 +218,15 @@ class TwitchChat(
         controller.snapshot().nowPlaying?.takeIf { it.kind == NowPlayingKind.Live }?.track
 
     /**
-     * Skips like the app's own skip (a request next is handed over first) and says which song it was. Without a word when
-     * that song is over already: another moderator was first, and the song after it was not meant.
+     * Skips like the app's own skip (a request next is handed over first) and says which song it was. Without a word right
+     * after another skip: somebody was first, and the song after it was not meant ([PlaybackController.skipFromChat]).
      */
     private suspend fun skip(message: EventSubEvent.ChatMessage) {
-        val track = playingNow() ?: return reply(message, replies.song(controller.snapshot(), null))
-        if (controller.skipIfPlaying(track.id)) reply(message, replies.skipped(track, null))
+        when (val skip = controller.skipFromChat()) {
+            is ChatSkip.Skipped -> reply(message, replies.skipped(skip.track, null))
+            ChatSkip.AlreadySkipped -> Unit
+            ChatSkip.NothingPlays -> reply(message, replies.song(controller.snapshot().copy(nowPlaying = null), null))
+        }
     }
 
     /**

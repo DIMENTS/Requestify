@@ -587,6 +587,57 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun aModeratorsSkipOfARequestThatJustStartedIsThatRequests() = runTest {
+        val player = fakePlayer()
+        val r2 = request("r2")
+        val controller = startWithR1HandedOver(player)
+        controller.enqueue(r2)
+        runCurrent()
+        player.plays(r1.track) // no poll has seen it yet
+        assertEquals(ChatSkip.Skipped(r1.track), controller.skipFromChat())
+        assertEquals(listOf("addToQueue", "addToQueue", "skipNext"), player.commands().map { it.name })
+        player.plays(r2.track)
+        advance(1_000)
+        assertEquals(r2, controller.nowPlaying.value?.request)
+        assertEquals(listOf(r1), controller.history.value.map { it.request }, "skipped, so not queued again")
+        assertTrue(controller.queue.value.items.isEmpty())
+    }
+
+    @Test
+    fun aModeratorsSkipRightAfterAnySkipIsNotForTheNextSong() = runTest {
+        val player = fakePlayer()
+        val controller = startAt60s(player)
+        controller.skip() // the streamer's Next button
+        player.plays(trackB)
+        advance(4_999)
+        assertEquals(trackB, controller.nowPlaying.value?.track)
+        assertEquals(ChatSkip.AlreadySkipped, controller.skipFromChat())
+        assertEquals(1, player.callsTo("skipNext").size)
+        advance(1)
+        assertEquals(ChatSkip.Skipped(trackB), controller.skipFromChat())
+        assertEquals(2, player.callsTo("skipNext").size)
+    }
+
+    @Test
+    fun aModeratorsSkipThatSpotifyRefusedIsNoSkip() = runTest {
+        val player = fakePlayer()
+        val controller = startAt60s(player)
+        player.skipResult = SpotifyResult.Failed("HTTP 503")
+        controller.skipFromChat()
+        player.skipResult = SpotifyResult.Ok(Unit)
+        assertEquals(ChatSkip.Skipped(trackA), controller.skipFromChat(), "tried again at once")
+    }
+
+    @Test
+    fun aModeratorsSkipWhileSpotifyCannotTellWhatPlaysSkipsTheSongShown() = runTest {
+        val player = fakePlayer()
+        val controller = startAt60s(player)
+        player.currentlyPlayingResult = SpotifyResult.Failed("timeout")
+        assertEquals(ChatSkip.Skipped(trackA), controller.skipFromChat())
+        assertEquals(1, player.callsTo("skipNext").size)
+    }
+
+    @Test
     fun sameTrackTwiceOnlyFirstIsPlaying() = runTest {
         val shared = track("S")
         val first = request("r1", shared)

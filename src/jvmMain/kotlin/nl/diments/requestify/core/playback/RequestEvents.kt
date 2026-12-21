@@ -4,6 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import nl.diments.requestify.core.model.RejectReason
 import nl.diments.requestify.core.model.Request
+import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.queue.PlayedEntry
 
 /**
@@ -27,6 +28,16 @@ sealed interface SubmitOutcome {
     data class Accepted(val position: Int, val waitMs: Long) : SubmitOutcome
 
     data class Rejected(val reason: RejectReason) : SubmitOutcome
+}
+
+/** What [PlaybackController.skipFromChat] did. */
+sealed interface ChatSkip {
+    data class Skipped(val track: Track) : ChatSkip
+
+    /** Nothing: a skip was taken a moment ago, and this one was for the song that one ended. */
+    data object AlreadySkipped : ChatSkip
+
+    data object NothingPlays : ChatSkip
 }
 
 /** Who or what took a request out of the queue before it played. Saved in the Log under these names: never change them. */

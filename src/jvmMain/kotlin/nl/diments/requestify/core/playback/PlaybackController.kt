@@ -483,10 +483,9 @@ class PlaybackController(
     }
 
     /**
-     * [skip], but only while [trackId] is still the track playing: neither a block that took a moment nor a second
-     * moderator skips the song after it. The last poll can be a while ago, so Spotify is asked (when it does not answer,
-     * that poll decides); right after a skip it can still report the song from before it, so that one is not skipped
-     * again. True when it skipped.
+     * [skip], but only while [trackId] is still the track playing: a block that took a moment never skips the song after
+     * it. The last poll can be a while ago, so Spotify is asked (when it does not answer, that poll decides); right after
+     * a skip it can still report the song from before it, so that one is not skipped again. True when it skipped.
      */
     suspend fun skipIfPlaying(trackId: String): Boolean = spotifyMutex.withLock {
         if (liveTrackId() != trackId || skipped?.isFor(trackId) == true) return@withLock false
@@ -497,6 +496,26 @@ class PlaybackController(
         }
         skipLocked(trackId)
         true
+    }
+
+    /**
+     * A moderator's `!skip`: [skip] of the song that plays now, which it names. The last poll can be a while ago, so
+     * Spotify is asked (when it does not answer, that poll decides). Within [CHAT_SKIP_GAP_MS] of a skip from anyone it
+     * does nothing: the stream runs behind, so nobody heard the next song yet, and it was for the one that is over (two
+     * moderators at once, or one of them and the Next button).
+     */
+    suspend fun skipFromChat(): ChatSkip = spotifyMutex.withLock {
+        if (skipped?.isWithin(CHAT_SKIP_GAP_MS) == true) return@withLock ChatSkip.AlreadySkipped
+        val shown = liveTrack() ?: return@withLock ChatSkip.NothingPlays
+        val now = player.currentlyPlaying()
+        val track = if (now is SpotifyResult.Ok) now.value?.track else shown
+        if (track == null) {
+            wake.trySend(Unit) // what is shown is out of date
+            return@withLock ChatSkip.NothingPlays
+        }
+        if (syncState()) settleStarted(track.id)
+        skipLocked(track.id)
+        ChatSkip.Skipped(track)
     }
 
     /**
@@ -515,12 +534,13 @@ class PlaybackController(
             now = player.currentlyPlaying()
         }
         if (now !is SpotifyResult.Ok) return liveItemId()
-        val itemId = now.value?.itemId
-        withState {
-            val started = itemId != null && itemId != lastItemId && itemId == _handedOver.value?.track?.id
-            if (started) settleTrackChange(itemId, spotifyQueue = null, playedSince = null)
-        }
-        return itemId
+        return now.value?.itemId.also { settleStarted(it) }
+    }
+
+    /** [itemId] plays: when it is the handed-over request, that started since the last poll. Caller holds [spotifyMutex]. */
+    private suspend fun settleStarted(itemId: String?) = withState {
+        val started = itemId != null && itemId != lastItemId && itemId == _handedOver.value?.track?.id
+        if (started) settleTrackChange(itemId, spotifyQueue = null, playedSince = null)
     }
 
     /** Spotify is a moment behind: it still reports the song that was just skipped. Caller holds [spotifyMutex]. */
@@ -563,7 +583,9 @@ class PlaybackController(
     }
 
     /** The track the last poll found playing (or paused); null while the last played song is shown. */
-    private fun liveTrackId(): String? = _nowPlaying.value?.takeIf { it.kind == NowPlayingKind.Live }?.track?.id
+    private fun liveTrack(): Track? = _nowPlaying.value?.takeIf { it.kind == NowPlayingKind.Live }?.track
+
+    private fun liveTrackId(): String? = liveTrack()?.id
 
     /** [liveTrackId], or the local file or podcast episode that plays. Caller holds [spotifyMutex]. */
     private fun liveItemId(): String? = liveTrackId() ?: lastItemId
@@ -1115,7 +1137,9 @@ class PlaybackController(
     /** A skip of [trackId], taken [atMs]. */
     private inner class Skipped(val trackId: String?, val atMs: Long) {
         /** Spotify may still report [track] although it was skipped. */
-        fun isFor(track: String): Boolean = track == trackId && clock() - atMs in 0 until config.playIntentSettleMs
+        fun isFor(track: String): Boolean = track == trackId && isWithin(config.playIntentSettleMs)
+
+        fun isWithin(ms: Long): Boolean = clock() - atMs in 0 until ms
     }
 
     /** A pause or resume Spotify has not confirmed yet: [shown] is what it showed, until [untilEpochMs]. */
@@ -1132,6 +1156,9 @@ private const val SAVE_RETRY_MS = 1_000L
 
 /** How often a skip asks Spotify again while it still reports the song skipped before it. */
 private const val SKIP_ASKS_AGAIN = 2
+
+/** How long after a skip a `!skip` is still for the song that skip ended. */
+private const val CHAT_SKIP_GAP_MS = 5_000L
 
 /** The longest the loop waits without looking at the clock. */
 private const val WAIT_STRETCH_MS = 60_000L
