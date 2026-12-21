@@ -2,9 +2,7 @@ package nl.diments.requestify.core.twitch.points
 
 import nl.diments.requestify.core.settings.setForTest
 import java.nio.file.Path
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -35,9 +33,9 @@ import nl.diments.requestify.core.settings.SettingsStore
 import nl.diments.requestify.core.settings.TwitchAccount
 import nl.diments.requestify.core.settings.TwitchSettings
 import nl.diments.requestify.core.storage.JsonFileStore
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.twitch.eventsub.EventSubEvent
 
-@OptIn(ExperimentalPathApi::class)
 class RewardManagerTest {
     private lateinit var dir: Path
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -48,7 +46,7 @@ class RewardManagerTest {
 
     @AfterTest fun tearDown() {
         scope.cancel()
-        dir.deleteRecursively()
+        dir.deleteTestDir() // the manager's threads can still be saving what a test saw in memory
     }
 
     private class Harness(dir: Path, scope: CoroutineScope, language: AppLanguage, points: ChannelPointsSettings) {
