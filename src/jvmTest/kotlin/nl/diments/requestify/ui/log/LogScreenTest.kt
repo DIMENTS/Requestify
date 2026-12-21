@@ -203,6 +203,36 @@ class LogScreenTest {
     }
 
     @Test
+    fun aMomentOnAnotherDayThanItsRowNamesThatDay() = runComposeUiTest {
+        fun gap(id: String, fromMs: Long) = LogRecord.GapNoticed(id, at, RequestSource.STREAMELEMENTS, fromMs, at)
+        val vm = vmOf(
+            gap("g1", at - 28 * MINUTE),
+            gap("g2", at - 70 * HOUR), // Sunday, seen on Wednesday
+            gap("g3", at - 240 * HOUR), // ten days before: the weekday alone would not say which week
+            LogRecord.AppStopped("app:1", at, lastAliveEpochMs = at - 70 * HOUR),
+        )
+        setContent { RequestifyTheme(BrandSeed, dark = true) { LogScreen(vm) } }
+
+        onNodeWithText("Possible missed tips between 21:14 and 21:42").assertIsDisplayed()
+        onNodeWithText("Possible missed tips between Sun 23:42 and 21:42").assertIsDisplayed()
+        onNodeWithText("Possible missed tips between 8 Nov 21:42 and 21:42").assertIsDisplayed()
+        onNodeWithText("Requestify stopped unexpectedly (last active Sun 23:42)").assertIsDisplayed()
+    }
+
+    @Test
+    fun theDetailsOfAnOutageOfDaysNameTheDays() = runComposeUiTest {
+        val vm = vmOf(
+            change("c1", at, LogService.Twitch, LogConnectionState.Lost),
+            change("c1", at + 36 * HOUR, LogService.Twitch, LogConnectionState.Restored),
+        )
+        setContent { RequestifyTheme(BrandSeed, dark = true) { LogScreen(vm) } }
+
+        onAllNodesWithTag(LOG_ROW_TAG).onFirst().performClick()
+        waitForIdle()
+        onNodeWithText("Fri 09:42").assertIsDisplayed()
+    }
+
+    @Test
     fun aWriteErrorShowsTheBanner() = runComposeUiTest {
         val vm = vm(error = "disk full")
         setContent { RequestifyTheme(BrandSeed, dark = true) { LogScreen(vm) } }

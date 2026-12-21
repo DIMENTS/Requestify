@@ -41,7 +41,9 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.math.abs
 import nl.diments.requestify.core.model.IgnoredReason
 import nl.diments.requestify.core.log.LogConnectionState
 import nl.diments.requestify.core.log.LogKind
@@ -439,9 +441,9 @@ private fun LogRecord.GapNoticed.text(zone: ZoneId): String {
     val what = gapWhat(source)
     val from = fromEpochMs
     return if (from == null) {
-        stringResource(Res.string.log_gap_before, what, timeOf(toEpochMs, zone))
+        stringResource(Res.string.log_gap_before, what, momentOf(toEpochMs, atEpochMs, zone))
     } else {
-        stringResource(Res.string.log_gap, what, timeOf(from, zone), timeOf(toEpochMs, zone))
+        stringResource(Res.string.log_gap, what, momentOf(from, atEpochMs, zone), momentOf(toEpochMs, atEpochMs, zone))
     }
 }
 
@@ -465,7 +467,7 @@ private fun LogService.label(): String = when (this) {
 @Composable
 private fun LogRecord.text(row: LogRow, zone: ZoneId): String = when (this) {
     is LogRecord.RequestReceived -> occurredAtEpochMs?.takeIf { atEpochMs - it >= 60_000 }
-        ?.let { stringResource(Res.string.log_step_received_given_at, timeOf(it, zone)) }
+        ?.let { stringResource(Res.string.log_step_received_given_at, momentOf(it, atEpochMs, zone)) }
         ?: stringResource(Res.string.log_step_received)
     is LogRecord.RequestStep -> step.text()
     is LogRecord.ConnectionChanged -> if (service == LogService.Files && state == LogConnectionState.Lost) {
@@ -485,7 +487,7 @@ private fun LogRecord.text(row: LogRow, zone: ZoneId): String = when (this) {
 /** "Requestify stopped unexpectedly (last active 21:14)", and " · restarted" when it started itself again. */
 @Composable
 private fun LogRecord.AppStopped.title(zone: ZoneId): String =
-    stringResource(Res.string.log_app_stopped, timeOf(lastAliveEpochMs, zone)) +
+    stringResource(Res.string.log_app_stopped, momentOf(lastAliveEpochMs, atEpochMs, zone)) +
         if (restarted) stringResource(Res.string.log_app_restarted) else ""
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -511,7 +513,7 @@ private fun Details(row: LogRow, zone: ZoneId, onClose: () -> Unit) {
                 )
                 row.records.forEach { record ->
                     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.m)) {
-                        Text(timeOf(record.atEpochMs, zone), style = typography.labelLarge, color = scheme.onSurfaceVariant, modifier = Modifier.widthIn(min = 44.dp))
+                        Text(momentOf(record.atEpochMs, row.atEpochMs, zone), style = typography.labelLarge, color = scheme.onSurfaceVariant, modifier = Modifier.widthIn(min = 44.dp))
                         Text(record.text(row, zone), style = typography.bodyMedium)
                     }
                 }
@@ -536,5 +538,21 @@ internal fun shortDuration(ms: Long): String = when {
     else -> "${ms / 3_600_000} h"
 }
 
+private fun dateOf(epochMs: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate()
+
 private fun timeOf(epochMs: Long, zone: ZoneId): String =
     DateTimeFormatter.ofPattern("HH:mm").format(Instant.ofEpochMilli(epochMs).atZone(zone))
+
+/**
+ * [epochMs] in a row of [rowEpochMs]: the time alone on the row's own day, with the weekday when that is another day,
+ * and with the date when the weekday would not say which week.
+ */
+private fun momentOf(epochMs: Long, rowEpochMs: Long, zone: ZoneId): String {
+    val days = abs(ChronoUnit.DAYS.between(dateOf(epochMs, zone), dateOf(rowEpochMs, zone)))
+    val pattern = when {
+        days == 0L -> "HH:mm"
+        days < 7 -> "EEE HH:mm"
+        else -> "d MMM HH:mm"
+    }
+    return DateTimeFormatter.ofPattern(pattern, Locale.getDefault()).format(Instant.ofEpochMilli(epochMs).atZone(zone))
+}
