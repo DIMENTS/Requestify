@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -99,6 +100,14 @@ class SpotifySetupViewModel(
             auth.status.collectLatest { status ->
                 premiumCheck.value = null
                 if (status == SpotifyAuthStatus.LoggedIn) premiumCheck.value = checkPremium()
+            }
+        }
+        // Settings that could not be read at start: the saved Client ID comes in once they are, unless one was typed.
+        if (settings.loadFailed.value) {
+            scope.launch {
+                settings.loadFailed.first { !it }
+                val saved = settings.settings.value.spotifyClientId.orEmpty()
+                local.update { if (it.clientId.isBlank()) it.copy(clientId = saved) else it }
             }
         }
     }

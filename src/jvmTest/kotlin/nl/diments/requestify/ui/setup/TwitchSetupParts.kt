@@ -36,14 +36,14 @@ internal class TwitchSetupParts(
     val helix: FakeRewardsHelix = FakeRewardsHelix(),
     botAccount: TwitchAccount? = null,
     botLoggedIn: Boolean = botAccount != null,
+    val settings: SettingsStore = SettingsStore(JsonFileStore(dir.resolve("twitch-settings.json"), Settings.serializer()) { Settings() }, inCallerSaveContext())
+        .apply { setForTest { it.copy(twitch = TwitchSettings(account = account, channelPoints = points, bot = botAccount)) } },
 ) {
     val opened = mutableListOf<String>()
     val copied = mutableListOf<String>()
     val secrets = InMemorySecretStore().apply { if (loggedIn) put(SecretKeys.TWITCH_REFRESH_TOKEN, "r0") }
         .apply { if (botLoggedIn) put(SecretKeys.TWITCH_BOT_REFRESH_TOKEN, "b0") }
     val auth = TwitchAuth(twitch.http, secrets, clock, background = scope)
-    val settings = SettingsStore(JsonFileStore(dir.resolve("twitch-settings.json"), Settings.serializer()) { Settings() }, inCallerSaveContext())
-        .apply { setForTest { it.copy(twitch = TwitchSettings(account = account, channelPoints = points, bot = botAccount)) } }
     private val api = TwitchApi(
         twitch.http,
         token = { force -> auth.token(force) },

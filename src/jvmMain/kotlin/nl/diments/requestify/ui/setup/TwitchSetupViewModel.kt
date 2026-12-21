@@ -10,6 +10,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import nl.diments.requestify.core.settings.ChatCommandNames
@@ -175,6 +176,18 @@ class TwitchSetupViewModel(
 
     /** Why the last edit or "Create again" did not work. */
     val rewardProblem: StateFlow<RewardProblem?> = _rewardProblem.asStateFlow()
+
+    init {
+        // The fields hold their own copy of the names, and an edit saves all of them: settings that could not be read at
+        // start come in as soon as they are, or that edit would replace the streamer's other names with the defaults.
+        if (settings.loadFailed.value) {
+            scope.launch {
+                settings.loadFailed.first { !it }
+                _commands.value = settings.settings.value.twitch.commands
+                _commandErrors.value = emptyMap()
+            }
+        }
+    }
 
     /** Asks Twitch for a code and waits for the user to confirm it, then saves the account. */
     fun onLogin() {

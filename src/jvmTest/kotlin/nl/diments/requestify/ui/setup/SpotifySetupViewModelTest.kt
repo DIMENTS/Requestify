@@ -16,6 +16,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Path
 import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteExisting
@@ -37,6 +38,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -61,6 +63,7 @@ import nl.diments.requestify.core.spotify.auth.LoopbackReceiver
 import nl.diments.requestify.core.spotify.auth.SpotifyAuth
 import nl.diments.requestify.core.spotify.auth.SpotifyAuthStatus
 import nl.diments.requestify.core.storage.JsonFileStore
+import nl.diments.requestify.core.storage.SaveContext
 
 @OptIn(ExperimentalCoroutinesApi::class, ExperimentalPathApi::class)
 class SpotifySetupViewModelTest {
@@ -201,6 +204,49 @@ class SpotifySetupViewModelTest {
         assertEquals(VALID_ID, settings.settings.value.spotifyClientId)
         assertEquals(VALID_ID, settingsStore().settings.value.spotifyClientId, "saved to disk")
         assertTrue(vm.state.value.clientIdValid)
+    }
+
+    /** Settings that cannot be read until [release] puts a file with a saved Client ID there. */
+    private class HeldSettings(dir: Path, scope: TestScope) {
+        private val file = dir.resolve("settings.json").createDirectory()
+        private val store = JsonFileStore(file, Settings.serializer(), retryDelaysMs = emptyList()) { Settings() }
+        val settings = SettingsStore(
+            store,
+            SaveContext(scope.backgroundScope, { scope.testScheduler.currentTime }, StandardTestDispatcher(scope.testScheduler)),
+        )
+
+        fun release() {
+            file.deleteExisting()
+            store.write(Settings(spotifyClientId = VALID_ID))
+        }
+    }
+
+    @Test
+    fun aClientIdThatCouldNotBeReadAtStartComesBack() = runTest {
+        val held = HeldSettings(dir, this)
+        val vm = viewModel(held.settings, auth(held.settings), backgroundScope)
+        runCurrent()
+        assertEquals("", vm.state.value.clientId)
+
+        held.release()
+        advanceTimeBy(6.seconds) // read again in the background
+        runCurrent()
+        assertEquals(VALID_ID, vm.state.value.clientId)
+        assertTrue(vm.state.value.clientIdValid, "so the login button works")
+    }
+
+    @Test
+    fun aClientIdTypedMeanwhileIsNotReplaced() = runTest {
+        val held = HeldSettings(dir, this)
+        val vm = viewModel(held.settings, auth(held.settings), backgroundScope)
+        runCurrent()
+        val typed = VALID_ID.reversed()
+        vm.onClientIdChange(typed) // cannot be saved yet
+
+        held.release()
+        advanceTimeBy(6.seconds)
+        runCurrent()
+        assertEquals(typed, vm.state.value.clientId)
     }
 
     @Test

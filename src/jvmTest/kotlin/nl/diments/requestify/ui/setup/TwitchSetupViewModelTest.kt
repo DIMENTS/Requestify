@@ -33,12 +33,17 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonPrimitive
+import nl.diments.requestify.core.storage.JsonFileStore
+import nl.diments.requestify.core.storage.SaveContext
 import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.secrets.SecretKeys
 import nl.diments.requestify.core.settings.ChannelPointsSettings
 import nl.diments.requestify.core.settings.ChatCommandNames
 import nl.diments.requestify.core.settings.ChatPermission
+import nl.diments.requestify.core.settings.Settings
+import nl.diments.requestify.core.settings.SettingsStore
 import nl.diments.requestify.core.settings.TwitchAccount
+import nl.diments.requestify.core.settings.TwitchSettings
 import nl.diments.requestify.core.twitch.FakeTwitch
 import nl.diments.requestify.core.twitch.auth.TwitchAuthStatus
 import nl.diments.requestify.core.twitch.points.FakeRewardsHelix
@@ -197,6 +202,28 @@ class TwitchSetupViewModelTest {
         p.vm.onCommandName { it.copy(skip = "next") } // fixed: saved, errors gone
         assertEquals("next", p.settings.settings.value.twitch.commands.skip)
         assertTrue(p.vm.commandErrors.value.isEmpty())
+    }
+
+    @Test
+    fun commandNamesThatCouldNotBeReadAtStartAreNotReplacedByTheDefaults() = runTest {
+        val file = dir.resolve("settings.json").createDirectory() // cannot be read, like a file another program holds
+        val store = JsonFileStore(file, Settings.serializer(), retryDelaysMs = emptyList()) { Settings() }
+        val io = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+        val settings = SettingsStore(store, SaveContext(backgroundScope, { currentTime }, io))
+        val vm = TwitchSetupParts(dir, backgroundScope, settings = settings).vm
+        runCurrent()
+        vm.onCommandName { it.copy(song = "skip") } // refused: used twice
+        assertTrue(settings.loadFailed.value)
+
+        file.deleteExisting()
+        store.write(Settings(twitch = TwitchSettings(commands = ChatCommandNames(request = "plaatje", song = "nu", skip = "volgende"))))
+        advanceTimeBy(6.seconds) // read again in the background
+        runCurrent()
+        assertEquals("plaatje", vm.commands.value.request, "the fields show the streamer's own names")
+        assertTrue(vm.commandErrors.value.isEmpty())
+
+        vm.onCommandName { it.copy(skip = "next") }
+        assertEquals(ChatCommandNames(request = "plaatje", song = "nu", skip = "next"), settings.settings.value.twitch.commands)
     }
 
     @Test
