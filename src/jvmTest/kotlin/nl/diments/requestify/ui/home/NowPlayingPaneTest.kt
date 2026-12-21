@@ -339,6 +339,24 @@ class NowPlayingPaneTest {
         onNodeWithText("Block viewer").assertDoesNotExist()
     }
 
+    @Test
+    fun anOpenBlockMenuBlocksTheSongItWasOpenedOn() = runComposeUiTest {
+        val blocked = mutableListOf<BlockTarget>()
+        var nowPlaying by mutableStateOf<NowPlaying?>(polled(60_000, viewerRequest))
+        setContent { Pane(nowPlaying, clock = { mainClock.currentTime }, onBlock = { blocked += it }) }
+        onNodeWithContentDescription("Block").performClick()
+
+        nowPlaying = polled(0).copy(track = midnightCity.copy(id = "t2", name = "Wait")) // the next song starts
+        waitForIdle()
+        onNodeWithText("Block song and skip").performClick()
+        waitForIdle()
+        assertEquals(listOf<BlockTarget>(BlockTarget.Song(midnightCity)), blocked)
+
+        onNodeWithContentDescription("Block").performClick()
+        onNodeWithText("Block song and skip").performClick()
+        assertEquals("t2", (blocked.last() as BlockTarget.Song).track.id, "opened again, it is about the song that plays now")
+    }
+
     /** The art's bounds one frame after the track changes, and once it has settled. */
     private fun artOnTrackChange(reduced: Boolean): Pair<androidx.compose.ui.unit.DpRect, androidx.compose.ui.unit.DpRect> {
         lateinit var result: Pair<androidx.compose.ui.unit.DpRect, androidx.compose.ui.unit.DpRect>

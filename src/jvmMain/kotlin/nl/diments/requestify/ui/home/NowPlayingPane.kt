@@ -611,7 +611,8 @@ private fun blockActions(nowPlaying: NowPlaying?, onBlock: (BlockTarget) -> Unit
 
 /**
  * The group's first button: an outlined round block button that opens the block menu (not in the group's overflow
- * menu: it has no room to open from there). Disabled, but in place, with nothing to block.
+ * menu: it has no room to open from there). Disabled, but in place, with nothing to block. An open menu keeps the
+ * [actions] it opened with: it stays about that song when the next one starts before the click.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private fun ButtonGroupScope.blockItem(actions: List<MenuAction>, enabled: Boolean, label: String) {
@@ -619,12 +620,16 @@ private fun ButtonGroupScope.blockItem(actions: List<MenuAction>, enabled: Boole
         buttonGroupContent = {
             val interaction = remember { MutableInteractionSource() }
             var expanded by remember { mutableStateOf(false) }
+            var shown by remember { mutableStateOf(emptyList<MenuAction>()) }
             // As tall as the group's other buttons, so the smaller block button sits on their centre line.
             val button = IconButtonDefaults.smallContainerSize(IconButtonDefaults.IconButtonWidthOption.Uniform)
             val row = IconButtonDefaults.mediumContainerSize(IconButtonDefaults.IconButtonWidthOption.Uniform)
             Box(Modifier.size(button.width, row.height).animateWidth(interaction), contentAlignment = Alignment.Center) {
                 OutlinedIconButton(
-                    onClick = { expanded = true },
+                    onClick = {
+                        shown = actions
+                        expanded = true
+                    },
                     enabled = enabled,
                     shapes = IconButtonDefaults.shapes(),
                     interactionSource = interaction,
@@ -632,7 +637,7 @@ private fun ButtonGroupScope.blockItem(actions: List<MenuAction>, enabled: Boole
                 ) {
                     Icon(AppIcons.Block, contentDescription = label, modifier = Modifier.size(IconButtonDefaults.smallIconSize))
                 }
-                ActionMenu(expanded && actions.isNotEmpty(), onDismiss = { expanded = false }, actions)
+                ActionMenu(expanded, onDismiss = { expanded = false }, shown)
             }
         },
         menuContent = {},
