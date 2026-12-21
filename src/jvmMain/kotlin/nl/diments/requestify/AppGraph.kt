@@ -729,6 +729,7 @@ class AppGraph(
             { secrets.flush(timeoutMs) },
             { withTimeoutOrNull(timeoutMs) { controller.awaitSaved() } != null },
             { withTimeoutOrNull(timeoutMs) { intake.awaitRejectionsSavedLater() } != null },
+            { withTimeoutOrNull(timeoutMs) { intake.awaitPendingSavedLater() } != null },
         ).map { flush -> async { flush() } }.awaitAll().all { it }
     }
 

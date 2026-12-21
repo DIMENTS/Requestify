@@ -7,8 +7,8 @@ import nl.diments.requestify.core.storage.SaveContext
 import nl.diments.requestify.core.storage.SaveProblem
 
 /**
- * Paid requests waiting for Spotify to answer, so they survive a restart. Unreadable file at start: empty and
- * [loadFailed], nothing written over it. A change applies at once and is saved in the background; while the file cannot be read it is refused (false). Adding an id that
+ * Paid requests that have no outcome on disk yet (their link is being looked up, or waits for Spotify), so they survive
+ * a crash or a restart. Unreadable file at start: empty and [loadFailed], nothing written over it. A change applies at once and is saved in the background; while the file cannot be read it is refused (false). Adding an id that
  * is there already, or removing one that is not, changes nothing and returns true.
  */
 class PendingResolveStore(file: JsonFileStore<List<IncomingRequest>>, context: SaveContext) {

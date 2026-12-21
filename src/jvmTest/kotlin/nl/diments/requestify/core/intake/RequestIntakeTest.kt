@@ -10,6 +10,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -36,7 +37,9 @@ import nl.diments.requestify.core.playback.PlaybackController
 import nl.diments.requestify.core.playback.RemoveReason
 import nl.diments.requestify.core.playback.RequestEvent
 import nl.diments.requestify.core.queue.PersistedPlayback
+import nl.diments.requestify.core.queue.PlayedEntry
 import nl.diments.requestify.core.queue.QueueStore
+import nl.diments.requestify.core.queue.RequestQueue
 import nl.diments.requestify.core.rules.Rules
 import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.SettingsStore
@@ -74,7 +77,12 @@ class RequestIntakeTest {
         payment: Payment? = null,
         linkOnly: Boolean = false,
         sourceRef: String? = null,
-    ) = IncomingRequest(id, input, linkOnly, Requester("V $viewer", viewer, viewer), source, payment, sourceRef, 1L)
+        at: Long = 1L,
+    ) = IncomingRequest(id, input, linkOnly, Requester("V $viewer", viewer, viewer), source, payment, sourceRef, at)
+
+    /** A cheer with a Spotify link. */
+    private fun cheer(id: String, input: String = link(idA), at: Long = 1L) =
+        incoming(id, input, linkOnly = true, payment = Payment.Bits(500), source = RequestSource.BITS, at = at)
 
     private class Parts(
         val player: FakeSpotifyPlayer,
@@ -640,5 +648,265 @@ class RequestIntakeTest {
         assertEquals("own1", record.incoming.id)
         assertEquals(RequestSource.MANUAL, record.incoming.source)
         assertEquals(IntakeOutcome.Accepted(own, position = 1, waitMs = 0), record.outcome)
+    }
+
+    /** [name] cannot be read (a folder sits in its place) until [putBack]. */
+    private fun makeUnreadable(name: String) { dir.resolve(name).toFile().mkdirs() }
+    private fun putBack(name: String, text: String = "[]") {
+        dir.resolve(name).toFile().delete()
+        dir.resolve(name).toFile().writeText(text)
+    }
+
+    private fun TestScope.pass(ms: Long) {
+        advanceTimeBy(ms)
+        runCurrent()
+    }
+
+    private val pendingFile get() =
+        JsonFileStore(dir.resolve("pending.json"), ListSerializer(IncomingRequest.serializer())) { emptyList() }
+
+    private fun pendingOnDisk(): List<String> = pendingFile.read().map { it.id }
+
+    private fun queueOnDisk(): PersistedPlayback =
+        JsonFileStore(dir.resolve("queue.json"), PersistedPlayback.serializer()) { PersistedPlayback() }.read()
+
+    /** Collects [RequestIntake.pendingResolved] from now on. */
+    private fun TestScope.settledOf(p: Parts): List<Pair<IncomingRequest, IntakeOutcome>> {
+        val seen = mutableListOf<Pair<IncomingRequest, IntakeOutcome>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { p.intake.pendingResolved.collect { seen += it } }
+        return seen
+    }
+
+    // A paid request is on disk in at least one place at every moment.
+
+    @Test
+    fun aPaidRequestIsInPendingJsonWhileItsLinkIsLookedUp() = runTest {
+        catalog.tracks[idA] = track(idA)
+        val slow = CompletableDeferred<Unit>()
+        catalog.trackGates[idA] = slow
+        val p = parts()
+        backgroundScope.launch { p.intake.submit(cheer("p1")) }
+        runCurrent()
+        assertEquals(listOf("p1"), pendingOnDisk(), "before Spotify answers")
+
+        slow.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("p1"), queueOnDisk().queue.items.map { it.id })
+        assertEquals(emptyList(), pendingOnDisk(), "gone once the queue is saved")
+        pass(60_000)
+        assertEquals(1, catalog.calls.size, "nothing tries it again")
+    }
+
+    @Test
+    fun aPaidRequestCutOffDuringItsLookupIsPickedUpAtTheNextStart() = runTest {
+        catalog.tracks[idA] = track(idA)
+        catalog.trackGates[idA] = CompletableDeferred()
+        val first = parts()
+        val lookup = backgroundScope.launch { first.intake.submit(cheer("p1")) }
+        runCurrent()
+        first.job.cancel() // Quit
+        lookup.cancel()
+        runCurrent()
+
+        catalog.trackGates.clear()
+        val second = parts()
+        val settled = settledOf(second)
+        second.intake.start()
+        pass(5_001)
+        assertEquals(listOf("p1"), second.controller.queue.value.items.map { it.id })
+        assertEquals(listOf("p1"), settled.map { it.first.id }, "and the viewer gets the answer")
+        assertEquals(emptyList(), pendingOnDisk())
+    }
+
+    @Test
+    fun aPaidRequestCutOffDuringItsLookupIsTriedAgainWhileTheAppRunsOn() = runTest {
+        catalog.tracks[idA] = track(idA)
+        catalog.trackGates[idA] = CompletableDeferred()
+        val p = parts()
+        val settled = settledOf(p)
+        val lookup = backgroundScope.launch { p.intake.submit(cheer("p1")) }
+        runCurrent()
+        lookup.cancel() // the Twitch login ends
+        runCurrent()
+
+        catalog.trackGates.clear()
+        pass(5_001)
+        assertEquals(listOf("p1"), p.controller.queue.value.items.map { it.id })
+        assertEquals(listOf("p1"), settled.map { it.first.id })
+    }
+
+    @Test
+    fun aLookupThatBreaksIsTriedAgain() = runTest {
+        catalog.tracks[idA] = track(idA)
+        catalog.trackGates[idA] = CompletableDeferred<Unit>().apply { completeExceptionally(IllegalStateException("odd answer")) }
+        val p = parts()
+        val out = runCatching { p.intake.submit(cheer("p1")) }
+        assertTrue(out.isFailure)
+        pass(5_001) // breaks again, which must not end the retries (nor the app)
+
+        catalog.trackGates.clear()
+        pass(15_001)
+        assertEquals(listOf("p1"), p.controller.queue.value.items.map { it.id })
+    }
+
+    @Test
+    fun aRefusedPaidRequestIsInRejectedJsonWhileItsLinkIsLookedUp() = runTest {
+        catalog.tracks[idA] = track(idA)
+        val slow = CompletableDeferred<Unit>()
+        catalog.trackGates[idA] = slow
+        val p = parts()
+        val records = recordsOf(p)
+        val lookup = backgroundScope.launch { p.intake.rejectBeforeRules(cheer("b1"), RejectReason.BelowMinimum(1_000)) }
+        runCurrent()
+        assertEquals(listOf("b1"), rejectedOnDisk())
+        assertTrue(pendingOnDisk().isEmpty(), "the rules would let it in at the next start")
+
+        slow.complete(Unit)
+        runCurrent()
+        assertTrue(lookup.isCompleted)
+        assertEquals("Song $idA", p.rejected.entries.value.single().request?.track?.name, "its track follows, for Add anyway")
+        assertEquals(track(idA), assertIs<IntakeOutcome.Rejected>(records.single().outcome).track)
+    }
+
+    @Test
+    fun aRefusedPaidRequestGetsItsTrackAlsoWhileRejectedJsonIsUnreadable() = runTest {
+        catalog.tracks[idA] = track(idA)
+        makeUnreadable("rejected.json")
+        val p = parts()
+        p.intake.rejectBeforeRules(cheer("b1"), RejectReason.BelowMinimum(1_000))
+        putBack("rejected.json")
+        pass(60_000)
+        assertEquals("Song $idA", p.rejected.entries.value.single().request?.track?.name)
+    }
+
+    @Test
+    fun pendingRequestsReadLateAreResumed() = runTest {
+        catalog.tracks[idA] = track(idA)
+        pendingFile.write(listOf(cheer("p1")))
+        val saved = dir.resolve("pending.json").toFile().readText()
+        dir.resolve("pending.json").toFile().delete()
+        makeUnreadable("pending.json")
+        val p = parts()
+        p.intake.start()
+        runCurrent()
+
+        putBack("pending.json", saved)
+        pass(5_001) // read again
+        pass(5_001) // tried
+        assertEquals(listOf("p1"), p.controller.queue.value.items.map { it.id })
+        assertEquals(emptyList(), pendingOnDisk())
+    }
+
+    @Test
+    fun aPaidRequestThatComesWhilePendingJsonIsUnreadableIsInItAsSoonAsItCanBeRead() = runTest {
+        catalog.failure = SpotifyResult.Failed("boom")
+        pendingFile.write(listOf(cheer("p0")))
+        val saved = dir.resolve("pending.json").toFile().readText()
+        dir.resolve("pending.json").toFile().delete()
+        makeUnreadable("pending.json")
+        val p = parts()
+        p.intake.start()
+        pass(1_000)
+        assertEquals(IntakeOutcome.Pending, p.intake.submit(cheer("p1")))
+
+        putBack("pending.json", saved)
+        pass(4_001)
+        assertEquals(listOf("p0", "p1"), pendingOnDisk())
+    }
+
+    @Test
+    fun quitWaitsUntilPendingJsonHasWhatItMissed() = runTest {
+        catalog.failure = SpotifyResult.Failed("boom")
+        makeUnreadable("pending.json")
+        val p = parts()
+        p.intake.submit(cheer("p1"))
+        val quit = backgroundScope.launch { p.intake.awaitPendingSavedLater() }
+        pass(1_000)
+        assertTrue(quit.isActive)
+
+        putBack("pending.json")
+        pass(4_001)
+        assertTrue(quit.isCompleted)
+        assertEquals(listOf("p1"), pendingOnDisk())
+    }
+
+    @Test
+    fun aSettledRequestIsNotQueuedAgainWhilePendingJsonIsUnreadable() = runTest {
+        catalog.tracks[idA] = track(idA)
+        makeUnreadable("pending.json")
+        catalog.failure = SpotifyResult.Failed("boom")
+        val p = parts()
+        val settled = settledOf(p)
+        p.intake.start()
+        p.intake.submit(cheer("p1"))
+        catalog.failure = null
+        pass(5_001)
+        assertEquals(listOf("p1"), p.controller.queue.value.items.map { it.id })
+        assertEquals(listOf("p1"), settled.map { it.first.id }, "answered at once")
+
+        p.controller.remove("p1") // the streamer takes it out
+        pass(60_000)
+        assertTrue(p.controller.queue.value.items.isEmpty(), "it stays out")
+        putBack("pending.json")
+        pass(60_000)
+        assertTrue(p.controller.queue.value.items.isEmpty())
+        assertEquals(1, settled.size)
+        assertEquals(emptyList(), pendingOnDisk())
+    }
+
+    @Test
+    fun aPaidRequestStaysInPendingJsonUntilTheQueueIsSaved() = runTest {
+        catalog.tracks[idA] = track(idA)
+        catalog.tracks[idB] = track(idB)
+        catalog.failure = SpotifyResult.Failed("boom")
+        val p = parts()
+        val settled = settledOf(p)
+        p.intake.submit(cheer("waited"))
+        breakWrites("queue.json")
+        catalog.failure = null
+        pass(5_001)
+        backgroundScope.launch { p.intake.submit(cheer("direct", link(idB))) }
+        runCurrent()
+
+        assertEquals(listOf("waited", "direct"), p.controller.queue.value.items.map { it.id })
+        assertEquals(listOf("waited"), settled.map { it.first.id }, "the answer does not wait for the disk")
+        assertEquals(listOf("waited", "direct"), pendingOnDisk(), "the only file that has them")
+
+        healWrites("queue.json")
+        pass(5_000)
+        assertEquals(listOf("waited", "direct"), queueOnDisk().queue.items.map { it.id })
+        assertEquals(emptyList(), pendingOnDisk())
+    }
+
+    @Test
+    fun whatWasSettledBeforeACrashIsNotSettledAgain() = runTest {
+        // The app ended after the result was saved, before the request left pending.json.
+        listOf("queued", "handed", "playing", "played", "listed", "waits").forEach { catalog.tracks[it.padEnd(22, '0')] = track(it.padEnd(22, '0')) }
+        fun cheerFor(id: String) = cheer(id, link(id.padEnd(22, '0')))
+        fun request(id: String) = Request(id, track(id.padEnd(22, '0')), Requester("V"), RequestSource.BITS, Payment.Bits(500), 1L)
+        JsonFileStore(dir.resolve("queue.json"), PersistedPlayback.serializer()) { PersistedPlayback() }.write(
+            PersistedPlayback(
+                queue = RequestQueue(listOf(request("queued"))), handedOver = request("handed"), playing = request("playing"),
+                history = listOf(PlayedEntry(request("played"), 1L)),
+            ),
+        )
+        JsonFileStore(dir.resolve("rejected.json"), ListSerializer(RejectedEntry.serializer())) { emptyList() }.write(
+            listOf(
+                RejectedEntry(
+                    "listed", request("listed"), "", Requester("V"), RequestSource.BITS, Payment.Bits(500), RejectReason.TrackBlocked, 1L,
+                    refunded = false,
+                ),
+            ),
+        )
+        pendingFile.write(listOf("queued", "handed", "playing", "played", "listed", "waits").map(::cheerFor))
+        val p = parts()
+        val settled = settledOf(p)
+        p.intake.start()
+        pass(5_001)
+
+        assertEquals(listOf("queued", "waits"), p.controller.queue.value.items.map { it.id })
+        assertEquals(listOf("waits"), settled.map { it.first.id })
+        assertEquals(listOf("listed"), p.rejected.entries.value.map { it.id })
+        assertEquals(emptyList(), pendingOnDisk())
     }
 }

@@ -1,8 +1,8 @@
 package nl.diments.requestify.core.intake
 
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import nl.diments.requestify.core.model.IgnoredReason
 import nl.diments.requestify.core.blacklist.BlacklistStore
@@ -23,6 +25,7 @@ import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.model.isViewerRequest
 import nl.diments.requestify.core.playback.PlaybackController
+import nl.diments.requestify.core.playback.PlaybackSnapshot
 import nl.diments.requestify.core.playback.RemoveReason
 import nl.diments.requestify.core.playback.SubmitOutcome
 import nl.diments.requestify.core.rules.RuleContext
@@ -63,6 +66,12 @@ data class IntakeRecord(
  * Where every source hands its requests: resolves the track, applies the rules atomically through the controller,
  * records rejections, and keeps paid requests safe while Spotify cannot be reached (they wait in pending.json and
  * are retried, across restarts too).
+ *
+ * A paid request is on disk in at least one file at every moment. It is in pending.json from before its link is looked
+ * up ([keepPending]) until the file that holds its outcome is saved, the queue or the Rejected list ([settled]); only
+ * then does it leave, so a crash in between leaves it in two files, never in none, and [start] drops it from
+ * pending.json when it finds it settled. It gets one outcome per run: from then on it only has to leave. A file that
+ * could not be read at start takes what it missed as soon as it can be read.
  */
 class RequestIntake(
     private val controller: PlaybackController,
@@ -104,7 +113,21 @@ class RequestIntake(
     /** Viewer id to when their last request was accepted. In memory only: a cooldown paces a stream, not restarts. */
     private val lastAccepted = ConcurrentHashMap<String, Long>()
     private val retrying = ConcurrentHashMap.newKeySet<String>()
-    private val savingRejection = ConcurrentHashMap.newKeySet<String>()
+
+    /** Paid requests that wait to be listed ([saveRejectionLater]), by id. */
+    private val savingRejection = ConcurrentHashMap<String, RejectedEntry>()
+
+    /** The paid requests this run took on, whatever became of them: one found in pending.json is not taken on again. */
+    private val taken = ConcurrentHashMap.newKeySet<String>()
+
+    /** Unsettled paid requests pending.json did not take: it could not be read at start. Guarded by itself. */
+    private val notInPending = LinkedHashMap<String, IncomingRequest>()
+
+    /** Bumped when Spotify answered a paid request: the ones that wait for it try again at once ([retryLater]). */
+    private val spotifyAnswers = MutableStateFlow(0L)
+
+    /** One waits for queue.json at a time ([awaitQueueSaved]). */
+    private val queueSave = Mutex()
 
     /** How many paid rejections wait to be saved later ([saveRejectionLater]). */
     private val rejectionsWaiting = MutableStateFlow(0)
@@ -112,46 +135,85 @@ class RequestIntake(
     /** Bumped to make every waiting rejection try again at once ([awaitRejectionsSavedLater]). */
     private val retryRejectionsNow = MutableStateFlow(0L)
 
-    /** Resumes the paid requests that were waiting for Spotify when the app last ran. */
+    /** Resumes the paid requests the last run did not settle, as soon as pending.json can be read. */
     fun start() {
-        pending.pending.value.forEach { retryLater(it) }
+        scope.launch {
+            pending.loadFailed.first { !it }
+            val s = controller.loadedSnapshot()
+            for (left in pending.pending.value) {
+                when {
+                    !taken.add(left.id) -> Unit
+                    // Settled, but the app ended before it left the file.
+                    s.has(left.id) || rejected.entries.value.any { it.id == left.id } -> pending.remove(left.id)
+                    else -> retryLater(left)
+                }
+            }
+        }
     }
 
     suspend fun submit(incoming: IncomingRequest): IntakeOutcome = decide(incoming).also { recorded(incoming, it) }
 
     private suspend fun decide(incoming: IncomingRequest): IntakeOutcome {
-        val track = when (val resolved = resolve(incoming)) {
-            is Resolved.Found -> resolved.track
-            Resolved.Ignore -> return IntakeOutcome.Ignored
-            is Resolved.Fail -> return reject(incoming, resolved.reason, null)
-            Resolved.Unavailable -> {
-                if (incoming.payment == null) return reject(incoming, RejectReason.SpotifyUnavailable, null)
-                // A paid request is never rejected for this: when pending.json cannot be written it is still
-                // retried in memory (and settling it removes an id that was never saved: a no-op).
-                pending.add(incoming)
-                retryLater(incoming)
-                return IntakeOutcome.Pending
-            }
+        if (incoming.payment == null || !needsLookup(incoming)) {
+            return answer(incoming) ?: reject(incoming, RejectReason.SpotifyUnavailable, null)
         }
-        return process(incoming, track)
+        taken.add(incoming.id)
+        keepPending(incoming)
+        var outcome: IntakeOutcome? = null
+        try {
+            outcome = answer(incoming)
+        } finally {
+            // Also when the lookup was cut off (its source stopped) or broke: a paid request is always tried again.
+            if (outcome == null) retryLater(incoming) else settled(incoming.id, outcome)
+        }
+        return outcome ?: IntakeOutcome.Pending
+    }
+
+    /** What becomes of [incoming] now; null while Spotify cannot be reached. */
+    private suspend fun answer(incoming: IncomingRequest): IntakeOutcome? = when (val resolved = resolve(incoming)) {
+        is Resolved.Found -> process(incoming, resolved.track)
+        is Resolved.Fail -> reject(incoming, resolved.reason, null)
+        Resolved.Ignore -> IntakeOutcome.Ignored
+        Resolved.Unavailable -> null
+    }
+
+    /**
+     * For a source that stops with a paid request it did not get to: keeps [incoming] in pending.json and tries it on
+     * the retry schedule, or at the next start. It returns at once, so it works while the app closes. Only for what the
+     * source would [submit]: one it refuses before the rules goes to [rejectBeforeRules].
+     */
+    fun keepForLater(incoming: IncomingRequest) {
+        taken.add(incoming.id)
+        keepPending(incoming)
+        retryLater(incoming)
     }
 
     /**
      * Lists a request its source refuses before the rules (Bits below the minimum), with its track when the link
      * resolves now, so the row can "Add anyway". When Spotify cannot be reached, or the link is no track, it is listed
-     * without one (the row then offers "Dismiss").
+     * without one (the row then offers "Dismiss"). It is listed before the lookup, so nothing is lost when that is cut
+     * off; never in pending.json, as the rules alone could let it in at the next start.
      */
-    suspend fun rejectBeforeRules(incoming: IncomingRequest, reason: RejectReason): IntakeOutcome.Rejected =
-        reject(incoming, reason, (resolve(incoming) as? Resolved.Found)?.track).also { recorded(incoming, it) }
+    suspend fun rejectBeforeRules(incoming: IncomingRequest, reason: RejectReason): IntakeOutcome.Rejected {
+        var outcome = reject(incoming, reason, null)
+        try {
+            (resolve(incoming) as? Resolved.Found)?.track?.let { track ->
+                val request = buildRequest(incoming, track)
+                savingRejection.computeIfPresent(incoming.id) { _, entry -> entry.copy(request = request) }
+                rejected.setRequest(incoming.id, request)
+                outcome = outcome.copy(track = track)
+            }
+        } finally {
+            recorded(incoming, outcome)
+        }
+        return outcome
+    }
 
-    /**
-     * True when a request with [id] is already here: queued, handed over, playing, played, in the Rejected list or
-     * waiting for Spotify. A source that may see the same item twice (a catch-up after a restart) checks this first.
-     */
     /**
      * Returns once everything decided so far is on disk: the queue, the Rejected list and the requests waiting for
      * Spotify. A source saves what it has handled (a donation cursor) only after this, so a crash in between makes it
-     * fetch the item again (and [isKnown] drops it), never skip it.
+     * fetch the item again (and [isKnown] drops it), never skip it. What a file that could not be read at start did
+     * not take yet is not waited for ([awaitPendingSavedLater], [awaitRejectionsSavedLater]): that could take for ever.
      */
     suspend fun awaitSaved() {
         rejected.awaitSaved()
@@ -170,12 +232,32 @@ class RequestIntake(
         rejected.awaitSaved()
     }
 
-    suspend fun isKnown(id: String): Boolean {
-        if (rejected.entries.value.any { it.id == id } || pending.pending.value.any { it.id == id }) return true
-        val s = controller.loadedSnapshot()
-        return s.queue.any { it.id == id } || s.handedOver?.id == id || s.playing?.id == id ||
-            s.history.any { it.request.id == id }
+    /**
+     * Like [awaitRejectionsSavedLater], for paid requests that wait for Spotify and are not in pending.json yet (it
+     * could not be read at start): returns once it has them.
+     */
+    suspend fun awaitPendingSavedLater() {
+        if (synchronized(notInPending) { notInPending.isEmpty() }) return
+        savePendingLater()
+        pending.awaitSaved()
     }
+
+    /**
+     * True when a request with [id] is already here: queued, handed over, playing, played, in the Rejected list or
+     * waiting for Spotify, or a paid one this run took on before. A source that may see the same item twice (a catch-up
+     * after a restart) checks this first.
+     */
+    suspend fun isKnown(id: String): Boolean {
+        if (id in taken || rejected.entries.value.any { it.id == id } || pending.pending.value.any { it.id == id }) return true
+        return controller.loadedSnapshot().has(id)
+    }
+
+    /** The queue's side of [isKnown]. */
+    private fun PlaybackSnapshot.has(id: String): Boolean = queue.any { it.id == id } || isWithSpotify(id)
+
+    /** Handed over, playing or played: it cannot be taken back. */
+    private fun PlaybackSnapshot.isWithSpotify(id: String): Boolean =
+        handedOver?.id == id || playing?.id == id || history.any { it.request.id == id }
 
     /**
      * True when the rejection is in the Rejected list, or is a paid one that will be (it is saved again on the retry
@@ -203,7 +285,7 @@ class RequestIntake(
 
     /** Saves a paid rejection that could not be written yet, on the retry schedule. */
     private fun saveRejectionLater(entry: RejectedEntry) {
-        if (!savingRejection.add(entry.id)) return
+        if (savingRejection.putIfAbsent(entry.id, entry) != null) return
         rejectionsWaiting.update { it + 1 }
         scope.launch {
             try {
@@ -215,7 +297,7 @@ class RequestIntake(
                         retryRejectionsNow.first { it != seen }
                     }
                     attempt++
-                    if (rejected.add(entry)) return@launch
+                    if (rejected.add(savingRejection.getValue(entry.id))) return@launch
                 }
             } finally {
                 savingRejection.remove(entry.id)
@@ -360,7 +442,17 @@ class RequestIntake(
         data object Unavailable : Resolved
     }
 
-    private suspend fun resolve(incoming: IncomingRequest): Resolved = resolve(classifySpotifyInput(incoming.input), incoming)
+    /** Whether [resolve] has to ask Spotify (or follow a short link); the rest is answered at once. */
+    private fun needsLookup(incoming: IncomingRequest): Boolean = when (classifySpotifyInput(incoming.input)) {
+        is SpotifyInput.TrackId, is SpotifyInput.ShortLink -> true
+        is SpotifyInput.SearchText -> !incoming.linkOnly
+        is SpotifyInput.ArtistId, is SpotifyInput.NotATrack, SpotifyInput.Empty -> false
+    }
+
+    private suspend fun resolve(incoming: IncomingRequest): Resolved =
+        resolve(classifySpotifyInput(incoming.input), incoming).also {
+            if (it is Resolved.Found && incoming.payment != null) spotifyAnswers.update { n -> n + 1 }
+        }
 
     /**
      * A short link is a Spotify link (so a link-only cheer with one is a request): it is followed and what it leads to
@@ -449,16 +541,33 @@ class RequestIntake(
 
     private fun isManagedChannelPoints(sourceRef: String?) = ChannelPointsRef.parse(sourceRef)?.managed == true
 
-    /** Tries a pending paid request again on [retryDelaysMs] (then every 60 s) until Spotify answers. */
+    /**
+     * Tries a pending paid request again on [retryDelaysMs] (then every 60 s, and at once when Spotify answers another
+     * one) until it has an outcome, which is reported at once. A lookup that breaks counts as no answer.
+     */
     private fun retryLater(incoming: IncomingRequest) {
         if (!retrying.add(incoming.id)) return
+        var seen = spotifyAnswers.value
         scope.launch {
             try {
                 var attempt = 0
                 while (true) {
-                    delay(retryDelaysMs.getOrElse(attempt) { retryDelaysMs.lastOrNull() ?: 60_000L })
+                    withTimeoutOrNull(retryDelaysMs.getOrElse(attempt) { retryDelaysMs.lastOrNull() ?: 60_000L }) {
+                        spotifyAnswers.first { it != seen }
+                    }
                     attempt++
-                    if (settle(incoming)) return@launch
+                    seen = spotifyAnswers.value
+                    val outcome = try {
+                        answer(incoming)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    } ?: continue
+                    _pendingResolved.tryEmit(incoming to outcome)
+                    recorded(incoming, outcome)
+                    settled(incoming.id, outcome)
+                    return@launch
                 }
             } finally {
                 retrying.remove(incoming.id)
@@ -466,23 +575,49 @@ class RequestIntake(
         }
     }
 
-    /**
-     * True once the pending request is settled and removed from pending.json. It is removed only after its result
-     * is kept (queued, or in the Rejected list); a failed save keeps it pending, and the next attempt settles it
-     * again (the same ids make that harmless).
-     */
-    private suspend fun settle(incoming: IncomingRequest): Boolean {
-        val outcome = when (val resolved = resolve(incoming)) {
-            Resolved.Unavailable -> return false
-            Resolved.Ignore -> return pending.remove(incoming.id) // not possible for a paid request; never loop on it
-            is Resolved.Fail -> reject(incoming, resolved.reason, null)
-            is Resolved.Found -> process(incoming, resolved.track)
+    /** Puts [incoming] in pending.json, or while that file cannot be read, as soon as it can. */
+    private fun keepPending(incoming: IncomingRequest) {
+        synchronized(notInPending) {
+            if (pending.add(incoming)) return
+            notInPending[incoming.id] = incoming
+            if (notInPending.size > 1) return // the first one's coroutine takes this one along
         }
-        val kept = outcome !is IntakeOutcome.Rejected || !outcome.listed || rejected.entries.value.any { it.id == incoming.id }
-        if (!kept || !pending.remove(incoming.id)) return false
-        _pendingResolved.tryEmit(incoming to outcome)
-        recorded(incoming, outcome)
-        return true
+        scope.launch { savePendingLater() }
+    }
+
+    /** Hands pending.json what it did not take, once it can be read. */
+    private suspend fun savePendingLater() {
+        pending.loadFailed.first { !it }
+        synchronized(notInPending) {
+            notInPending.values.forEach { pending.add(it) }
+            notInPending.clear()
+        }
+    }
+
+    /** The paid request [id] has its [outcome]: it leaves pending.json once the file that holds it now is saved. */
+    private fun settled(id: String, outcome: IntakeOutcome) {
+        scope.launch {
+            when (outcome) {
+                is IntakeOutcome.Accepted -> awaitQueueSaved()
+                is IntakeOutcome.Rejected -> {
+                    rejectionsWaiting.first { it == 0 }
+                    rejected.awaitSaved()
+                }
+                IntakeOutcome.Ignored, IntakeOutcome.Pending -> Unit // kept nowhere else
+            }
+            synchronized(notInPending) { notInPending.remove(id) }
+            pending.loadFailed.first { !it }
+            pending.remove(id)
+        }
+    }
+
+    /**
+     * Returns once the queue as it is now is in queue.json, also when it could not be read yet. One waits at a time:
+     * while saving fails, each would write the file every second.
+     */
+    private suspend fun awaitQueueSaved() = queueSave.withLock {
+        controller.loadedSnapshot()
+        controller.awaitSaved()
     }
 }
 

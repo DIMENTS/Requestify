@@ -61,6 +61,11 @@ class RejectedStore(file: JsonFileStore<List<RejectedEntry>>, context: SaveConte
         if (it.any { e -> e.id == entry.id }) it else capped(listOf(entry) + it)
     }
 
+    /** Gives the entry with [id], if it is still listed, its [request]: its track was found after it was listed. */
+    @Synchronized
+    fun setRequest(id: String, request: Request): Boolean =
+        change { list -> list.map { if (it.id == id) it.copy(request = request) else it } }
+
     @Synchronized
     fun remove(id: String): Boolean = change { list -> list.filterNot { it.id == id } }
 
