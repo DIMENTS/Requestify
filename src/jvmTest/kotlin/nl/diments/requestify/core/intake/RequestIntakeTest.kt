@@ -903,6 +903,43 @@ class RequestIntakeTest {
     }
 
     @Test
+    fun aSettledRequestDoesNotWaitForPendingJson() = runTest {
+        catalog.tracks[idA] = track(idA)
+        breakWrites("pending.json")
+        val p = parts()
+        assertIs<IntakeOutcome.Accepted>(p.intake.submit(cheer("queued")))
+        assertIs<IntakeOutcome.Rejected>(p.intake.submit(cheer("listed", link(idB))))
+        val saved = backgroundScope.launch { p.intake.awaitSaved() }
+        runCurrent()
+        assertTrue(saved.isCompleted, "queue.json and rejected.json have them")
+        assertEquals(listOf("queued"), queueOnDisk().queue.items.map { it.id })
+        assertEquals(listOf("listed"), rejectedOnDisk())
+    }
+
+    @Test
+    fun aRequestThatWaitsForSpotifyIsWaitedForUntilAFileHasIt() = runTest {
+        catalog.tracks[idA] = track(idA)
+        catalog.failure = SpotifyResult.Failed("boom")
+        breakWrites("pending.json")
+        val p = parts()
+        assertEquals(IntakeOutcome.Pending, p.intake.submit(cheer("p1")))
+        val saved = backgroundScope.launch { p.intake.awaitSaved() }
+        pass(60_000)
+        assertTrue(saved.isActive, "no file has it")
+
+        catalog.failure = null
+        breakWrites("queue.json")
+        pass(20_000)
+        assertEquals(listOf("p1"), p.controller.queue.value.items.map { it.id })
+        assertTrue(saved.isActive, "still in memory only")
+
+        healWrites("queue.json")
+        pass(5_000)
+        assertEquals(listOf("p1"), queueOnDisk().queue.items.map { it.id })
+        assertTrue(saved.isCompleted)
+    }
+
+    @Test
     fun whatWasSettledBeforeACrashIsNotSettledAgain() = runTest {
         // The app ended after the result was saved, before the request left pending.json.
         listOf("queued", "handed", "playing", "played", "listed", "waits").forEach { catalog.tracks[it.padEnd(22, '0')] = track(it.padEnd(22, '0')) }

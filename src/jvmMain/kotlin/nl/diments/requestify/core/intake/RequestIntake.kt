@@ -9,7 +9,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -120,6 +124,9 @@ class RequestIntake(
 
     /** The paid requests this run took on, whatever became of them: one found in pending.json is not taken on again. */
     private val taken = ConcurrentHashMap.newKeySet<String>()
+
+    /** Paid requests of this run whose outcome is not on disk yet: only for these pending.json must be saved ([awaitSaved]). */
+    private val unsettled = MutableStateFlow<Set<String>>(emptySet())
 
     /** Unsettled paid requests pending.json did not take: it could not be read at start. Guarded by itself. */
     private val notInPending = LinkedHashMap<String, IncomingRequest>()
@@ -234,12 +241,13 @@ class RequestIntake(
     /**
      * Returns once everything decided so far is on disk: the queue, the Rejected list and the requests waiting for
      * Spotify. A source saves what it has handled (a donation cursor) only after this, so a crash in between makes it
-     * fetch the item again (and [isKnown] drops it), never skip it. What a file that could not be read at start did
-     * not take yet is not waited for ([awaitPendingSavedLater], [awaitRejectionsSavedLater]): that could take for ever.
+     * fetch the item again (and [isKnown] drops it), never skip it. A pending.json that cannot be saved holds it up
+     * only while a request has no other file yet. What a file that could not be read at start did not take yet is not
+     * waited for ([awaitPendingSavedLater], [awaitRejectionsSavedLater]): that could take for ever.
      */
     suspend fun awaitSaved() {
         rejected.awaitSaved()
-        pending.awaitSaved()
+        merge(unsettled.filter { it.isEmpty() }.map { }, flow { emit(pending.awaitSaved()) }).first() // whichever is first
         controller.awaitSaved()
     }
 
@@ -637,6 +645,7 @@ class RequestIntake(
 
     /** Puts [incoming] in pending.json, or while that file cannot be read, as soon as it can. */
     private fun keepPending(incoming: IncomingRequest) {
+        unsettled.update { it + incoming.id }
         synchronized(notInPending) {
             if (pending.add(incoming)) return
             notInPending[incoming.id] = incoming
@@ -665,6 +674,7 @@ class RequestIntake(
                 }
                 IntakeOutcome.Ignored, IntakeOutcome.Pending -> Unit // kept nowhere else
             }
+            unsettled.update { it - id }
             synchronized(notInPending) { notInPending.remove(id) }
             pending.loadFailed.first { !it }
             pending.remove(id)
