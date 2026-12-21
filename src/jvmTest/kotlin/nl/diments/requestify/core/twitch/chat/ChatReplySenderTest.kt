@@ -85,6 +85,27 @@ class ChatReplySenderTest {
     }
 
     @Test
+    fun aRateLimitThatLooksOverStillWaitsASecond() = runTest {
+        val twitch = RecordingTwitchApi()
+        twitch.rateLimitReset = "1" // long past: the PC's clock runs ahead of Twitch's
+        repeat(2) { twitch.sendStatuses.add(429) }
+        val sender = ChatReplySender(twitch.api, backgroundScope)
+        sender.start()
+        sender.send("hello", "m1")
+
+        awaitUntil("first attempt") { twitch.sends.size == 1 }
+        settle()
+        assertEquals(1, twitch.sends.size, "all tries at once would fall in the same limited moment")
+
+        advanceTimeBy(1_001)
+        awaitUntil("second attempt") { twitch.sends.size == 2 }
+        settle()
+        advanceTimeBy(1_001)
+        awaitUntil("sent") { sender.isOwnMessage("own-1") }
+        assertEquals(3, twitch.sends.size)
+    }
+
+    @Test
     fun droppedAfterThreeTries() = runTest {
         val twitch = RecordingTwitchApi()
         repeat(5) { twitch.sendStatuses.add(429) }

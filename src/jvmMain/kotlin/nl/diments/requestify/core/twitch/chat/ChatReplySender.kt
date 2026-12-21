@@ -130,7 +130,7 @@ class ChatReplySender(
             val result = api.sendChat(reply.text, reply.replyTo, senderId)
             tries++
             if (result !is TwitchResult.RateLimited || tries >= maxTries) return result
-            delay(result.retryAfterMs)
+            delay(result.retryAfterMs.coerceAtLeast(MIN_WAIT_MS))
         }
     }
 
@@ -141,6 +141,9 @@ class ChatReplySender(
 
     private companion object {
         const val OWN_IDS = 100
+
+        /** A rate limit that looks over already still waits this long, or all tries would fall in the same limited moment. */
+        const val MIN_WAIT_MS = 1_000L
 
         /** Twitch said the message was not sent, without saying why. */
         val UNKNOWN_DROP = DropReason("unknown", "")
