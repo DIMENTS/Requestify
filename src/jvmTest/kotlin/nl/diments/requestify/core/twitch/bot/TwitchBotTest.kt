@@ -57,6 +57,7 @@ class TwitchBotTest {
             clock = { scope.currentTime },
             secretKey = SecretKeys.TWITCH_BOT_REFRESH_TOKEN,
             scopes = TWITCH_BOT_SCOPES,
+            background = scope.backgroundScope,
         )
         val settings = SettingsStore(JsonFileStore(dir.resolve("settings-${UUID.randomUUID()}.json"), Settings.serializer()) { Settings() }, inCallerSaveContext())
             .apply { setForTest { it.copy(twitch = TwitchSettings(account = account, bot = bot)) } }

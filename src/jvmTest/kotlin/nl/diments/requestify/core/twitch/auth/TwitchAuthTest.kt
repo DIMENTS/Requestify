@@ -24,15 +24,20 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import nl.diments.requestify.core.auth.TokenResult
 import nl.diments.requestify.core.secrets.InMemorySecretStore
 import nl.diments.requestify.core.secrets.SecretKeys
@@ -76,12 +81,14 @@ class TwitchAuthTest {
         clock: () -> Long = { 0L },
         requestTimeoutMs: Long = 15_000,
         dispatcher: CoroutineDispatcher? = null,
+        background: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
         handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
     ) = TwitchAuth(
         http = HttpClient(MockEngine(MockEngineConfig().apply { addHandler(handler); this.dispatcher = dispatcher })),
         secrets = secrets,
         clock = clock,
         requestTimeoutMs = requestTimeoutMs,
+        background = background,
     )
 
     /** Virtual time: the mock answers on the test dispatcher, so waiting for it never advances the clock. */
@@ -93,6 +100,7 @@ class TwitchAuthTest {
         secrets,
         clock = { scope.currentTime },
         dispatcher = scope.coroutineContext[ContinuationInterceptor] as CoroutineDispatcher,
+        background = scope.backgroundScope,
         handler = handler,
     )
 
@@ -269,6 +277,51 @@ class TwitchAuthTest {
         val results = withContext(Dispatchers.Default) { (1..5).map { async { a.token() } }.awaitAll() }
         assertEquals(1, calls)
         assertTrue(results.all { it == TokenResult.Ok("a1") })
+    }
+
+    @Test
+    fun aCallerThatGivesUpNeverLosesTheRotatedToken() = runBlocking {
+        val secrets = secretsWith("r1")
+        val asked = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        val used = java.util.concurrent.CopyOnWriteArrayList<String?>()
+        val a = auth(secrets) { req ->
+            val sent = form(req)["refresh_token"]
+            if (sent in used) {
+                deadRefresh() // Twitch takes a refresh token once
+            } else {
+                used += sent
+                asked.complete(Unit)
+                answer.await()
+                tokens("a${used.size}", "r${used.size + 1}")
+            }
+        }
+        val caller = launch(Dispatchers.Default) { a.token() }
+        asked.await()
+        caller.cancelAndJoin() // e.g. the next key typed in the Blacklist's viewer field; it does not wait for Twitch
+        answer.complete(Unit)
+
+        assertEquals(TokenResult.Ok("a1"), a.token())
+        assertEquals(listOf<String?>("r1"), used.toList(), "one refresh, which the second caller got the answer of")
+        assertEquals("r2", secrets.get(SecretKeys.TWITCH_REFRESH_TOKEN))
+        assertEquals(TwitchAuthStatus.LoggedIn, a.status.value)
+    }
+
+    @Test
+    fun theExitWaitsForARefreshInFlight() = runBlocking {
+        val secrets = secretsWith("r1")
+        val asked = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        val a = auth(secrets) { asked.complete(Unit); answer.await(); tokens("a1", "r2") }
+        a.awaitRefresh() // nothing in flight: at once
+
+        val caller = launch(Dispatchers.Default) { a.token() }
+        asked.await()
+        caller.cancelAndJoin()
+        val exit = async(Dispatchers.Default) { a.awaitRefresh(); secrets.get(SecretKeys.TWITCH_REFRESH_TOKEN) }
+        assertEquals(null, withTimeoutOrNull(100) { exit.join() }, "Twitch has not answered yet")
+        answer.complete(Unit)
+        assertEquals("r2", exit.await())
     }
 
     @Test
@@ -588,6 +641,7 @@ class TwitchAuthTest {
             clock = { scope.currentTime },
             secretKey = SecretKeys.TWITCH_BOT_REFRESH_TOKEN,
             scopes = TWITCH_BOT_SCOPES,
+            background = scope.backgroundScope,
         )
 
     @Test

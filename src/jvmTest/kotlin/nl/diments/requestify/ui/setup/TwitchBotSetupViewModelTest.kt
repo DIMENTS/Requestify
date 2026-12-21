@@ -48,7 +48,14 @@ class TwitchBotSetupViewModelTest {
             put(SecretKeys.TWITCH_REFRESH_TOKEN, "r0") // the streamer's own login
             if (botAccount != null) put(SecretKeys.TWITCH_BOT_REFRESH_TOKEN, "b0")
         }
-        val auth = TwitchAuth(twitch.http, secrets, clock = { scope.currentTime }, secretKey = SecretKeys.TWITCH_BOT_REFRESH_TOKEN, scopes = TWITCH_BOT_SCOPES)
+        val auth = TwitchAuth(
+            twitch.http,
+            secrets,
+            clock = { scope.currentTime },
+            secretKey = SecretKeys.TWITCH_BOT_REFRESH_TOKEN,
+            scopes = TWITCH_BOT_SCOPES,
+            background = scope.backgroundScope,
+        )
         val settings = SettingsStore(JsonFileStore(dir.resolve("settings.json"), Settings.serializer()) { Settings() }, inCallerSaveContext())
             .apply { setForTest { it.copy(twitch = TwitchSettings(account = STREAMER, bot = botAccount)) } }
         val api = TwitchApi(twitch.http, token = { force -> auth.token(force) }, broadcasterId = { settings.settings.value.twitch.account?.userId })

@@ -41,7 +41,7 @@ internal class TwitchSetupParts(
     val copied = mutableListOf<String>()
     val secrets = InMemorySecretStore().apply { if (loggedIn) put(SecretKeys.TWITCH_REFRESH_TOKEN, "r0") }
         .apply { if (botLoggedIn) put(SecretKeys.TWITCH_BOT_REFRESH_TOKEN, "b0") }
-    val auth = TwitchAuth(twitch.http, secrets, clock)
+    val auth = TwitchAuth(twitch.http, secrets, clock, background = scope)
     val settings = SettingsStore(JsonFileStore(dir.resolve("twitch-settings.json"), Settings.serializer()) { Settings() }, inCallerSaveContext())
         .apply { setForTest { it.copy(twitch = TwitchSettings(account = account, channelPoints = points, bot = botAccount)) } }
     private val api = TwitchApi(
@@ -55,7 +55,7 @@ internal class TwitchSetupParts(
     val rewards = RewardManager(helix.api, settings, rewardEvents, {}, requestsOpen, { AppLanguage.English }, scope, retryFirstMs = 20, retryMaxMs = 80)
     val vm = TwitchSetupViewModel(auth, api, rewards, settings, scope, openBrowser = { opened += it }, copyToClipboard = { copied += it })
 
-    val botAuth = TwitchAuth(twitch.http, secrets, clock, secretKey = SecretKeys.TWITCH_BOT_REFRESH_TOKEN, scopes = TWITCH_BOT_SCOPES)
+    val botAuth = TwitchAuth(twitch.http, secrets, clock, secretKey = SecretKeys.TWITCH_BOT_REFRESH_TOKEN, scopes = TWITCH_BOT_SCOPES, background = scope)
     val bot = TwitchBot(
         botAuth,
         TwitchApi(twitch.http, token = { force -> botAuth.token(force) }, broadcasterId = { settings.settings.value.twitch.account?.userId }),

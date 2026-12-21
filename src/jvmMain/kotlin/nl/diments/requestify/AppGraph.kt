@@ -141,6 +141,9 @@ import nl.diments.requestify.ui.setup.TwitchSetupViewModel
 /** The most the exit waits for Twitch to pause the reward. */
 internal const val EXIT_PAUSE_TIMEOUT_MS = 3_000L
 
+/** The most the exit waits for Twitch to answer a login that is being refreshed; part of the time for the saves. */
+private const val EXIT_REFRESH_TIMEOUT_MS = 1_500L
+
 /**
  * Builds the app's objects once, for the app's whole life, on [scope] (an app-lifetime scope on the UI thread).
  * Building starts nothing: [start] begins polling Spotify and following Twitch, [stop] ends it.
@@ -730,7 +733,13 @@ class AppGraph(
             { donationCursors.flush(timeoutMs) },
             { gate.flush(timeoutMs) },
             { redemptionOutbox.flush(timeoutMs) },
-            { secrets.flush(timeoutMs) },
+            {
+                withTimeoutOrNull(timeoutMs) {
+                    // A login being refreshed first: Twitch no longer takes the saved token, only the one it answers with.
+                    withTimeoutOrNull(EXIT_REFRESH_TIMEOUT_MS) { twitchAuth.awaitRefresh(); twitchBot.auth.awaitRefresh() }
+                    secrets.awaitSaved()
+                } != null
+            },
             { withTimeoutOrNull(timeoutMs) { controller.awaitSaved() } != null },
             { withTimeoutOrNull(timeoutMs) { intake.awaitRejectionsSavedLater() } != null },
             { withTimeoutOrNull(timeoutMs) { intake.awaitPendingSavedLater() } != null },

@@ -40,6 +40,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -293,6 +294,34 @@ class AppGraphTest {
             assertTrue(AppGraph(AppPaths(dir), InMemorySecretStore(), unreachable(), scope).mayInstallAtStartNow(), "no Twitch account: no stream to protect")
             val secrets = loggedInToBoth()
             assertFalse(AppGraph(AppPaths(dir), secrets, unreachable(), scope).mayInstallAtStartNow(timeoutMs = 2_000), "no answer: better wait")
+        } finally {
+            scope.coroutineContext.job.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun theExitSavesATwitchLoginThatIsBeingRefreshed() = runBlocking {
+        val asked = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        val twitch = MockEngine { request ->
+            if (request.url.encodedPath != "/oauth2/token") return@MockEngine respondError(HttpStatusCode.ServiceUnavailable)
+            asked.complete(Unit)
+            answer.await()
+            respond(
+                """{"access_token":"a1","expires_in":14000,"refresh_token":"r2","scope":[],"token_type":"bearer"}""",
+                HttpStatusCode.OK,
+                headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+        val secrets = loggedInToBoth()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val graph = AppGraph(AppPaths(dir), secrets, twitch, scope)
+            assertFalse(graph.mayInstallAtStartNow(timeoutMs = 1_000), "Twitch is slow: whoever asked gave up")
+            assertTrue(asked.isCompleted)
+            scope.launch { delay(200); answer.complete(Unit) }
+            assertTrue(graph.flushAll(5_000))
+            assertEquals("r2", secrets.get(SecretKeys.TWITCH_REFRESH_TOKEN), "the only token Twitch still takes")
         } finally {
             scope.coroutineContext.job.cancelAndJoin()
         }

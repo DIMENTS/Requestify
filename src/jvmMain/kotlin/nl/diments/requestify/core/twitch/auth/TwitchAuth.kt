@@ -10,13 +10,16 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.parameters
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -101,6 +104,10 @@ private const val SLOW_DOWN_MS = 5_000L
  * A Twitch login (the broadcaster's, or the bot's with [secretKey] and [scopes] of its own): device code grant of a
  * Public client (no secret), rotating refresh tokens and token validation. Mirrors `SpotifyAuth`: a network problem
  * never logs out, only Twitch refusing the login does.
+ *
+ * Twitch takes a refresh token once, so its answer to a refresh holds the only login that still works. A refresh
+ * therefore runs in [background], apart from whoever asked for the token, and is finished and saved also when they give
+ * up waiting. Never on the UI thread: Quit blocks that one.
  */
 class TwitchAuth(
     private val http: HttpClient,
@@ -110,9 +117,9 @@ class TwitchAuth(
     private val requestTimeoutMs: Long = 15_000,
     private val secretKey: String = SecretKeys.TWITCH_REFRESH_TOKEN,
     private val scopes: List<String> = TWITCH_SCOPES,
+    private val background: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     private val json = Json { ignoreUnknownKeys = true }
-    private val mutex = Mutex()
 
     /** Bumped by logout(), markLoginNeeded() and a successful login; in-flight refreshes of an older one are dropped. */
     private var generation = 0L
@@ -123,6 +130,9 @@ class TwitchAuth(
 
     /** A rotated refresh token the secret store would not take; guarded by [stateLock]. */
     private var pendingRefresh: String? = null
+
+    /** The latest refresh, also once it is done; guarded by [stateLock]. */
+    private var refreshing: Deferred<Obtained>? = null
 
     private val _status = MutableStateFlow<TwitchAuthStatus>(
         if (secrets.get(secretKey) != null) TwitchAuthStatus.LoggedIn else TwitchAuthStatus.LoggedOut,
@@ -296,18 +306,19 @@ class TwitchAuth(
         class Missing(val why: TokenResult) : Obtained
     }
 
+    /** The cached token while it is fresh, else what a refresh gives: the one in flight, or a new one. */
     private suspend fun obtain(forceRefresh: Boolean): Obtained {
-        val seen = cached
-        if (!forceRefresh) seen?.takeIf { isFresh(it) }?.let { return Obtained.Token(it) }
-        return mutex.withLock {
+        val refresh = synchronized(stateLock) {
             val current = cached
-            if (current != null) {
-                // A concurrent caller already refreshed while we waited for the lock.
-                if (forceRefresh) { if (current !== seen) return@withLock Obtained.Token(current) }
-                else if (isFresh(current)) return@withLock Obtained.Token(current)
-            }
-            refresh()
+            if (!forceRefresh && current != null && isFresh(current)) return Obtained.Token(current)
+            refreshing?.takeIf { it.isActive } ?: background.async { refresh() }.also { refreshing = it }
         }
+        return refresh.await()
+    }
+
+    /** Returns once no refresh is in flight: what Twitch answered is with the secret store then. */
+    suspend fun awaitRefresh() {
+        synchronized(stateLock) { refreshing }?.join()
     }
 
     private fun isFresh(t: AccessToken) = t.expiresAtEpochMs - clock() > REFRESH_MARGIN_MS

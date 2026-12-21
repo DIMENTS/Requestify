@@ -77,7 +77,7 @@ class TwitchSessionTest {
             dispatcher = scope.coroutineContext[ContinuationInterceptor] as CoroutineDispatcher,
         )
         val secrets = InMemorySecretStore().apply { if (loggedIn) put(SecretKeys.TWITCH_REFRESH_TOKEN, "r0") }
-        val auth = TwitchAuth(twitch.http, secrets, clock = { scope.currentTime })
+        val auth = TwitchAuth(twitch.http, secrets, clock = { scope.currentTime }, background = scope.backgroundScope)
         val settings = SettingsStore(JsonFileStore(dir.resolve("settings-${UUID.randomUUID()}.json"), Settings.serializer()) { Settings() }, inCallerSaveContext())
             .apply { setForTest { it.copy(twitch = TwitchSettings(account = account)) } }
         val connector = FakeConnector()
