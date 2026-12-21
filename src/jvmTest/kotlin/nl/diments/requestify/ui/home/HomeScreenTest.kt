@@ -12,6 +12,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import java.nio.file.Path
 import java.util.Locale
 import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.createDirectory
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
@@ -254,6 +256,34 @@ class HomeScreenTest {
         waitForIdle()
         val name = onNodeWithText("Supercalifragilistic_2025", substring = true).getBoundsInRoot()
         assertTrue(name.right - name.left <= RequesterMaxWidth, "the requester takes ${name.right - name.left}")
+    }
+
+    @Test
+    fun aProblemInTheQueueFollowsTheLayoutSwitch() = runDesktopComposeUiTest(width = 1180, height = 760) {
+        dir.resolve("queue.json").createDirectory() // a folder where the file should be: it cannot be read
+        val controller = controller(FakeSpotifyPlayer { 0L })
+        val vm = viewModelWith(controller)
+        controller.enqueue(chatRequest(1))
+        waitUntil(timeoutMillis = 5_000) { vm.state.value.loadFailing }
+        var railWidth by mutableStateOf(0.dp)
+        setContent {
+            Row {
+                Box(Modifier.width(railWidth).fillMaxHeight())
+                HomeScreen(vm, albumSeed = null)
+            }
+        }
+        // Only the narrow layout's banner takes a click: it shows one line, and the click unfolds it.
+        val banner = hasText("Couldn’t read the saved queue — retrying")
+        onNode(banner and hasClickAction()).assertDoesNotExist()
+
+        railWidth = 300.dp
+        waitForIdle()
+        onNode(banner and hasClickAction()).assertExists()
+
+        railWidth = 0.dp
+        waitForIdle()
+        onNode(banner).assertExists()
+        onNode(banner and hasClickAction()).assertDoesNotExist()
     }
 
     @Test

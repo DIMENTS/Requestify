@@ -69,7 +69,7 @@ fun HomeScreen(vm: HomeViewModel, albumSeed: Color?, addFieldFocus: FocusRequest
             val wide = maxWidth >= WideLayoutMinWidth
             // Movable, so the tab, the typed text and the list position survive a switch between layouts.
             val queuePane = remember(vm, addFieldFocus) {
-                movableContentOf { paneState: HomeUiState, modifier: Modifier ->
+                movableContentOf { paneState: HomeUiState, compact: Boolean, modifier: Modifier ->
                     QueuePane(
                         state = paneState,
                         onAddInput = vm::onAddInput,
@@ -82,7 +82,7 @@ fun HomeScreen(vm: HomeViewModel, albumSeed: Color?, addFieldFocus: FocusRequest
                         onMove = vm::onMove,
                         modifier = modifier,
                         addFieldFocus = addFieldFocus,
-                        compact = !wide,
+                        compact = compact,
                     )
                 }
             }
@@ -105,13 +105,13 @@ fun HomeScreen(vm: HomeViewModel, albumSeed: Color?, addFieldFocus: FocusRequest
                 val nowPlayingWidth = (maxWidth * NOW_PLAYING_SHARE).coerceIn(NowPlayingMinWidth, nowPlayingMax)
                     .value.toInt().dp
                 Row(Modifier.padding(Spacing.xl), horizontalArrangement = Arrangement.spacedBy(Spacing.xl)) {
-                    queuePane(state, Modifier.weight(1f, fill = false).widthIn(max = QueueMaxWidth).fillMaxWidth().fillMaxHeight())
+                    queuePane(state, false, Modifier.weight(1f, fill = false).widthIn(max = QueueMaxWidth).fillMaxWidth().fillMaxHeight())
                     nowPlayingPane(Modifier.width(nowPlayingWidth).fillMaxHeight())
                 }
             } else {
                 Column(Modifier.padding(Spacing.xl), verticalArrangement = Arrangement.spacedBy(Spacing.xl)) {
                     nowPlayingPane(Modifier.fillMaxWidth())
-                    queuePane(state, Modifier.weight(1f).fillMaxWidth())
+                    queuePane(state, true, Modifier.weight(1f).fillMaxWidth())
                 }
             }
         }
