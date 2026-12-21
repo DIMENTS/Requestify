@@ -396,6 +396,66 @@ class QueuePaneTest {
         assertTrue(top("Blinding Lights") < top("Song 20"))
     }
 
+    private fun ComposeUiTest.openMenu(song: String) {
+        onNodeWithContentDescription("Actions for $song").performClick()
+        waitForIdle()
+    }
+
+    @Test
+    fun aRequestMovesOnePlaceFromItsMenu() = runDesktopComposeUiTest(width = 800, height = 900) {
+        val moves = mutableListOf<Pair<String, Int>>()
+        val state = stateWith(listOf(chatRequest(1), chatRequest(2), chatRequest(3)), upcoming = spotifyTracks(2))
+        setContent { Pane(state) { id, to -> moves += id to to } }
+
+        openMenu("Song 2")
+        onNodeWithText("Move up").performClick()
+        waitForIdle()
+        openMenu("Song 2")
+        onNodeWithText("Move down").performClick()
+        waitForIdle()
+        assertEquals(listOf("r2" to 0, "r2" to 2), moves)
+
+        // At the ends of the queue there is one way to go; Spotify's own tracks below it are no place for a request.
+        openMenu("Song 1")
+        onNodeWithText("Move up").assertDoesNotExist()
+        onNodeWithText("Move down").performClick()
+        waitForIdle()
+        openMenu("Song 3")
+        onNodeWithText("Move down").assertDoesNotExist()
+        onNodeWithText("Move up").performClick()
+        assertEquals(listOf("r1" to 1, "r3" to 1), moves.drop(2))
+    }
+
+    @Test
+    fun aSingleRequestHasNowhereToMove() = runComposeUiTest {
+        setContent { Pane(stateWith(listOf(chatRequest(1)))) }
+        openMenu("Song 1")
+        onNodeWithText("Remove").assertIsDisplayed()
+        onNodeWithText("Move up").assertDoesNotExist()
+        onNodeWithText("Move down").assertDoesNotExist()
+    }
+
+    @Test
+    fun anOpenRowMenuKeepsItsItemsAndMovesFromWhereTheRequestIsNow() = runDesktopComposeUiTest(width = 800, height = 900) {
+        val moves = mutableListOf<Pair<String, Int>>()
+        var state by mutableStateOf(stateWith(listOf(chatRequest(1), chatRequest(2), chatRequest(3))))
+        setContent { Pane(state) { id, to -> moves += id to to } }
+        openMenu("Song 2")
+
+        state = stateWith(listOf(chatRequest(2), chatRequest(3))) // Song 1 went to Spotify: Song 2 is first now
+        waitForIdle()
+        // The items stay, so "Remove" does not slide to where "Move down" was; there is nothing above the request now.
+        onNodeWithText("Move up").performClick()
+        waitForIdle()
+        assertEquals(emptyList(), moves)
+
+        openMenu("Song 3")
+        state = stateWith(listOf(paid, chatRequest(2), chatRequest(3)))
+        waitForIdle()
+        onNodeWithText("Move up").performClick()
+        assertEquals(listOf("r3" to 1), moves)
+    }
+
     private fun rejectedEntry(id: String, payment: Payment?, request: Request? = r1) = nl.diments.requestify.core.intake.RejectedEntry(
         id, request, input = "in", requester = Requester("Viewer"), source = RequestSource.BITS, payment = payment,
         reason = nl.diments.requestify.core.model.RejectReason.TooLong(420_000), atEpochMs = 1L, refunded = false,

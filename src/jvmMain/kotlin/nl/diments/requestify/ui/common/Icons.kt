@@ -145,6 +145,8 @@ object AppIcons {
             "M19.26,8h-2.65l-1.5,-3h2.65L19.26,8zM6.24,5h2.65l-1.5,3H4.74L6.24,5z",
     )
     val ExpandMore by icon("ExpandMore", "M16.59,8.59L12,13.17 7.41,8.59 6,10l6,6 6,-6z")
+    val ArrowUpward by icon("ArrowUpward", "M4,12l1.41,1.41L11,7.83V20h2V7.83l5.58,5.59L20,12l-8,-8 -8,8z")
+    val ArrowDownward by icon("ArrowDownward", "M20,12l-1.41,-1.41L13,16.17V4h-2v12.17l-5.58,-5.59L4,12l8,8 8,-8z")
     val ArrowDropDown by icon("ArrowDropDown", "M7,10l5,5 5,-5z")
     val Check by icon("Check","M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z")
     val History by icon(

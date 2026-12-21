@@ -223,8 +223,9 @@ private fun QueueTabs(
  * Everything that plays next, in playing order: the [handedOver] request, the queue and then [upcoming], the
  * tracks Spotify itself has lined up. The queue and Spotify's tracks form one connected list with a caption where
  * the requests end; without any request, a quiet line in their place says where they will show up. Only the
- * requests can be dragged, and only among themselves. While a row is dragged the list shows a local order; the move
- * is committed when the row is dropped, and the local order is dropped again once the queue reflects it.
+ * requests can be dragged (or moved from their menu), and only among themselves. While a row is dragged the list
+ * shows a local order; the move is committed when the row is dropped, and the local order is dropped again once the
+ * queue reflects it.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -260,6 +261,13 @@ private fun QueueList(
         val to = if (order == null || from < 0) from else dropIndex(order, currentQueue, id)
         // A real move changes the queue, which then drops the local order; otherwise drop it now.
         if (to == from) dragOrder = null else onMove(id, to)
+    }
+
+    // From a row's menu, counted from where the request is now: the queue may have moved on since the menu opened.
+    val moveBy = { id: String, places: Int ->
+        val from = currentQueue.indexOfFirst { it.id == id }
+        val to = from + places
+        if (from >= 0 && to in currentQueue.indices) onMove(id, to)
     }
 
     if (queue.isEmpty() && handedOver == null && upcoming.isEmpty()) {
@@ -313,12 +321,16 @@ private fun QueueList(
                     motion.fastEffectsSpec(),
                 ),
             ) { dragging ->
+                val place = queue.indexOfFirst { it.id == request.id }
                 QueueRow(
                     request = request,
                     shape = connectedShape(index, connectedRows, dragging),
                     dragging = dragging,
                     onRemove = onRemove,
                     onBlock = { target -> onBlock(request, target) },
+                    canMoveUp = place > 0,
+                    canMoveDown = place in 0 until queue.lastIndex,
+                    onMoveBy = { places -> moveBy(request.id, places) },
                     dragHandle = Modifier.draggableHandle(
                         onDragStarted = { draggingId = request.id },
                         onDragStopped = { drop(request.id) },
