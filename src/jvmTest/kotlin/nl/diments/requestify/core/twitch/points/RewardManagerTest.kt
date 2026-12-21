@@ -15,6 +15,7 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,6 +23,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
@@ -337,6 +339,26 @@ class RewardManagerTest {
         assertFalse(helix.rewards.single().isPaused)
         assertEquals(emptyList(), helix.patches.drop(before).filter { it.body!!["is_paused"]?.jsonPrimitive?.boolean == true })
         manager.stop()
+    }
+
+    /** Chat, cheers and redemptions come over the same flow, and its emitter waits for the slowest listener. */
+    @Test
+    fun aSlowRewardUpdateHoldsUpNoOtherEvent() = runBlocking {
+        val h = harness(points = managedPoints).withOwnReward()
+        h.manager.start()
+        eventually("listening") { h.events.subscriptionCount.value == 1 }
+        eventually("in step") { h.helix.patches.isNotEmpty() }
+        val twitchAnswers = CompletableDeferred<Unit>()
+        h.helix.updateHold = twitchAnswers
+        h.events.emit(EventSubEvent.RewardUpdated(h.helix.reward("rw-1").copy(isPaused = true))) // paused on Twitch: the app undoes it
+        eventually("the change is on its way") { h.helix.patches.size == 2 }
+
+        withTimeout(5_000) { repeat(100) { h.events.emit(EventSubEvent.StreamOnline) } }
+        h.events.emit(EventSubEvent.RewardRemoved("rw-1"))
+        assertFalse(h.points.rewardRemoved, "in order: after the update")
+        twitchAnswers.complete(Unit)
+        eventually("handled after it") { h.points.rewardRemoved }
+        h.manager.stop()
     }
 
     @Test

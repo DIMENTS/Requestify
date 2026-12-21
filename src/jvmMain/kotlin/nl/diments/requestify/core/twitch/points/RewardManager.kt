@@ -4,6 +4,7 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -189,21 +190,27 @@ class RewardManager(
                     .collect { sync() }
             },
             scope.launch {
-                events.collect { event ->
-                    try {
-                        when (event) {
-                            is EventSubEvent.RewardUpdated -> onUpdated(event.reward)
-                            is EventSubEvent.RewardRemoved -> onRemoved(event.rewardId)
-                            else -> Unit
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        // One bad event never stops the next.
-                    }
-                }
+                // Handled on their own, in order: chat and redemptions come over the same flow, and must not wait for
+                // a Twitch that is slow to take a change of the reward.
+                val rewardEvents = Channel<EventSubEvent>(Channel.UNLIMITED)
+                launch { for (event in rewardEvents) handle(event) }
+                events.collect { if (it is EventSubEvent.RewardUpdated || it is EventSubEvent.RewardRemoved) rewardEvents.trySend(it) }
             },
         )
+    }
+
+    private suspend fun handle(event: EventSubEvent) {
+        try {
+            when (event) {
+                is EventSubEvent.RewardUpdated -> onUpdated(event.reward)
+                is EventSubEvent.RewardRemoved -> onRemoved(event.rewardId)
+                else -> Unit
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // One bad event never stops the next.
+        }
     }
 
     @Synchronized
