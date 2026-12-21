@@ -5,16 +5,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import androidx.compose.ui.unit.dp
 import java.util.Locale
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import nl.diments.requestify.core.intake.RejectedEntry
 import nl.diments.requestify.core.model.Payment
 import nl.diments.requestify.core.model.RejectReason
@@ -108,6 +111,24 @@ class RejectedListTest {
     fun emptyStateSaysNothingWasRejected() = runComposeUiTest {
         setContent { RequestifyTheme(BrandSeed, dark = true) { RejectedList(emptyList(), {}, {}) } }
         onNodeWithText("Nothing has been rejected.").assertIsDisplayed()
+    }
+
+    @Test
+    fun aLongDonorNameLeavesTheTitleAndTheButtonsTheirRoom() = runDesktopComposeUiTest(width = 600, height = 500) {
+        val donor = "A donor who typed a whole sentence where the name goes, because the form lets them do exactly that"
+        setContent {
+            RequestifyTheme(BrandSeed, dark = true) {
+                RejectedList(listOf(entry().copy(requester = Requester(donor))), onAddAnyway = {}, onDismiss = {})
+            }
+        }
+        val name = onNodeWithText(donor).getBoundsInRoot()
+        assertTrue(name.right - name.left <= RequesterMaxWidth, "the name takes ${name.right - name.left}")
+        val title = onNodeWithText("Echoes").getBoundsInRoot()
+        assertTrue(title.right <= name.left && title.right - title.left > 40.dp, "the title gets ${title.right - title.left}")
+        for (button in listOf("Add anyway", "Dismiss")) {
+            val bounds = onNodeWithContentDescription(button).getBoundsInRoot()
+            assertTrue(bounds.right <= 600.dp && bounds.right - bounds.left >= 40.dp, "$button is at $bounds")
+        }
     }
 
     @Test

@@ -78,7 +78,10 @@ internal val DragHandleSize = 20.dp
 internal val DragHandleSlot = Spacing.s + DragHandleSize + Spacing.s
 internal val RemoveButtonSize = 48.dp
 
-/** The widest a requester's name gets in a queue row; a longer one ends in "…", so the title keeps its room. */
+/**
+ * The widest a requester's name gets in a row of the queue or of Rejected; a longer one ends in "…", so the title
+ * keeps its room.
+ */
 internal val RequesterMaxWidth = 128.dp
 
 /** Corner radii of row [index] of [count] in the connected list; a dragged row lifts out fully rounded. */
