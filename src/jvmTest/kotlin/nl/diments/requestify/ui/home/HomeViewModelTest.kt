@@ -58,6 +58,9 @@ class HomeViewModelTest {
         var searchResult: SpotifyResult<List<Track>> = SpotifyResult.Ok(emptyList())
         var trackFailure: SpotifyResult<Nothing>? = null
 
+        /** Whether what [track] answers can be played in the streamer's country. */
+        var playable = true
+
         override suspend fun searchTracks(query: String, limit: Int): SpotifyResult<List<Track>> {
             searches += query to limit
             return searchResult
@@ -70,7 +73,7 @@ class HomeViewModelTest {
         override suspend fun track(id: String): SpotifyResult<Track> {
             lookups += id
             trackFailure?.let { return it }
-            return SpotifyResult.Ok(Track(id, "spotify:track:$id", "Linked", listOf("Artist"), 180_000, false, null))
+            return SpotifyResult.Ok(Track(id, "spotify:track:$id", "Linked", listOf("Artist"), 180_000, false, null, isPlayable = playable))
         }
 
         override suspend fun isPremium(): SpotifyResult<Boolean?> = SpotifyResult.Ok(true)
@@ -176,6 +179,39 @@ class HomeViewModelTest {
             assertEquals(AddMessage.NoResults, home.vm.state.value.addMessage, link)
         }
         assertEquals(2, home.catalog.lookups.size)
+    }
+
+    @Test
+    fun aLinkToATrackThatCannotBePlayedSaysSoAndOffersNothing() = runTest {
+        val shortLinks = FakeShortLinks()
+        shortLinks.leadsTo("https://spotify.link/abroad", "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT")
+        val home = home(shortLinks = shortLinks)
+        home.catalog.playable = false
+        for (link in listOf("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT", "https://spotify.link/abroad")) {
+            home.vm.onAddInput(link)
+            settle()
+            assertEquals(AddMessage.Unplayable, home.vm.state.value.addMessage, link)
+            assertTrue(home.vm.state.value.results.isEmpty(), link)
+            assertEquals(false, home.vm.onAddSubmit(link), link)
+        }
+    }
+
+    @Test
+    fun aSearchOffersOnlyWhatCanBePlayed() = runTest {
+        val home = home()
+        val unplayable = track("abroad").copy(isPlayable = false)
+        home.catalog.searchResult = SpotifyResult.Ok(listOf(unplayable, track("here")))
+        home.vm.onAddInput("song")
+        settle()
+        assertEquals(listOf("here"), home.vm.state.value.results.map { it.id })
+        assertTrue(home.vm.onAddSubmit("song"))
+        settle()
+        assertEquals(listOf("here"), home.controller.queue.value.items.map { it.track.id })
+
+        home.catalog.searchResult = SpotifyResult.Ok(listOf(unplayable))
+        home.vm.onAddInput("another song")
+        settle()
+        assertEquals(AddMessage.Unplayable, home.vm.state.value.addMessage, "not \"no tracks found\"")
     }
 
     @Test

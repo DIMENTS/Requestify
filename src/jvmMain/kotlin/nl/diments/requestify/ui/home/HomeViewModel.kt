@@ -38,6 +38,9 @@ sealed interface AddMessage {
     data object NoResults : AddMessage
     data class NotATrack(val kind: String) : AddMessage
     data object SpotifyUnavailable : AddMessage
+
+    /** Spotify knows it, but cannot play it in the streamer's country. */
+    data object Unplayable : AddMessage
 }
 
 /**
@@ -275,11 +278,18 @@ class HomeViewModel(
         }
     }
 
-    /** What to show for [input] now that Spotify [found] these tracks, null when it could not answer. */
-    private fun answer(input: String, found: List<Track>?): AddState = when {
-        found == null -> AddState(input, message = AddMessage.SpotifyUnavailable)
-        found.isEmpty() -> AddState(input, message = AddMessage.NoResults)
-        else -> AddState(input, results = found)
+    /**
+     * What to show for [input] now that Spotify [found] these tracks, null when it could not answer. A track it cannot
+     * play is not offered: once at the head of the queue it could hold up every request behind it.
+     */
+    private fun answer(input: String, found: List<Track>?): AddState {
+        val playable = found.orEmpty().filter { it.isPlayable }
+        return when {
+            found == null -> AddState(input, message = AddMessage.SpotifyUnavailable)
+            found.isEmpty() -> AddState(input, message = AddMessage.NoResults)
+            playable.isEmpty() -> AddState(input, message = AddMessage.Unplayable)
+            else -> AddState(input, results = playable)
+        }
     }
 
     private fun <T> SpotifyResult<T>.valueOrNull(): T? = (this as? SpotifyResult.Ok)?.value
