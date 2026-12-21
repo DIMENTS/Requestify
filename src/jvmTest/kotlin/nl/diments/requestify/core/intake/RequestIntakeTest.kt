@@ -739,6 +739,27 @@ class RequestIntakeTest {
     }
 
     @Test
+    fun aRequestItsSourceDidNotGetToIsKeptAtOnceAndQueuedOnce() = runTest {
+        catalog.tracks[idA] = track(idA)
+        val first = parts()
+        first.intake.keepForLater(cheer("p1"))
+        assertEquals(listOf("p1"), first.pending.pending.value.map { it.id }, "at once: the app may be closing")
+        first.pending.awaitSaved() // the exit's flush
+        assertEquals(listOf("p1"), pendingOnDisk())
+        first.job.cancel()
+
+        val second = parts()
+        val settled = settledOf(second)
+        second.intake.start()
+        second.intake.keepForLater(cheer("p1"))
+        pass(60_000)
+        assertEquals(listOf("p1"), second.controller.queue.value.items.map { it.id })
+        assertEquals(listOf("p1"), settled.map { it.first.id })
+        assertEquals(1, catalog.calls.size)
+        assertEquals(emptyList(), pendingOnDisk())
+    }
+
+    @Test
     fun aLookupThatBreaksIsTriedAgain() = runTest {
         catalog.tracks[idA] = track(idA)
         catalog.trackGates[idA] = CompletableDeferred<Unit>().apply { completeExceptionally(IllegalStateException("odd answer")) }
