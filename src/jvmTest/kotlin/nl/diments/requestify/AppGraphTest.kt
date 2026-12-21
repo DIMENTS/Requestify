@@ -16,6 +16,7 @@ import java.io.IOException
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
@@ -34,9 +35,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -47,6 +50,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.ListSerializer
@@ -60,9 +64,12 @@ import nl.diments.requestify.core.donations.DonationStatus
 import nl.diments.requestify.core.settings.DonationSettings
 import nl.diments.requestify.core.settings.DonationSourceKind
 import nl.diments.requestify.core.model.Payment
+import nl.diments.requestify.core.log.LogConnectionState
 import nl.diments.requestify.core.log.LogKind
 import nl.diments.requestify.core.log.LogRecord
+import nl.diments.requestify.core.log.LogService
 import nl.diments.requestify.core.log.LogStep
+import nl.diments.requestify.core.log.LogStore
 import nl.diments.requestify.core.log.LogStreamChange
 import nl.diments.requestify.core.model.ChannelPointsRef
 import nl.diments.requestify.core.model.Request
@@ -453,6 +460,71 @@ class AppGraphTest {
         } finally {
             scope.coroutineContext.job.cancelAndJoin()
         }
+    }
+
+    /**
+     * Runs [block] with a started graph whose app scope is one thread, like the app's UI thread, and quits as the tray
+     * does: that thread is blocked until the graph has stopped. With [forUpdate] as "Nu bijwerken" does: it is not.
+     */
+    private fun quitOnTheUiThread(
+        services: Services,
+        secrets: SecretStore,
+        forUpdate: Boolean = false,
+        block: suspend CoroutineScope.(AppGraph) -> Unit,
+    ) = runBlocking {
+        val ui = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + ui)
+        try {
+            val graph = withContext(ui) {
+                AppGraph(AppPaths(dir), secrets, services.engine, scope, services.connector).also { it.start() }
+            }
+            block(graph)
+            withContext(ui) {
+                if (forUpdate) {
+                    graph.stopGracefully()
+                } else {
+                    quitApp(hideTray = {}, hideWindow = {}, stopGracefully = graph::stopGracefully, markOrderlyEnd = {}, exit = {})
+                }
+            }
+        } finally {
+            scope.coroutineContext.job.cancelAndJoin()
+            ui.close()
+        }
+    }
+
+    /** What the Log's files hold. */
+    private suspend fun savedLog(): List<LogRecord> = coroutineScope {
+        LogStore(AppPaths(dir).logDir, this, clock = System::currentTimeMillis).readAll()
+    }
+
+    /** The Log would say the source was changed, or its connection restored, while the outage goes on. */
+    @Test
+    fun quittingDuringADonationOutageIsNoNews() = assertQuitIsNoNews(forUpdate = false)
+
+    @Test
+    fun updatingDuringADonationOutageIsNoNews() = assertQuitIsNoNews(forUpdate = true)
+
+    private fun assertQuitIsNoNews(forUpdate: Boolean) {
+        val services = Services()
+        services.donoLinkRefuses = true
+        val secrets = donoLinkWithoutTwitch().apply { put(SecretKeys.TWITCH_REFRESH_TOKEN, "t1") }
+        val settingsFile = JsonFileStore(AppPaths(dir).settingsFile, Settings.serializer()) { Settings() }
+        settingsFile.write(
+            settingsFile.read().copy(
+                twitch = TwitchSettings(
+                    account = TwitchAccount("42", "diments", "DIMENTS", "affiliate"),
+                    channelPoints = ChannelPointsSettings(enabled = true, rewardId = "rw-1", managed = true),
+                ),
+            ),
+        )
+        quitOnTheUiThread(services, secrets, forUpdate) { graph ->
+            await("the refused key in the Log") {
+                graph.logbook.rows.value.any { r -> r.records.any { it is LogRecord.ConnectionChanged && it.service == LogService.DonoLink } }
+            }
+            services.rewardUpdatesTakeMs = QUIET_MS // the quit waits for the pause meanwhile
+        }
+        val donoLink = runBlocking { savedLog() }.filterIsInstance<LogRecord.ConnectionChanged>().filter { it.service == LogService.DonoLink }
+        assertEquals(listOf(LogConnectionState.KeyRefused), donoLink.map { it.state })
     }
 
     private fun unreachable() = MockEngine { respondError(HttpStatusCode.ServiceUnavailable) }
@@ -900,6 +972,12 @@ class AppGraphTest {
         /** The bodies of the redemption updates that were sent. */
         val refunds = CopyOnWriteArrayList<String>()
 
+        /** DonoLink refuses the key. */
+        @Volatile var donoLinkRefuses = false
+
+        /** How long Twitch takes to change the reward. */
+        @Volatile var rewardUpdatesTakeMs = 0L
+
         /** What `GET /helix/streams` says. */
         @Volatile var streamLive = true
         private val sentIds = AtomicInteger()
@@ -986,6 +1064,11 @@ class AppGraphTest {
                         json,
                     )
                 }
+                host == "api.twitch.tv" && path == "/helix/channel_points/custom_rewards" && request.method == HttpMethod.Patch -> {
+                    delay(rewardUpdatesTakeMs)
+                    respondError(HttpStatusCode.ServiceUnavailable)
+                }
+                host == "donolink.nl" && donoLinkRefuses -> respondError(HttpStatusCode.Unauthorized)
                 host == "donolink.nl" && path == "/api/v1/me" -> respond(
                     """{"data":{"id":"u1","username":"diments","display_name":"DIMENTS","scopes":["activity:read"],"key":{"prefix":"dl","expires_at":"2026-12-06 12:00:00.000Z"}}}""",
                     HttpStatusCode.OK,

@@ -15,8 +15,8 @@ import nl.diments.requestify.core.settings.SettingsStore
 
 /**
  * Runs exactly the donation source the settings name, for the app's whole life (with or without Twitch). Switching
- * stops the old source before the new one starts. [health] is the running source's health; [DonationHealth]'s default
- * while none runs.
+ * stops the old source before the new one starts. [health] is the chosen source's health; [DonationHealth]'s default
+ * while none is chosen.
  */
 class DonationSources(
     private val settings: SettingsStore,
@@ -46,11 +46,15 @@ class DonationSources(
         }
     }
 
+    /**
+     * The app closes: no source runs any more. [health] stays what it was, so nobody (the Log) takes this for a
+     * connection that came back or for a source the streamer switched off.
+     */
     fun stop() {
         synchronized(lock) {
             follower?.cancel()
             follower = null
-            switchTo(DonationSourceKind.None)
+            stopCurrent()
         }
     }
 
@@ -76,10 +80,7 @@ class DonationSources(
 
     private fun switchTo(kind: DonationSourceKind) {
         synchronized(lock) {
-            healthJob?.cancel()
-            healthJob = null
-            current?.stop()
-            current = null
+            stopCurrent()
             _health.value = DonationHealth()
             if (kind == DonationSourceKind.None) return
             val source = built.getOrPut(kind) { if (kind == DonationSourceKind.DonoLink) donoLink() else streamElements() }
@@ -87,5 +88,13 @@ class DonationSources(
             healthJob = scope.launch(start = CoroutineStart.UNDISPATCHED) { source.health.collect { _health.value = it } }
             source.start()
         }
+    }
+
+    /** Caller holds [lock]. */
+    private fun stopCurrent() {
+        healthJob?.cancel()
+        healthJob = null
+        current?.stop()
+        current = null
     }
 }

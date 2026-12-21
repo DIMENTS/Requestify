@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -86,6 +87,27 @@ class DonationSourcesTest {
         assertEquals(DonationHealth(), sources.health.value)
     }
 
+    /** Reported as no change at all: the Log would say that a connection came back, or that the source was switched off. */
+    @Test
+    fun closingTheAppIsNoChangeOfTheConnection() = runTest {
+        val log = mutableListOf<String>()
+        val settings = settings()
+        settings.choose(DonationSourceKind.DonoLink)
+        val source = Fake(DonationSourceKind.DonoLink, log)
+        val sources = DonationSources(settings, { source }, { error("not chosen") }, backgroundScope)
+        sources.start()
+        runCurrent()
+        val lost = DonationHealth(DonationSourceKind.DonoLink, DonationStatus.Retrying, retryingSinceMs = 5)
+        source.health.value = lost
+        runCurrent()
+
+        val seen = mutableListOf<DonationHealth>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { sources.health.collect { seen += it } }
+        sources.stop()
+        runCurrent()
+        assertEquals("stop DonoLink", log.last())
+        assertEquals(listOf(lost), seen)
+    }
 
     @Test
     fun restartCurrentRestartsTheRunningSource() = runTest {
