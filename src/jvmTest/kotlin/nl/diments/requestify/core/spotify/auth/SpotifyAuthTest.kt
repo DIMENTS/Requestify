@@ -30,6 +30,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import nl.diments.requestify.core.secrets.InMemorySecretStore
 import nl.diments.requestify.core.secrets.SecretKeys
 import nl.diments.requestify.core.secrets.SecretStore
@@ -174,6 +175,29 @@ class SpotifyAuthTest {
         now = 3_600_000L - 59_000L
         assertEquals("a2", a.accessToken()?.value)
         assertEquals("r3", secrets.get(SecretKeys.SPOTIFY_REFRESH_TOKEN))
+    }
+
+    @Test
+    fun aCancelledCallerStillKeepsTheRotatedRefreshToken() = runBlocking {
+        val secrets = InMemorySecretStore().apply { put(SecretKeys.SPOTIFY_REFRESH_TOKEN, "r1") }
+        val sent = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        val refreshedWith = mutableListOf<String?>()
+        val a = auth(secrets) { req ->
+            refreshedWith += form(req)["refresh_token"]
+            sent.complete(Unit)
+            answer.await()
+            ok("a1", "r2")
+        }
+        val search = async(Dispatchers.Default) { a.token() } // Home's add field: the next keystroke cancels it
+        sent.await()
+        search.cancel()
+        answer.complete(Unit) // Spotify has already replaced r1
+        search.join()
+        assertTrue(search.isCancelled)
+        assertEquals("r2", secrets.get(SecretKeys.SPOTIFY_REFRESH_TOKEN))
+        assertEquals(TokenResult.Ok("a1"), withTimeout(5_000) { a.token() }, "and the next call is not held up")
+        assertEquals(listOf<String?>("r1"), refreshedWith)
     }
 
     @Test
