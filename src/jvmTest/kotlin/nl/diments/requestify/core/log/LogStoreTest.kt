@@ -9,7 +9,9 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.exists
+import kotlin.io.path.readBytes
 import kotlin.io.path.readLines
+import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -123,6 +125,39 @@ class LogStoreTest {
         dayFile(today).writeText("$good\n{not json\n$alsoGood\n")
 
         assertEquals(listOf(record(1), record(2)), store().readAll())
+    }
+
+    /** What a power loss or a full disk leaves of a line: cut inside the "é" of its reason, no newline. */
+    private fun cutLine(): ByteArray {
+        val whole = AppJson.instance.encodeToString(LogRecord.serializer(), LogRecord.UpdateFailed("u1", noon, "1.0.0", reason = "Beyoncé"))
+        val bytes = whole.toByteArray()
+        return bytes.copyOf(whole.substringBefore('é').toByteArray().size + 1)
+    }
+
+    @Test
+    fun aLineCutInsideACharacterOnlyLosesThatLine() = runTest {
+        dir.createDirectories()
+        fun line(i: Int) = (AppJson.instance.encodeToString(LogRecord.serializer(), record(i)) + "\n").toByteArray()
+        dayFile(today).writeBytes(line(1) + cutLine() + "\n".toByteArray() + line(2))
+
+        assertEquals(listOf(record(1), record(2)), store().readAll())
+    }
+
+    @Test
+    fun aRecordAfterACutOffLineIsKept() = runTest {
+        dir.createDirectories()
+        val good = (AppJson.instance.encodeToString(LogRecord.serializer(), record(1)) + "\n").toByteArray()
+        for (tail in listOf(cutLine(), ByteArray(40))) { // cut off by a full disk, or the zeros a power loss leaves
+            dayFile(today).writeBytes(good + tail)
+            val store = store()
+            store.append(record(2))
+            store.stop() // writes what waits
+            store.append(record(3))
+            store.stop()
+
+            assertEquals(listOf(record(1), record(2), record(3)), store.readAll())
+            assertEquals(4, dayFile(today).readBytes().count { it == '\n'.code.toByte() }, "no blank line after whole ones")
+        }
     }
 
     /** A newer version's line (a service this one does not know): left out, the rest read, nothing moved aside. */
