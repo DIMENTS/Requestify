@@ -338,12 +338,17 @@ class PlaybackController(
         loop = null
     }
 
-    /** Adds [request] unless a request with its id is already queued, handed over or playing. */
+    /**
+     * Adds [request] unless a request with its id is already queued, handed over or playing. One that is queued keeps
+     * its place, and is past the rules from now on when [request] is.
+     */
     fun enqueue(request: Request) {
         change {
             if (!isKnown(request.id)) {
                 _queue.value = _queue.value.add(request, paidPriority())
                 askToLookAgain()
+            } else if (request.rulesWaived) {
+                _queue.value = _queue.value.waiveRules(request.id)
             }
         }
     }

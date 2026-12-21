@@ -1026,6 +1026,23 @@ class RequestIntakeTest {
     }
 
     @Test
+    fun aRequestAddedAnywayWhileQueuedStaysAtTheNextBlock() = runTest {
+        val (p, answers) = partsWhileHandingOver(paidRequest("paid"), SpotifyResult.Failed("no"))
+        repeat(5) { p.player.addToQueueResults += SpotifyResult.Failed("no") }
+        p.controller.enqueue(paidRequest("other", artistId = "worse"))
+        p.intake.blockArtist("bad", "Bad", null)
+        p.intake.addAnyway("paid")
+        answers.complete(Unit)
+        pass(250)
+        assertEquals(listOf("paid", "other"), p.controller.queue.value.items.map { it.id }, "keeps its place")
+
+        p.intake.blockArtist("worse", "Worse", null)
+        assertEquals(listOf("paid"), p.controller.queue.value.items.map { it.id }, "the streamer let it in")
+        assertEquals(listOf("other"), p.rejected.entries.value.map { it.id })
+        p.controller.stop()
+    }
+
+    @Test
     fun blockingARequestJustAddedAnywayKeepsItsEntry() = runTest {
         val p = partsWithARejectedCheer()
         breakWrites("queue.json")

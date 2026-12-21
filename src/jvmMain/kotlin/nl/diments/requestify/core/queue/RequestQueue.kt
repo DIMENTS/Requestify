@@ -26,6 +26,9 @@ data class RequestQueue(val items: List<Request> = emptyList()) {
     fun remove(id: String): RequestQueue =
         if (items.none { it.id == id }) this else RequestQueue(items.filterNot { it.id == id })
 
+    /** The request with [id] counts as "added anyway" from now on, where it is. */
+    fun waiveRules(id: String): RequestQueue = RequestQueue(items.map { if (it.id == id) it.copy(rulesWaived = true) else it })
+
     fun move(id: String, toIndex: Int): RequestQueue {
         val item = items.firstOrNull { it.id == id } ?: return this
         val rest = items.filterNot { it.id == id }

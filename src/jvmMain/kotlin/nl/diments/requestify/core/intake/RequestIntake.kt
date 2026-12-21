@@ -338,8 +338,8 @@ class RequestIntake(
 
     /**
      * "Add anyway": queues the rejected request past the rules, and takes it off the list once the queue is saved, so
-     * it is always in one of the two files. A block still waiting to take it out of the queue leaves it alone. Asked
-     * again before the entry is gone, it does nothing.
+     * it is always in one of the two files. A block still waiting to take it out of the queue leaves it alone, and so do
+     * later ones. Asked again before the entry is gone, it does nothing.
      */
     fun addAnyway(entryId: String) {
         val entry = rejected.entries.value.firstOrNull { it.id == entryId } ?: return

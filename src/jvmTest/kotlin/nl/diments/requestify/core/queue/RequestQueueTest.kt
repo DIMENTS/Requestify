@@ -47,6 +47,11 @@ class RequestQueueTest {
         assertEquals(listOf("p2", "p1"), RequestQueue(listOf(later[1])).add(waited.copy(rulesWaived = true), true).ids(), "added anyway: from now")
     }
 
+    @Test fun waivingTheRulesKeepsThePlace() {
+        val q = RequestQueue(listOf(req("a"), req("b"), req("c")))
+        assertEquals(RequestQueue(listOf(req("a"), req("b").copy(rulesWaived = true), req("c"))), q.waiveRules("b"))
+    }
+
     @Test fun moveClampsIndex() = assertEquals(
         listOf("b", "a"),
         RequestQueue(listOf(req("a"), req("b"))).move("a", 99).ids(),
