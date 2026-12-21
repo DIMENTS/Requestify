@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -88,6 +89,8 @@ class AppScaffoldTest {
         )
         setContent { AppScaffold(installed) }
         onNodeWithTag(SETTINGS_UPDATE_DOT_TAG, useUnmergedTree = true).assertIsDisplayed()
+        // A screen reader says the description instead of the label, so it names the screen too.
+        onNode(hasText("Settings") and hasClickAction()).assertContentDescriptionEquals("Settings, update ready")
     }
 
     @Test

@@ -45,6 +45,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.mutableIntStateOf
 import nl.diments.requestify.ui.home.WideLayoutMinWidth
 import coil3.compose.LocalPlatformContext
@@ -64,6 +66,7 @@ import nl.diments.requestify.resources.nav_connections
 import nl.diments.requestify.resources.nav_home
 import nl.diments.requestify.resources.nav_rules
 import nl.diments.requestify.resources.nav_settings
+import nl.diments.requestify.resources.nav_settings_update_ready
 import nl.diments.requestify.resources.save_problem
 import nl.diments.requestify.resources.settings_load_failed
 import nl.diments.requestify.ui.common.AppIcons
@@ -310,8 +313,13 @@ private fun AppRail(selected: Destination, onSelect: (Destination) -> Unit, onAd
                     BadgedBox(
                         badge = {
                             if (destination == Destination.Settings && settingsDot) {
+                                // A screen reader says this instead of the item's label, so it names the screen too.
+                                val updateReady = stringResource(Res.string.nav_settings_update_ready)
                                 // Good news, not a problem: the theme's primary colour, not the error red.
-                                Badge(Modifier.testTag(SETTINGS_UPDATE_DOT_TAG), containerColor = MaterialTheme.colorScheme.primary)
+                                Badge(
+                                    Modifier.testTag(SETTINGS_UPDATE_DOT_TAG).semantics { contentDescription = updateReady },
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                )
                             }
                         },
                     ) {

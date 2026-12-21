@@ -72,6 +72,7 @@
     <string name="nav_home">Home</string>
     <string name="nav_connections">Koppelingen</string>
     <string name="nav_settings">Instellingen</string>
+    <string name="nav_settings_update_ready">Instellingen, update klaar</string>
 
     <!-- Connections: Spotify setup -->
     <string name="connections_intro">Koppel Requestify aan Spotify en Twitch. Dat hoef je maar één keer te doen.</string>
