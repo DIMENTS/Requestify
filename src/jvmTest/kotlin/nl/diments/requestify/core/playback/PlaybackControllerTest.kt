@@ -302,33 +302,53 @@ class PlaybackControllerTest {
     /** The streamer queued so many songs in Spotify that it lists only the first 20 of them, and not R1 behind them. */
     private fun ownSongs(from: Int) = (from until from + 20).map { "own-$it" }
 
-    /** R1 is handed over behind [ownSongs], and polls have seen that Spotify does not list it. */
+    /** Spotify plays own song [song], near its end (the next request would go), and lists the ones after it. */
+    private fun TestScope.ownSongPlays(player: FakeSpotifyPlayer, song: Int, listed: List<String> = ownSongs(from = song + 1)) {
+        player.lists(listed)
+        player.plays(track("own-$song"), progressMs = 190_000)
+        advance(5_000)
+    }
+
+    /**
+     * R1 is handed over behind [ownSongs]. After a song it went again, as Spotify may have dropped it, and Spotify does
+     * not list that one either. Own song 1 plays.
+     */
     private fun TestScope.startWithR1BehindOwnSongs(player: FakeSpotifyPlayer): PlaybackController {
         player.lists(ownSongs(from = 1))
-        return startWithR1HandedOver(player).also { advance(5_000) }
+        val controller = startWithR1HandedOver(player)
+        advance(5_000)
+        ownSongPlays(player, 1)
+        assertEquals(2, player.callsTo("addToQueue").size)
+        assertEquals(r1, controller.handedOver.value)
+        return controller
     }
 
     @Test
-    fun aRequestBehindMoreSongsThanSpotifyListsIsAddedOnce() = runTest {
+    fun aRequestBehindMoreSongsThanSpotifyListsWaitsThereWithoutBeingAddedEverySong() = runTest {
         val player = fakePlayer()
         val controller = startWithR1BehindOwnSongs(player)
         val reads = player.callsTo("userQueue").size
-        for (song in 1..5) {
-            player.lists(ownSongs(from = song + 1))
-            player.plays(track("own-$song"), progressMs = 190_000) // near its end: the next request would go
-            advance(3_000)
+        for (song in 2..40) {
+            ownSongPlays(player, song)
             assertEquals(r1, controller.handedOver.value, "during song $song")
         }
-        assertEquals(5, player.callsTo("userQueue").size - reads, "read once a song, as always")
-        player.lists(ownSongs(from = 7).dropLast(1) + r1.track.id)
-        player.plays(track("own-6"))
-        advance(3_000)
+        assertEquals(39, player.callsTo("userQueue").size - reads, "read once a song, as always")
+        ownSongPlays(player, 41, listed = ownSongs(from = 42).dropLast(1) + r1.track.id)
         player.lists(emptyList())
         player.plays(r1.track)
         advance(3_000)
         assertEquals(r1, controller.nowPlaying.value?.request)
-        assertEquals(1, player.callsTo("addToQueue").size)
+        assertEquals(2, player.callsTo("addToQueue").size)
         assertTrue(controller.queue.value.items.isEmpty())
+    }
+
+    @Test
+    fun aLongQueueWithAnEpisodeInItIsStillALongQueue() = runTest {
+        val player = fakePlayer()
+        val controller = startWithR1BehindOwnSongs(player)
+        for (song in 2..5) ownSongPlays(player, song, listed = ownSongs(from = song + 1).dropLast(1)) // it lists songs only
+        assertEquals(r1, controller.handedOver.value)
+        assertEquals(2, player.callsTo("addToQueue").size)
     }
 
     @Test
@@ -336,26 +356,75 @@ class PlaybackControllerTest {
         val player = fakePlayer()
         val controller = startWithR1BehindOwnSongs(player)
         player.lists((1..20).map { "playlist-$it" }) // the streamer cleared Spotify's queue
-        player.plays(track("own-1"))
+        player.plays(track("own-2"))
         advance(3_000)
         assertEquals(r1, controller.queue.value.head)
         assertNull(controller.handedOver.value)
     }
 
     @Test
-    fun aRequestThatNeverComesIntoSightReturnsToHeadAfterAWhile() = runTest {
+    fun aQueueClearedAWhileBeforeTheSongEndsStillReturnsTheRequestToHead() = runTest {
         val player = fakePlayer()
         val controller = startWithR1BehindOwnSongs(player)
-        for (song in 1..10) {
-            player.lists(ownSongs(from = song + 1))
-            player.plays(track("own-$song"))
-            advance(3_000)
-            assertEquals(r1, controller.handedOver.value, "during song $song")
-        }
-        player.lists(ownSongs(from = 12))
-        player.plays(track("own-11"))
+        player.plays(track("own-2"))
+        player.lists(ownSongs(from = 3))
+        advance(3_000)
+        player.lists((1..20).map { "playlist-$it" }) // cleared halfway a song
+        advance(30_000) // and read again before the next one
+        assertEquals(r1, controller.handedOver.value)
+        player.lists((2..21).map { "playlist-$it" })
+        player.plays(track("playlist-1"))
         advance(3_000)
         assertEquals(r1, controller.queue.value.head)
+    }
+
+    @Test
+    fun skippingToARequestBehindALongQueueAddsItTwiceAtMost() = runTest {
+        val player = fakePlayer()
+        player.lists(ownSongs(from = 1))
+        val controller = startAt60s(player)
+        controller.enqueue(r1)
+        runCurrent()
+        for (song in 1..5) {
+            controller.skip()
+            player.lists(ownSongs(from = song + 1))
+            player.plays(track("own-$song"))
+            advance(1_000)
+        }
+        assertEquals(2, player.callsTo("addToQueue").size)
+        assertEquals(5, player.callsTo("skipNext").size)
+        assertEquals(r1, controller.handedOver.value)
+    }
+
+    @Test
+    fun aHandedOverRequestThatSpotifyDoesNotListCanBeRemoved() = runTest {
+        val player = fakePlayer()
+        val controller = startWithR1BehindOwnSongs(player)
+        val r2 = request("r2")
+        controller.enqueue(r2)
+        runCurrent()
+        val events = mutableListOf<RequestEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { controller.events.collect { events += it } }
+        assertTrue(controller.handedOverOutOfSight.value)
+
+        controller.remove(r1.id)
+        runCurrent()
+        assertEquals<RequestEvent>(RequestEvent.Removed(r1, RemoveReason.Streamer), events.first())
+        assertEquals(r2, controller.handedOver.value, "the next one goes at once")
+        assertFalse(controller.handedOverOutOfSight.value)
+        assertEquals(r2, store().load().handedOver)
+        assertTrue(controller.queue.value.items.isEmpty())
+    }
+
+    @Test
+    fun aHandedOverRequestThatCameIntoSightStays() = runTest {
+        val player = fakePlayer()
+        val controller = startWithR1BehindOwnSongs(player)
+        ownSongPlays(player, 2, listed = ownSongs(from = 3).dropLast(1) + r1.track.id)
+        assertFalse(controller.handedOverOutOfSight.value)
+        controller.remove(r1.id)
+        runCurrent()
+        assertEquals(r1, controller.handedOver.value, "it plays for sure")
     }
 
     @Test

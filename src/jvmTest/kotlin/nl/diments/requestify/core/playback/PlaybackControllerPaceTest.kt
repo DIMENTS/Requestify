@@ -84,36 +84,109 @@ class PlaybackControllerPaceTest {
 
     private fun FakeSpotifyPlayer.pollTimes() = callsTo("currentlyPlaying").map { it.atMs }
 
-    /** A Spotify that really plays: each song for as long as it lasts, then what was queued, or else its own music. */
-    private class PlayingSpotify(val calls: FakeSpotifyPlayer, private val now: () -> Long) : SpotifyPlayer by calls {
+    /**
+     * A Spotify that really plays: each song for as long as it lasts, then what was queued, or else its own music. It
+     * lists the first 20 of those. [ahead]: how many songs the streamer queued before the first request.
+     */
+    private class PlayingSpotify(val calls: FakeSpotifyPlayer, ahead: Int = 0, private val now: () -> Long) : SpotifyPlayer by calls {
         private var own = 0
         private var song = ownSong()
         private var startedAt = 0L
-        private val queued = ArrayDeque<String>()
+        private val queued = ArrayDeque((1..ahead).map { "queued-$it" })
 
         /** When each song really started. */
         val starts = linkedMapOf(song.id to 0L)
 
+        /** Every song that played, in order, also one that played again. */
+        val played = mutableListOf(song.id)
+
         private fun ownSong() = Track("own-${own}", "spotify:track:own-${own++}", "Own", listOf("Artist"), 200_000, false, null)
+
+        private fun queuedSong(id: String) = Track(id, "spotify:track:$id", "Song", listOf("Artist"), 200_000, false, null)
 
         /** The quota for adding to the queue is used up until then. */
         var queueHeldUntil = 0L
 
+        /** Says yes to this many songs that it then forgets. */
+        var forgets = 0
+
         override suspend fun addToQueue(trackUri: String): SpotifyResult<Unit> {
             if (now() < queueHeldUntil) return SpotifyResult.RateLimited(queueHeldUntil - now(), quota = true, detail = "quota")
-            queued += trackUri.removePrefix("spotify:track:")
+            playOn()
+            if (forgets > 0) forgets-- else queued += trackUri.removePrefix("spotify:track:")
             return calls.addToQueue(trackUri)
         }
 
         override suspend fun currentlyPlaying(): SpotifyResult<CurrentlyPlaying?> {
-            while (now() - startedAt >= song.durationMs) {
-                startedAt += song.durationMs
-                song = queued.removeFirstOrNull()?.let { Track(it, "spotify:track:$it", "Song", listOf("Artist"), 200_000, false, null) } ?: ownSong()
-                starts[song.id] = startedAt
-            }
+            playOn()
             calls.plays(song, progressMs = now() - startedAt)
             return calls.currentlyPlaying()
         }
+
+        override suspend fun userQueue(): SpotifyResult<List<Track>> {
+            playOn()
+            calls.queueTracks = SpotifyResult.Ok((queued + (own until own + 20).map { "own-$it" }).take(20).map(::queuedSong))
+            return calls.userQueue()
+        }
+
+        override suspend fun userQueueTrackIds(): SpotifyResult<List<String>> {
+            playOn()
+            calls.userQueueResult = SpotifyResult.Ok((queued + (own until own + 20).map { "own-$it" }).take(20))
+            return calls.userQueueTrackIds()
+        }
+
+        private fun playOn() {
+            while (now() - startedAt >= song.durationMs) {
+                startedAt += song.durationMs
+                song = queued.removeFirstOrNull()?.let(::queuedSong) ?: ownSong()
+                starts[song.id] = startedAt
+                played += song.id
+            }
+        }
+    }
+
+    @Test
+    fun aRequestThatSpotifyForgotPlaysOneSongLater() = runTest {
+        val spotify = PlayingSpotify(fakePlayer()) { testScheduler.currentTime }
+        spotify.forgets = 1
+        val controller = started(spotify)
+        controller.enqueue(request("r1"))
+        controller.enqueue(request("r2"))
+        advance(1_000_000)
+        assertEquals(listOf("own-0", "own-1", "t-r1", "t-r2"), spotify.played.take(4))
+    }
+
+    @Test
+    fun aRequestBehind60SongsOfTheStreamersOwnIsAddedTwiceAtMost() = runTest {
+        val spotify = PlayingSpotify(fakePlayer(), ahead = 60) { testScheduler.currentTime }
+        val controller = started(spotify)
+        controller.enqueue(request("r1"))
+        controller.enqueue(request("r2"))
+        advance(60 * 200_000L)
+        assertEquals(listOf("spotify:track:t-r1", "spotify:track:t-r1"), spotify.calls.callsTo("addToQueue").map { it.arg })
+        assertEquals(request("r1"), controller.handedOver.value)
+
+        advance(4 * 200_000L)
+        assertEquals(listOf("t-r1", "t-r1", "t-r2"), spotify.played.drop(61).take(3))
+        assertEquals(listOf(request("r2"), request("r1")), controller.history.value.map { it.request })
+    }
+
+    @Test
+    fun aRequestThatSpotifyKeepsForgettingCanBeRemovedAndTheNextOnePlays() = runTest {
+        val spotify = PlayingSpotify(fakePlayer()) { testScheduler.currentTime }
+        spotify.forgets = Int.MAX_VALUE
+        val controller = started(spotify)
+        controller.enqueue(request("r1"))
+        controller.enqueue(request("r2"))
+        advance(600_000)
+        assertEquals(true, controller.handedOverOutOfSight.value)
+
+        controller.remove("r1")
+        spotify.forgets = 0
+        advance(250_000)
+        assertEquals(request("r2"), controller.nowPlaying.value?.request)
+        assertEquals("t-r2", spotify.played.last())
+        assertEquals(false, controller.handedOverOutOfSight.value)
     }
 
     @Test

@@ -70,6 +70,9 @@ sealed interface RequestEvent {
     /** [request] left the queue without playing. Handing a request over to Spotify does not remove it. */
     data class Removed(val request: Request, val why: RemoveReason) : RequestEvent
 
-    /** [request] was handed to Spotify's queue: it can no longer be pulled back, and plays next. */
+    /**
+     * [request] was handed to Spotify's queue: it can no longer be pulled back, and plays next. It comes again when the
+     * request had to go once more, as Spotify did not have it.
+     */
     data class HandedOver(val request: Request) : RequestEvent
 }

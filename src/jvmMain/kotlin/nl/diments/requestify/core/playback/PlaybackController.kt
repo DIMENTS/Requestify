@@ -138,6 +138,7 @@ class PlaybackController(
     private val _persistError = MutableStateFlow<String?>(null)
     private val _loadError = MutableStateFlow<String?>(null)
     private val _handedOver = MutableStateFlow<Request?>(null)
+    private val _handedOverOutOfSight = MutableStateFlow(false)
     private val _upcoming = MutableStateFlow<List<Track>>(emptyList())
 
     /** The last played song and Spotify's recently played one. Guarded by [stateMutex]. */
@@ -166,6 +167,12 @@ class PlaybackController(
 
     /** The request in Spotify's queue that has not started yet: it is in neither [queue] nor [nowPlaying]. */
     val handedOver: StateFlow<Request?> = _handedOver.asStateFlow()
+
+    /**
+     * Spotify does not list [handedOver]: it is behind more songs than Spotify lists, or Spotify dropped it. That can last,
+     * and nothing else is handed over meanwhile, so only then [remove] takes it out.
+     */
+    val handedOverOutOfSight: StateFlow<Boolean> = _handedOverOutOfSight.asStateFlow()
 
     /**
      * What Spotify itself plays after [handedOver] (which is left out), each track once, at most [UPCOMING_LIMIT].
@@ -208,7 +215,8 @@ class PlaybackController(
     private val stateMutex = Mutex()
 
     // Guarded by [stateMutex], like every write to the state flows above. Only holders of [spotifyMutex]
-    // change [handedOver], [playing] and [lastItemId] (after the first load), so they stay put during a sequence.
+    // change [handedOver], [playing] and [lastItemId] (after the first load), so they stay put during a sequence;
+    // but a [remove] can clear a [handedOver] that is out of sight at any moment.
     private var loaded = false
     private var playing: Request? = null
     private var lastSaved: PersistedPlayback? = null
@@ -380,17 +388,24 @@ class PlaybackController(
     }
 
     /**
-     * Takes the request with [id] out of the queue; one handed over or playing stays. [RequestEvent.Removed] tells
-     * [why]. While it is being handed over ([handingOver]) the removal waits for Spotify's answer: when Spotify took
-     * it, it stays handed over and nothing is removed.
+     * Takes the request with [id] out of the queue; one playing stays, and one handed over too unless Spotify does not
+     * list it ([handedOverOutOfSight]): then the next request can go, though Spotify may still play this one some day.
+     * [RequestEvent.Removed] tells [why]. While it is being handed over ([handingOver]) the removal waits for Spotify's
+     * answer: when Spotify took it, it stays handed over and nothing is removed.
      */
     fun remove(id: String, why: RemoveReason = RemoveReason.Streamer) {
         change {
             val sending = handingOver
-            if (sending != null && sending.request.id == id) {
-                if (sending.removal == null) sending.removal = why // the first removal asked for counts
-            } else {
-                removeQueued(id, why)
+            val sent = _handedOver.value
+            when {
+                sending != null && sending.request.id == id -> {
+                    if (sending.removal == null) sending.removal = why // the first removal asked for counts
+                }
+                sent != null && sent.id == id && _handedOverOutOfSight.value -> {
+                    clearHandedOver()
+                    unsentEvents += RequestEvent.Removed(sent, why)
+                }
+                else -> removeQueued(id, why)
             }
         }
     }
@@ -859,7 +874,10 @@ class PlaybackController(
     private fun showUpcoming(tracks: List<Track>) {
         val sent = _handedOver.value
         _upcoming.value = upcomingBook.from(tracks, sent)
-        if (sent != null && queueEnd.listed(tracks.map { it.id }, sent.track.id)) upcomingBook.markStale()
+        if (sent != null) {
+            if (queueEnd.listed(tracks.map { it.id }, sent.track.id)) upcomingBook.markStale()
+            _handedOverOutOfSight.value = queueEnd.outOfSight
+        }
     }
 
     /**
@@ -943,7 +961,9 @@ class PlaybackController(
                 unsentEvents += RequestEvent.Started(sent)
                 addToHistory(sent) // after the playing one, which ended before it started
                 clearHandedOver()
-            } else if (!queueEnd.stillHas(sent.track.id, spotifyQueue)) {
+            } else if (queueEnd.stillHas(sent.track.id, spotifyQueue)) {
+                _handedOverOutOfSight.value = queueEnd.outOfSight
+            } else {
                 _queue.value = _queue.value.addFirst(sent)
                 clearHandedOver()
             }
@@ -972,6 +992,7 @@ class PlaybackController(
     /** Caller holds [stateMutex]. */
     private fun clearHandedOver() {
         _handedOver.value = null
+        _handedOverOutOfSight.value = false
         handedOverAt = null
     }
 
@@ -1020,7 +1041,7 @@ class PlaybackController(
     private fun markHandedOver(request: Request) {
         _handedOver.value = request
         handedOverAt = clock()
-        queueEnd.handedOver()
+        queueEnd.handedOver(request.id)
         _queue.value = _queue.value.remove(request.id)
         unsentEvents += RequestEvent.HandedOver(request)
     }
