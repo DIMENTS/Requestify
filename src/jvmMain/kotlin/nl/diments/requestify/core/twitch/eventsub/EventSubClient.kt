@@ -92,8 +92,11 @@ sealed interface EventSubState {
     /** Subscribed: events arrive. */
     data object Connected : EventSubState
 
-    /** Without a working connection since [sinceEpochMs]; reconnecting. */
-    data class Disconnected(val sinceEpochMs: Long) : EventSubState
+    /**
+     * Without a working connection; reconnecting. Nothing was heard from Twitch since [sinceEpochMs]. That showed at
+     * [noticedAtEpochMs], which can be later: a connection that dies without a word is noticed by its silence.
+     */
+    data class Disconnected(val sinceEpochMs: Long, val noticedAtEpochMs: Long = sinceEpochMs) : EventSubState
 
     /** Twitch refused the login; nothing happens until [EventSubClient.start] is called again. */
     data object LoginNeeded : EventSubState
@@ -193,7 +196,7 @@ class EventSubClient(
 
     private suspend fun keepConnected(gen: Long, rewardChanges: ReceiveChannel<Unit>) {
         var backoffMs = FIRST_BACKOFF_MS
-        var downSince: Long? = null
+        var lost: EventSubState.Disconnected? = null // stays the same until there is a session again
 
         suspend fun backOff() {
             delay(backoffMs)
@@ -207,17 +210,15 @@ class EventSubClient(
             }
             val opened = open(url)
             if (opened == null) {
-                val since = downSince ?: clock()
-                downSince = since
-                setState(gen, EventSubState.Disconnected(since))
+                setState(gen, lost ?: EventSubState.Disconnected(clock()).also { lost = it })
                 backOff()
                 continue
             }
             when (val end = Session(gen, opened, rewardChanges).run()) {
                 is SessionEnd.Dropped -> {
-                    val since = if (end.wasConnected) clock() else downSince ?: clock()
-                    downSince = since
-                    setState(gen, EventSubState.Disconnected(since))
+                    val now = clock()
+                    if (end.wasConnected) lost = EventSubState.Disconnected(end.lastHeardMs, noticedAtEpochMs = now)
+                    setState(gen, lost ?: EventSubState.Disconnected(now).also { lost = it })
                     // Only a session that lasted resets the backoff and reconnects at once. One that drops right
                     // after its welcome (a Twitch incident, a middlebox, flapping Wi-Fi) counts as a failed connect:
                     // reconnecting at once would loop at network speed, subscribing and re-syncing every time.
@@ -284,6 +285,9 @@ class EventSubClient(
         private var move: Move? = null
         private var revocationReported = false
 
+        /** When Twitch last sent anything, its welcomes and keepalives included. */
+        private var lastHeardMs = first.welcomedAtMs
+
         /** The id to subscribe on; read by the subscriber while the session loop moves sockets. */
         @Volatile
         private var sessionId = first.sessionId
@@ -307,18 +311,21 @@ class EventSubClient(
         private suspend fun readUntilEnd(scope: CoroutineScope): SessionEnd {
             while (true) {
                 when (val step = withTimeoutOrNull(current.watchMs) { next() }) {
-                    null -> return SessionEnd.Dropped(connected.get()) // silent for too long
+                    null -> return dropped() // silent for too long
                     is Step.End -> return step.end
-                    is Step.Message -> handle(step.text)?.let { reconnectUrl ->
-                        if (move == null) move = scope.startMove(reconnectUrl)
+                    is Step.Message -> {
+                        lastHeardMs = clock()
+                        val reconnectUrl = handle(step.text)
+                        if (reconnectUrl != null && move == null) move = scope.startMove(reconnectUrl)
                     }
                     Step.Closed -> if (move != null) {
                         currentOpen = false // Twitch let go of the old socket; the move can still work out
                     } else {
-                        return SessionEnd.Dropped(connected.get())
+                        return dropped()
                     }
                     is Step.Moved -> {
-                        val next = step.opened ?: return SessionEnd.Dropped(connected.get())
+                        val next = step.opened ?: return dropped()
+                        lastHeardMs = maxOf(lastHeardMs, next.welcomedAtMs)
                         val old = current.socket
                         if (currentOpen) drain(old)
                         current = next
@@ -330,6 +337,8 @@ class EventSubClient(
                 }
             }
         }
+
+        private fun dropped() = SessionEnd.Dropped(connected.get(), lastHeardMs)
 
         private suspend fun next(): Step = select {
             ended.onAwait { Step.End(it) }
@@ -477,7 +486,7 @@ class EventSubClient(
     private class Subscription(val type: String, val condition: Map<String, String>)
 
     private sealed interface SessionEnd {
-        data class Dropped(val wasConnected: Boolean) : SessionEnd
+        data class Dropped(val wasConnected: Boolean, val lastHeardMs: Long) : SessionEnd
 
         data object LoginNeeded : SessionEnd
 

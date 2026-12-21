@@ -216,6 +216,26 @@ class TwitchSessionTest {
         assertFalse(h.session.health.value.disconnected)
     }
 
+    /** Its silence began longer ago, but reconnecting only began now: that is usually done at once. */
+    @Test
+    fun aConnectionFoundDeadGetsTheWholeGrace() = runTest {
+        val h = Harness(this)
+        h.session.start()
+        runCurrent()
+        assertEquals(EventSubState.Connected, h.eventSub.state.value)
+        h.connector.down = true
+        advanceTimeBy(35.seconds) // the 30 s keepalive and its margin
+        runCurrent()
+        assertIs<EventSubState.Disconnected>(h.eventSub.state.value)
+
+        advanceTimeBy(29.seconds)
+        runCurrent()
+        assertFalse(h.session.health.value.disconnected, "still within the grace")
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        assertTrue(h.session.health.value.disconnected)
+    }
+
     @Test
     fun aFirstConnectionThatDoesNotGetReadyShowsAfter30s() = runTest {
         val h = Harness(this)

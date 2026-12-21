@@ -107,7 +107,7 @@ class TwitchSession(
                 eventSub.state.collectLatest { state ->
                     when (state) {
                         is EventSubState.Disconnected -> {
-                            val wait = state.sinceEpochMs + DISCONNECT_GRACE_MS - clock()
+                            val wait = state.noticedAtEpochMs + DISCONNECT_GRACE_MS - clock()
                             if (wait > 0) delay(wait)
                             disconnectedForLong.value = true
                         }
