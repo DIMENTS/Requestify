@@ -1,11 +1,15 @@
 package nl.diments.requestify.ui.home
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import java.util.Locale
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -104,6 +108,19 @@ class RejectedListTest {
     fun emptyStateSaysNothingWasRejected() = runComposeUiTest {
         setContent { RequestifyTheme(BrandSeed, dark = true) { RejectedList(emptyList(), {}, {}) } }
         onNodeWithText("Nothing has been rejected.").assertIsDisplayed()
+    }
+
+    @Test
+    fun aNewRejectionShowsAtTheTopOfAFullList() = runDesktopComposeUiTest(width = 800, height = 500) {
+        fun numbered(n: Int) = entry(id = "e$n", request = bitsRequest.copy(id = "e$n", track = echoes.copy(id = "t$n", name = "Song $n")))
+        val entries = (20 downTo 1).map(::numbered)
+        var shown by mutableStateOf(entries)
+        setContent { RequestifyTheme(BrandSeed, dark = true) { RejectedList(shown, onAddAnyway = {}, onDismiss = {}) } }
+        waitForIdle()
+
+        shown = listOf(numbered(21)) + entries
+        waitForIdle()
+        onNodeWithText("Song 21").assertIsDisplayed()
     }
 
     @Test

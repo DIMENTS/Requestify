@@ -62,6 +62,7 @@ import nl.diments.requestify.resources.home_queue_total
 import nl.diments.requestify.resources.queue_no_requests_yet
 import nl.diments.requestify.resources.queue_then_in_spotify
 import nl.diments.requestify.ui.common.AppIcons
+import nl.diments.requestify.ui.common.KeepTopInView
 import nl.diments.requestify.ui.common.ProblemBanner
 import nl.diments.requestify.ui.common.formatDuration
 import nl.diments.requestify.ui.theme.Spacing
@@ -266,6 +267,12 @@ private fun QueueList(
         return
     }
     val motion = MaterialTheme.motionScheme
+    val firstKey = when {
+        handedOver != null -> HANDED_OVER_KEY
+        shown.isEmpty() -> NO_REQUESTS_KEY
+        else -> shown.first().id
+    }
+    KeepTopInView(listState, firstKey, enabled = draggingId == null) // a dragged row scrolls the list itself
     val connectedRows = shown.size + upcoming.size
     val upcomingKeys = remember(upcoming) { upcomingKeys(upcoming) }
     LazyColumn(
@@ -411,12 +418,15 @@ private fun PlayedList(history: List<PlayedEntry>, modifier: Modifier = Modifier
         return
     }
     val motion = MaterialTheme.motionScheme
+    val listState = rememberLazyListState()
+    KeepTopInView(listState, playedKey(history.first()))
     LazyColumn(
+        state = listState,
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(RowGap),
         contentPadding = PaddingValues(bottom = Spacing.l),
     ) {
-        itemsIndexed(history, key = { _, entry -> "${entry.request.id}@${entry.playedAtEpochMs}" }) { index, entry ->
+        itemsIndexed(history, key = { _, entry -> playedKey(entry) }) { index, entry ->
             Surface(
                 modifier = Modifier.animateItem(motion.defaultEffectsSpec(), motion.defaultSpatialSpec(), motion.fastEffectsSpec()),
                 shape = connectedShape(index, history.size, dragging = false),
@@ -427,6 +437,8 @@ private fun PlayedList(history: List<PlayedEntry>, modifier: Modifier = Modifier
         }
     }
 }
+
+private fun playedKey(entry: PlayedEntry) = "${entry.request.id}@${entry.playedAtEpochMs}"
 
 @Composable
 internal fun EmptyState(text: String, modifier: Modifier = Modifier) {

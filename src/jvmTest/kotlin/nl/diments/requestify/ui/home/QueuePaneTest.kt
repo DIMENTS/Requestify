@@ -10,6 +10,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import java.util.Locale
@@ -31,6 +33,7 @@ import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.playback.SpotifyHealth
+import nl.diments.requestify.core.queue.PlayedEntry
 import nl.diments.requestify.ui.theme.BrandSeed
 import nl.diments.requestify.ui.theme.RequestifyTheme
 
@@ -43,6 +46,9 @@ class QueuePaneTest {
 
     private val blindingLights = Track("t1", "spotify:track:t1", "Blinding Lights", listOf("The Weeknd"), 200_000, false, null)
     private val r1 = Request("r1", blindingLights, Requester("kaasboer"), RequestSource.DONOLINK, Payment.Money(500, "EUR"), createdAtEpochMs = 1L)
+
+    /** [r1] with an id that no [chatRequest] has. */
+    private val paid = r1.copy(id = "paid")
 
     private fun stateWith(queue: List<Request>, upcoming: List<Track> = emptyList()) = HomeUiState(
         queue = queue,
@@ -341,6 +347,53 @@ class QueuePaneTest {
         drag(handle, Offset(handle.x, below))
 
         assertEquals(listOf("r1" to 1), moves, "the last place among the requests, never past them")
+    }
+
+    @Test
+    fun aRequestThatGoesFirstShowsAtTheTopOfAFullList() = runDesktopComposeUiTest(width = 800, height = 500) {
+        val upcoming = spotifyTracks(15) // more rows than the window has room for
+        var state by mutableStateOf(stateWith(listOf(chatRequest(1), chatRequest(2)), upcoming))
+        setContent { Pane(state) }
+        waitForIdle()
+
+        state = stateWith(listOf(paid, chatRequest(1), chatRequest(2)), upcoming) // paid: ahead of the free ones
+        waitForIdle()
+        onNodeWithText("Blinding Lights").assertIsDisplayed()
+        assertTrue(top("Blinding Lights") < top("Song 1"), "the paid request is on top")
+
+        // The request Spotify has goes on top of everything.
+        state = stateWith(listOf(paid, chatRequest(1), chatRequest(2)), upcoming).copy(handedOver = chatRequest(3))
+        waitForIdle()
+        onNodeWithText("Up next in Spotify").assertIsDisplayed()
+        assertTrue(top("Up next in Spotify") < top("Blinding Lights"))
+    }
+
+    @Test
+    fun aListTheStreamerScrolledKeepsItsPlace() = runDesktopComposeUiTest(width = 800, height = 500) {
+        val queue = (1..12).map(::chatRequest)
+        var state by mutableStateOf(stateWith(queue))
+        setContent { Pane(state) }
+        onNode(hasScrollToIndexAction()).performScrollToIndex(4)
+        val before = top("Song 5")
+
+        state = stateWith(listOf(paid) + queue)
+        waitForIdle()
+        assertEquals(before, top("Song 5"), "the row the streamer looks at stays where it is")
+        onNodeWithText("Blinding Lights").assertDoesNotExist()
+    }
+
+    @Test
+    fun theSongPlayedLastShowsAtTheTopOfAFullPlayedList() = runDesktopComposeUiTest(width = 800, height = 500) {
+        val history = (20 downTo 1).map { PlayedEntry(chatRequest(it), playedAtEpochMs = it.toLong()) }
+        var state by mutableStateOf(stateWith(emptyList()).copy(history = history))
+        setContent { Pane(state) }
+        onNodeWithText("Played").performClick()
+        waitForIdle()
+
+        state = state.copy(history = listOf(PlayedEntry(paid, playedAtEpochMs = 21L)) + history)
+        waitForIdle()
+        onNodeWithText("Blinding Lights").assertIsDisplayed()
+        assertTrue(top("Blinding Lights") < top("Song 20"))
     }
 
     private fun rejectedEntry(id: String, payment: Payment?, request: Request? = r1) = nl.diments.requestify.core.intake.RejectedEntry(

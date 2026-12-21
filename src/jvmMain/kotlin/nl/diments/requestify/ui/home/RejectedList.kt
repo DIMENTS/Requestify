@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
@@ -55,6 +56,7 @@ import nl.diments.requestify.resources.rejected_dismiss
 import nl.diments.requestify.resources.rejected_refunded
 import nl.diments.requestify.ui.common.AlbumArt
 import nl.diments.requestify.ui.common.AppIcons
+import nl.diments.requestify.ui.common.KeepTopInView
 import nl.diments.requestify.ui.common.formatDuration
 import nl.diments.requestify.ui.common.requesterLabel
 import nl.diments.requestify.ui.common.sourceLabel
@@ -113,7 +115,10 @@ internal fun RejectedList(
         return
     }
     val motion = MaterialTheme.motionScheme
+    val listState = rememberLazyListState()
+    KeepTopInView(listState, entries.first().id)
     LazyColumn(
+        state = listState,
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(RowGap),
         contentPadding = PaddingValues(bottom = Spacing.l),

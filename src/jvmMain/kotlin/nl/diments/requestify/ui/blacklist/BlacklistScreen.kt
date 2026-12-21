@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -76,6 +77,7 @@ import nl.diments.requestify.resources.nav_blacklist
 import nl.diments.requestify.resources.save_failed
 import nl.diments.requestify.ui.common.AlbumArt
 import nl.diments.requestify.ui.common.AppIcons
+import nl.diments.requestify.ui.common.KeepTopInView
 import nl.diments.requestify.ui.common.PageScaffold
 import nl.diments.requestify.ui.common.ProblemBanner
 import nl.diments.requestify.ui.common.formatShortDate
@@ -365,7 +367,10 @@ private fun <T> BlockedList(
         return
     }
     val motion = MaterialTheme.motionScheme
+    val listState = rememberLazyListState()
+    KeepTopInView(listState, key(entries.first()))
     LazyColumn(
+        state = listState,
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(RowGap),
         contentPadding = PaddingValues(bottom = Spacing.l),
