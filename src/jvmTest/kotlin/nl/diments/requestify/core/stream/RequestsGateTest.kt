@@ -826,6 +826,69 @@ class RequestsGateTest {
         assertEquals(0, cleared)
     }
 
+    // Twitch's events are down while the app is awake: that says nothing about the stream.
+
+    @Test
+    fun aDropDuringALongTwitchOutageIsStillTheSameStream() = runTest {
+        var connected = true
+        val gate = gate(session = { connected })
+        gate.onLive(true, read = true, startedAtMs = 0)
+        gate.toggle() // closed by hand
+        connected = false
+        wait(grace + 5 * minute)
+        connected = true
+        gate.onLive(true, read = true, startedAtMs = minute) // OBS reconnected meanwhile: Twitch counts that as the start
+        runCurrent()
+        assertEquals(0, cleared, "no end-of-stream clear during a live stream")
+        assertFalse(gate.open.value, "closed by hand, in this stream")
+        assertTrue(gate.status.value.manual)
+        wait(minute)
+        assertEquals(grace + 6 * minute, saved().lastSeenLiveMs)
+        assertEquals(minute, saved().streamStartedAtEpochMs)
+    }
+
+    @Test
+    fun aStaleOfflineAnswerAfterALongTwitchOutageGetsTheGrace() = runTest {
+        var connected = true
+        val gate = gate(session = { connected })
+        gate.onLive(true, read = true, startedAtMs = 0)
+        connected = false
+        wait(grace)
+        connected = true
+        gate.onLive(false, read = true)
+        assertEquals(2 * grace, gate.status.value.clearAtEpochMs, "offline from this answer on")
+        wait(minute)
+        gate.onLive(true, read = true, startedAtMs = 0) // the confirming read
+        wait(grace)
+        assertEquals(0, cleared)
+        assertTrue(gate.open.value)
+    }
+
+    @Test
+    fun aSleepDuringATwitchOutageStillEndsTheStream() = runTest {
+        val gate = gate(session = { false })
+        gate.onLive(true, read = true, startedAtMs = 0)
+        wait(grace + minute)
+        slept = night
+        wait(minute) // the heartbeat runs before Twitch is asked
+        gate.onLive(true, read = true, startedAtMs = night)
+        runCurrent()
+        assertEquals(1, cleared)
+    }
+
+    @Test
+    fun aStreamAfterALongLogoutIsANewOne() = runTest {
+        val twitch = MutableStateFlow(true)
+        val gate = gate(twitch)
+        gate.onLive(true, read = true, startedAtMs = 0)
+        twitch.value = false
+        wait(night)
+        twitch.value = true
+        gate.onLive(true, read = true, startedAtMs = night)
+        runCurrent()
+        assertEquals(1, cleared)
+    }
+
     @Test
     fun stoppingWhileTheSessionIsDownKeepsTheLastTimeItWasSeenLive() = runTest {
         var connected = true

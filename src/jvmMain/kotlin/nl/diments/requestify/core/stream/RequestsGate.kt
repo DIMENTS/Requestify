@@ -85,8 +85,10 @@ sealed interface GateEvent {
  * A stream that was live when the app closed is not trusted at the next start: requests stay closed until Twitch
  * says it is live again (a toggle by hand still opens them). When Twitch reads it offline instead, it went offline
  * at the latest when the app last saw it live ([StreamState.lastSeenLiveMs]), so a restart long after the stream
- * ended ends it at once, and a quick restart carries on with the grace where it was. The same goes for a stream not
- * seen live for longer than the grace while the app ran on (the PC slept), except that requests stay as they are.
+ * ended ends it at once, and a quick restart carries on with the grace where it was. The same goes after a gap of
+ * the grace or longer in which the running app did not follow the stream (the PC slept, or Twitch was logged out),
+ * except that requests stay as they are. Twitch's events being down while the app is awake is no such gap: its next
+ * answer counts from that moment on, so a drop meanwhile, or a stale "offline", changes nothing.
  *
  * Every change is saved before it applies. A stream event applies even when it cannot be saved, so a failed save
  * never leaves requests open while offline; the file catches up at the next change or [start]. A toggle that
@@ -151,6 +153,13 @@ class RequestsGate(
      */
     private var toggledUnconfirmed = false
 
+    /**
+     * When this run last followed the live stream: at every live answer from Twitch and at every heartbeat, also while
+     * Twitch's events are down. The heartbeat does not bridge a gap of the grace or longer. It is not saved;
+     * [StreamState.lastSeenLiveMs] is what Twitch really told.
+     */
+    private var followedAtMs: Long? = null
+
     /** Between [start] and [stop]: the heartbeat may run. */
     private var running = false
 
@@ -158,7 +167,7 @@ class RequestsGate(
     private var timerFor: Long? = null
     private var timer: Job? = null
 
-    /** Saves [StreamState.lastSeenLiveMs] every [heartbeatMs] while the stream is live. */
+    /** Follows the stream every [heartbeatMs] while it is live ([followLive]). */
     private var heartbeat: Job? = null
 
     private val _open = MutableStateFlow(state.value.isOpen(twitchConnected.value))
@@ -206,7 +215,7 @@ class RequestsGate(
 
     /** The app stops: remembers that the stream was live until now, if it can know that, and stops the heartbeat. */
     fun stop() {
-        seenLive()
+        followLive()
         synchronized(lock) {
             running = false
             syncHeartbeat()
@@ -223,11 +232,12 @@ class RequestsGate(
         val happened = mutableListOf<GateEvent>()
         change(event = true) { s ->
             val now = clock()
-            // A saved "live" not confirmed in this run, or one not seen for long: Twitch's read can only say it is
+            // A saved "live" not confirmed in this run, or one not followed for long: Twitch's read can only say it is
             // offline now, not since when.
             val unconfirmed = s.live && !heard
-            val leftover = unconfirmed || s.unseenForLong(now)
+            val leftover = unconfirmed || s.unfollowedForLong(now)
             heard = true
+            if (live) followedAtMs = now
             happened.clear() // [change] runs this once; cleared anyway so a list is never reported twice
             val savedStart = s.streamStartedAtEpochMs
             // The saved stream is not the one live now (it started later): that one ended while nobody looked.
@@ -405,26 +415,31 @@ class RequestsGate(
             scope.launch {
                 while (true) {
                     delay(heartbeatMs)
-                    seenLive()
+                    followLive()
                 }
             }
         }
     }
 
     /**
-     * Remembers that the stream is live now: only while Twitch would have said otherwise ([sessionConnected]), and not
-     * when it was not seen for long (after a sleep the connection still looks fine; Twitch's next answer tells).
+     * The app is awake while the stream is live. That it was seen live is saved only while Twitch would have said
+     * otherwise ([sessionConnected]). After a gap ([unfollowedForLong]) nothing changes: the connection can still look
+     * fine right after a sleep, and only Twitch's next answer tells.
      */
-    private fun seenLive() {
-        if (!sessionConnected()) return
+    private fun followLive() {
         change(event = true) { s ->
             val now = clock()
-            if (s.live && heard && !s.unseenForLong(now)) s.copy(lastSeenLiveMs = now) else s
+            if (!s.live || !heard || s.unfollowedForLong(now)) return@change s
+            followedAtMs = now
+            if (sessionConnected()) s.copy(lastSeenLiveMs = now) else s
         }
     }
 
-    /** Live, but last seen so for longer ago than the grace: whether it still is, or ended, only Twitch can tell. */
-    private fun StreamState.unseenForLong(now: Long): Boolean = live && lastSeenLiveMs != null && now - lastSeenLiveMs >= graceMs
+    /** Live, but not followed for the grace or longer: whether it still is, or ended, only Twitch can tell. */
+    private fun StreamState.unfollowedForLong(now: Long): Boolean {
+        val last = followedAtMs ?: lastSeenLiveMs ?: return false
+        return live && now - last >= graceMs
+    }
 
     /** Caller holds [lock]. */
     private fun publish() {
