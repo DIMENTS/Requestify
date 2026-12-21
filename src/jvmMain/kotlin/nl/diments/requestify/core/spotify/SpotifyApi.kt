@@ -50,6 +50,16 @@ sealed interface SpotifyResult<out T> {
     data object NotFound : SpotifyResult<Nothing>
 }
 
+/**
+ * What a lookup by id found: nothing when Spotify does not know the id (trying again never helps), null when Spotify could
+ * not answer.
+ */
+fun <T> SpotifyResult<T>.found(): List<T>? = when (this) {
+    is SpotifyResult.Ok -> listOf(value)
+    SpotifyResult.NotFound -> emptyList()
+    else -> null
+}
+
 /** The [SpotifyResult.Failed.message] when the login is fine but no access token could be had right now. */
 const val TOKEN_UNAVAILABLE = "token unavailable"
 

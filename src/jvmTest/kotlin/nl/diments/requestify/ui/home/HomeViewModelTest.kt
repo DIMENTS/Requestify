@@ -165,6 +165,20 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun aLinkToATrackThatDoesNotExistSaysNoResults() = runTest {
+        val shortLinks = FakeShortLinks()
+        shortLinks.leadsTo("https://spotify.link/gone", "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT")
+        val home = home(shortLinks = shortLinks)
+        home.catalog.trackFailure = SpotifyResult.NotFound
+        for (link in listOf("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT", "https://spotify.link/gone")) {
+            home.vm.onAddInput(link)
+            settle()
+            assertEquals(AddMessage.NoResults, home.vm.state.value.addMessage, link)
+        }
+        assertEquals(2, home.catalog.lookups.size)
+    }
+
+    @Test
     fun textSearchIsDebounced() = runTest {
         val home = home()
         home.catalog.searchResult = SpotifyResult.Ok(listOf(track("daft")))

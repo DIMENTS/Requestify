@@ -31,6 +31,7 @@ import nl.diments.requestify.core.spotify.SpotifyCatalog
 import nl.diments.requestify.core.spotify.SpotifyInput
 import nl.diments.requestify.core.spotify.SpotifyResult
 import nl.diments.requestify.core.spotify.classifySpotifyInput
+import nl.diments.requestify.core.spotify.found
 
 /** Why the add field shows no results. */
 sealed interface AddMessage {
@@ -129,16 +130,14 @@ class HomeViewModel(
             SpotifyInput.Empty -> add.value = AddState()
             is SpotifyInput.NotATrack -> add.value = AddState(text, message = AddMessage.NotATrack(input.kind))
             is SpotifyInput.ArtistId -> add.value = AddState(text, message = AddMessage.NotATrack("artist"))
-            is SpotifyInput.TrackId -> lookUp(text) { catalog.track(input.id).valueOrNull()?.let(::listOf) }
+            is SpotifyInput.TrackId -> lookUp(text) { catalog.track(input.id).found() }
             // A short link is followed first; one to an album or artist says so, like a full link does.
             is SpotifyInput.ShortLink -> {
                 add.value = AddState(text, results = add.value.results, lookingUp = true)
                 lookup = scope.launch {
                     val state = when (val target = intake.followShortLink(input)) {
                         is ShortLinkTarget.Link -> when (val linked = target.input) {
-                            is SpotifyInput.TrackId -> catalog.track(linked.id).valueOrNull()
-                                ?.let { AddState(text, results = listOf(it)) }
-                                ?: AddState(text, message = AddMessage.SpotifyUnavailable)
+                            is SpotifyInput.TrackId -> answer(text, catalog.track(linked.id).found())
                             is SpotifyInput.NotATrack -> AddState(text, message = AddMessage.NotATrack(linked.kind))
                             is SpotifyInput.ArtistId -> AddState(text, message = AddMessage.NotATrack("artist"))
                             else -> AddState(text, message = AddMessage.NoResults)
@@ -272,12 +271,15 @@ class HomeViewModel(
         lookup = scope.launch {
             val found = find()
             ensureActive() // newer input replaced this lookup while it ran
-            add.value = when {
-                found == null -> AddState(input, message = AddMessage.SpotifyUnavailable)
-                found.isEmpty() -> AddState(input, message = AddMessage.NoResults)
-                else -> AddState(input, results = found)
-            }
+            add.value = answer(input, found)
         }
+    }
+
+    /** What to show for [input] now that Spotify [found] these tracks, null when it could not answer. */
+    private fun answer(input: String, found: List<Track>?): AddState = when {
+        found == null -> AddState(input, message = AddMessage.SpotifyUnavailable)
+        found.isEmpty() -> AddState(input, message = AddMessage.NoResults)
+        else -> AddState(input, results = found)
     }
 
     private fun <T> SpotifyResult<T>.valueOrNull(): T? = (this as? SpotifyResult.Ok)?.value
