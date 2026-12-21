@@ -73,6 +73,7 @@ import nl.diments.requestify.ui.home.HomeScreen
 import nl.diments.requestify.ui.home.UpdatedCard
 import nl.diments.requestify.ui.welcome.WelcomeWizard
 import nl.diments.requestify.ui.home.showUpdatedCard
+import nl.diments.requestify.core.update.JustUpdated
 import nl.diments.requestify.core.update.UpdateState
 import nl.diments.requestify.ui.log.LogScreen
 import nl.diments.requestify.ui.rules.RulesScreen
@@ -136,6 +137,9 @@ fun AppScaffold(graph: AppGraph, window: Frame? = null, openOn: Destination? = n
     val gate by graph.gate.status.collectAsState()
     val updateState by graph.updates.state.collectAsState()
     val justUpdated by graph.updates.justUpdated.collectAsState()
+    // As for the save banner: closing the card clears the note, and the card still shows it while it slides away.
+    var lastUpdated by remember { mutableStateOf<JustUpdated?>(null) }
+    if (justUpdated != null && justUpdated != lastUpdated) lastUpdated = justUpdated
     val welcomeVisible by remember(graph) { graph.welcome.state.map { it.visible }.distinctUntilChanged() }
         .collectAsState(graph.welcome.state.value.visible)
     val albumSeed = rememberAlbumSeed(track)
@@ -217,12 +221,12 @@ fun AppScaffold(graph: AppGraph, window: Frame? = null, openOn: Destination? = n
                             )
                         }
                         // After an update, once, on Home: what is new.
-                        val updated = justUpdated
                         AnimatedVisibility(
-                            visible = destination == Destination.Home && showUpdatedCard(updated, settings.lastUpdateCardVersion),
+                            visible = destination == Destination.Home && showUpdatedCard(justUpdated, settings.lastUpdateCardVersion),
                             enter = motion.appear(),
                             exit = motion.disappear(),
                         ) {
+                            val updated = justUpdated ?: lastUpdated
                             if (updated != null) {
                                 UpdatedCard(
                                     updated,
