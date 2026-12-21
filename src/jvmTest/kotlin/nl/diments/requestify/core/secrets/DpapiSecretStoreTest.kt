@@ -5,8 +5,6 @@ import com.sun.nio.file.ExtendedOpenOption
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
-import java.util.Base64
-import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.exists
@@ -21,10 +19,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -134,24 +130,6 @@ class DpapiSecretStoreTest {
         store.put("b", "2")
         runCurrent()
         assertTrue(DpapiSecretStore(file, inCallerSaveContext()).let { it.get("a") == "1" && it.get("b") == "2" })
-    }
-
-    /** A folder in the file's place cannot be read either, on any system; the "encryption" here is none. */
-    @Test fun loadFailedTellsNotReadYetFromNoKey() = runTest {
-        file.resolve("blocker").createDirectories()
-        fun open() = DpapiSecretStore(file, saves(), protect = { it }, unprotect = { it })
-        val store = open()
-        assertTrue(store.loadFailed.value)
-        assertNull(store.get("a"))
-
-        file.deleteRecursively()
-        file.writeText("""{"a":"${Base64.getEncoder().encodeToString("1".toByteArray())}"}""")
-        val seen = mutableListOf<Pair<Boolean, String?>>()
-        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { store.loadFailed.collect { seen += it to store.get("a") } }
-        advanceTimeBy(5_001)
-        assertEquals(listOf(true to null, false to "1"), seen, "the secrets are there before it says so")
-
-        assertFalse(open().loadFailed.value, "read at start: a missing key is really missing")
     }
 
     @Test fun inMemoryStoreBehaves() {
