@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -308,6 +309,87 @@ class PlaybackControllerTest {
 
         assertTrue(controller.skipIfPlaying(trackA.id))
         assertEquals(1, player.callsTo("skipNext").size)
+    }
+
+    @Test
+    fun aSecondSkipBeforeAPollSkipsTheRequestThatStartedAndStartsTheNext() = runTest {
+        val player = fakePlayer()
+        val r2 = request("r2")
+        val controller = startAt60s(player)
+        controller.enqueue(r1)
+        controller.enqueue(r2)
+        runCurrent()
+        val events = mutableListOf<RequestEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { controller.events.collect { events += it } }
+
+        controller.skip()
+        player.plays(r1.track) // it starts at once, and no poll has seen it yet
+        controller.skip()
+        assertEquals(
+            listOf("addToQueue" to r1.track.uri, "skipNext" to null, "addToQueue" to r2.track.uri, "skipNext" to null),
+            player.commands().map { it.name to it.arg },
+        )
+        player.plays(r2.track)
+        advance(1_000)
+        assertEquals(r2, controller.nowPlaying.value?.request)
+        assertEquals(listOf(r1), controller.history.value.map { it.request }, "skipped, so not queued again")
+        assertTrue(controller.queue.value.items.isEmpty())
+        assertEquals(
+            listOf<RequestEvent>(
+                RequestEvent.HandedOver(r1), RequestEvent.Started(r1), RequestEvent.HandedOver(r2), RequestEvent.Started(r2),
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun afterASecondSkipTheNextSongShowsWithinASecond() = runTest {
+        val player = fakePlayer()
+        val controller = startAt60s(player)
+        controller.enqueue(r1)
+        runCurrent()
+        controller.skip()
+        player.plays(r1.track)
+        controller.skip()
+        runCurrent() // Spotify still reports R1
+        assertEquals(r1, controller.nowPlaying.value?.request)
+        player.plays(trackB)
+        advance(1_000)
+        assertEquals(trackB, controller.nowPlaying.value?.track)
+    }
+
+    @Test
+    fun aSkipAsksWhatPlaysOnlyWhileARequestIsHandedOver() = runTest {
+        val player = fakePlayer()
+        val controller = startAt60s(player)
+        val asked = player.pollTimes().size
+        controller.skip()
+        assertEquals(asked, player.pollTimes().size)
+    }
+
+    @Test
+    fun aSkipWhileSpotifyCannotTellWhatPlaysStillSkips() = runTest {
+        val player = fakePlayer()
+        val controller = startWithR1HandedOver(player)
+        player.currentlyPlayingResult = SpotifyResult.Failed("timeout")
+        controller.skip()
+        assertEquals(1, player.callsTo("skipNext").size)
+        assertEquals(r1, controller.handedOver.value)
+    }
+
+    @Test
+    fun aSkipOfTheSameSongTwiceSkipsItOnce() = runTest {
+        val player = fakePlayer()
+        val controller = startAt60s(player)
+        controller.enqueue(r1)
+        runCurrent()
+        assertTrue(controller.skipIfPlaying(trackA.id))
+        assertFalse(controller.skipIfPlaying(trackA.id), "Spotify still reports A, but R1 plays already")
+        assertEquals(1, player.callsTo("skipNext").size)
+
+        player.plays(trackA) // A stays: say, its playlist repeats it
+        advance(4_000)
+        assertTrue(controller.skipIfPlaying(trackA.id), "a while later it is another skip")
     }
 
     @Test

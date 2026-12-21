@@ -228,6 +228,9 @@ class PlaybackController(
      */
     private var handOverHeld: SpotifyHealth.RateLimited? = null
 
+    /** The last skip Spotify took. Guarded by [spotifyMutex]. */
+    private var skipped: Skipped? = null
+
     /** Spotify had something active at the last poll it answered. Guarded by [spotifyMutex]. */
     private var wasActive = false
 
@@ -465,39 +468,61 @@ class PlaybackController(
     }
 
     /**
-     * Hands the next request over first (when it may go), so it starts right away, then skips. While the saved
-     * queue cannot be read nothing is handed over, but the skip still happens. A refusal shows in [health].
+     * Hands the next request over first (when it may go), so it starts right away, then skips. A handed-over request
+     * that started since the last poll is the one that is skipped ([trackToSkip]). While the saved queue cannot be read
+     * nothing is handed over, but the skip still happens. A refusal shows in [health].
      */
     suspend fun skip() {
-        spotifyMutex.withLock { skipLocked() }
+        spotifyMutex.withLock { skipLocked(trackToSkip()) }
     }
 
     /**
-     * [skip], but only while [trackId] is still the track playing: a block that took a moment never skips the song after
-     * it. The last poll can be a while ago, so Spotify is asked (when it does not answer, that poll decides). True when
-     * it skipped.
+     * [skip], but only while [trackId] is still the track playing: neither a block that took a moment nor a second
+     * moderator skips the song after it. The last poll can be a while ago, so Spotify is asked (when it does not answer,
+     * that poll decides); right after a skip it can still report the song from before it, so that one is not skipped
+     * again. True when it skipped.
      */
     suspend fun skipIfPlaying(trackId: String): Boolean = spotifyMutex.withLock {
-        if (liveTrackId() != trackId) return@withLock false
+        if (liveTrackId() != trackId || skipped?.isFor(trackId) == true) return@withLock false
         val now = player.currentlyPlaying()
         if (now is SpotifyResult.Ok && now.value?.track?.id != trackId) {
             wake.trySend(Unit) // what is shown is out of date
             return@withLock false
         }
-        skipLocked()
+        skipLocked(trackId)
         true
     }
 
-    /** Caller holds [spotifyMutex]. */
-    private suspend fun skipLocked() {
-        val head = if (syncState()) withState { pickForHandOver(liveTrackId()) } else null
+    /**
+     * The track a skip ends now. While a request is handed over Spotify is asked: when it started since the last poll it
+     * is settled as started, so it does not count as gone (and come back to the queue) once it is skipped, and the next
+     * request can go. When Spotify does not answer, or still reports the song before it, the last poll decides. Caller
+     * holds [spotifyMutex].
+     */
+    private suspend fun trackToSkip(): String? {
+        if (!syncState() || _handedOver.value == null) return liveTrackId()
+        val now = player.currentlyPlaying() as? SpotifyResult.Ok ?: return liveTrackId()
+        val trackId = now.value?.track?.id
+        withState {
+            val started = trackId != null && trackId != lastTrackId && trackId == _handedOver.value?.track?.id
+            if (started) settleTrackChange(trackId, spotifyQueue = null, playedSince = null)
+        }
+        return trackId
+    }
+
+    /** Skips [trackId], the track that plays. Caller holds [spotifyMutex]. */
+    private suspend fun skipLocked(trackId: String?) {
+        val head = if (syncState()) withState { pickForHandOver(trackId) } else null
         if (head != null) {
             val result = handOver(head)
             if (result !is SpotifyResult.Ok) withState { _health.value = healthOf(result) }
         }
-        val skipped = player.skipNext()
-        stateMutex.withLock { commandAnswered(skipped) }
-        if (skipped is SpotifyResult.Ok) pace.commandTaken(liveTrackId())
+        val result = player.skipNext()
+        stateMutex.withLock { commandAnswered(result) }
+        if (result is SpotifyResult.Ok) {
+            pace.commandTaken(trackId)
+            skipped = Skipped(trackId, clock())
+        }
         upcomingBook.markStale()
         wake.trySend(Unit)
     }
@@ -509,6 +534,7 @@ class PlaybackController(
      */
     suspend fun previous() {
         spotifyMutex.withLock {
+            skipped = null // it may bring the skipped song back
             val result = player.skipPrevious()
             stateMutex.withLock { commandAnswered(result) }
             if (result is SpotifyResult.Ok) pace.commandTaken(liveTrackId())
@@ -1040,6 +1066,12 @@ class PlaybackController(
 
     /** How [connectDevice] went: Spotify's last answer, and whether a device is active now. */
     private class DeviceConnect(val result: SpotifyResult<*>, val madeActive: Boolean)
+
+    /** A skip of [trackId], taken [atMs]. */
+    private inner class Skipped(val trackId: String?, val atMs: Long) {
+        /** Spotify may still report [track] although it was skipped. */
+        fun isFor(track: String): Boolean = track == trackId && clock() - atMs in 0 until config.playIntentSettleMs
+    }
 
     /** A pause or resume Spotify has not confirmed yet: [shown] is what it showed, until [untilEpochMs]. */
     private class PlayIntent(val shown: NowPlaying, val untilEpochMs: Long)

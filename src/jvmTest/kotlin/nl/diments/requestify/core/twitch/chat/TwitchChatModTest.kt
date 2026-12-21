@@ -103,6 +103,21 @@ class TwitchChatModTest {
     }
 
     @Test
+    fun twoModsSkippingTheSameSongSkipOnlyThatSong() = runTest {
+        val h = harness(playing = true)
+        h.message("a", "!sr ${link(idB)}", viewer = "u1")
+        awaitUntil("queued") { h.sends.size == 1 }
+        h.message("m1", "!skip", viewer = "mod1", badges = setOf("moderator"))
+        h.message("m2", "!skip", viewer = "mod2", badges = setOf("moderator"))
+        h.message("probe", "!queue", viewer = "u2")
+
+        awaitUntil("probe reply") { h.sends.any { it.replyTo == "probe" } }
+        settle()
+        assertEquals(1, h.rig.player.callsTo("skipNext").size, "the request that came next is not skipped with it")
+        assertEquals(listOf("a", "m1", "probe"), h.sends.map { it.replyTo })
+    }
+
+    @Test
     fun broadcasterCanSkipAndNothingPlayingSaysSo() = runTest {
         val h = harness(playing = false)
         h.message("m1", "!skip", viewer = "streamer", badges = setOf("broadcaster"))

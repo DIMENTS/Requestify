@@ -216,11 +216,13 @@ class TwitchChat(
     private fun playingNow(): Track? =
         controller.snapshot().nowPlaying?.takeIf { it.kind == NowPlayingKind.Live }?.track
 
-    /** Skips like the app's own skip (a request next is handed over first) and says which song it was. */
+    /**
+     * Skips like the app's own skip (a request next is handed over first) and says which song it was. Without a word when
+     * that song is over already: another moderator was first, and the song after it was not meant.
+     */
     private suspend fun skip(message: EventSubEvent.ChatMessage) {
         val track = playingNow() ?: return reply(message, replies.song(controller.snapshot(), null))
-        controller.skip()
-        reply(message, replies.skipped(track, null))
+        if (controller.skipIfPlaying(track.id)) reply(message, replies.skipped(track, null))
     }
 
     /**
