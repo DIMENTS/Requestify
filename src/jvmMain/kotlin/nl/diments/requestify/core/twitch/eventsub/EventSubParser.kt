@@ -43,7 +43,8 @@ internal sealed interface EventSubMessage {
  * [EventSubMessage.Unknown], or a notification without an event.
  *
  * - Chat: [EventSubEvent.ChatMessage.badges] are the `set_id`s of the chatter's badges in this channel (`badges`, not
- *   the shared-chat `source_badges`), e.g. `lead_moderator` and `founder`.
+ *   the shared-chat `source_badges`), e.g. `lead_moderator` and `founder`. The cheermotes of a cheer are fragments
+ *   of their own, so they can be left out of its text.
  * - Redemptions are passed on whatever their `status`, which EventSub writes in lowercase (`unfulfilled`), unlike
  *   Helix: one that is already `fulfilled` (a reward that skips the request queue) was still paid for.
  */
@@ -131,6 +132,8 @@ internal object EventSubParser {
         val message: ChatTextDto,
         val badges: List<BadgeDto>? = null,
         @SerialName("source_broadcaster_user_id") val sourceBroadcasterUserId: String? = null,
+        val cheer: JsonObject? = null,
+        @SerialName("channel_points_custom_reward_id") val rewardId: String? = null,
     ) {
         fun toEvent() = EventSubEvent.ChatMessage(
             messageId = messageId,
@@ -140,11 +143,20 @@ internal object EventSubParser {
             text = message.text.orEmpty(),
             badges = badges.orEmpty().map { it.setId }.toSet(),
             sourceBroadcasterId = sourceBroadcasterUserId,
+            isCheer = cheer != null,
+            textWithoutCheermotes = if (cheer != null) message.withoutCheermotes() else message.text.orEmpty(),
+            rewardId = rewardId,
         )
     }
 
     @Serializable
-    private class ChatTextDto(val text: String? = null)
+    private class ChatTextDto(val text: String? = null, val fragments: List<FragmentDto>? = null) {
+        fun withoutCheermotes(): String =
+            fragments?.filter { it.type != "cheermote" }?.joinToString("") { it.text.orEmpty() } ?: text.orEmpty()
+    }
+
+    @Serializable
+    private class FragmentDto(val type: String? = null, val text: String? = null)
 
     @Serializable
     private class BadgeDto(@SerialName("set_id") val setId: String)

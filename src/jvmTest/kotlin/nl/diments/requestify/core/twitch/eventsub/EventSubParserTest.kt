@@ -2,8 +2,10 @@ package nl.diments.requestify.core.twitch.eventsub
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import nl.diments.requestify.core.twitch.Reward
 
 class EventSubParserTest {
@@ -68,6 +70,27 @@ class EventSubParserTest {
         assertEquals("112233", chat.sourceBroadcasterId)
         assertEquals(setOf("vip"), chat.badges) // not the source channel's moderator badge
         assertEquals("!sr Never Gonna Give You Up", chat.text)
+    }
+
+    @Test
+    fun aCheerInChatIsMarkedAndHasItsTextWithoutTheCheermotes() {
+        val chat = assertIs<EventSubEvent.ChatMessage>(notification("chat-message-cheer.json").event)
+        assertTrue(chat.isCheer)
+        assertEquals("!sr Darude - Sandstorm Cheer100", chat.text)
+        assertEquals("!sr Darude - Sandstorm ", chat.textWithoutCheermotes)
+
+        val plain = assertIs<EventSubEvent.ChatMessage>(notification("chat-message.json").event)
+        assertFalse(plain.isCheer)
+        assertEquals(plain.text, plain.textWithoutCheermotes)
+        assertNull(plain.rewardId)
+    }
+
+    @Test
+    fun theTextOfARedemptionInChatCarriesItsReward() {
+        val text = fixture("chat-message.json")
+            .replace("\"channel_points_custom_reward_id\": null", "\"channel_points_custom_reward_id\": \"rw-1\"")
+        val note = assertIs<EventSubMessage.Notification>(EventSubParser.parse(text))
+        assertEquals("rw-1", assertIs<EventSubEvent.ChatMessage>(note.event).rewardId)
     }
 
     @Test

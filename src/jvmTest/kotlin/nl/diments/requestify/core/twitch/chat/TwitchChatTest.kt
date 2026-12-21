@@ -42,6 +42,7 @@ import nl.diments.requestify.core.playback.FakeSpotifyPlayer
 import nl.diments.requestify.core.playback.PlaybackController
 import nl.diments.requestify.core.queue.PersistedPlayback
 import nl.diments.requestify.core.queue.QueueStore
+import nl.diments.requestify.core.settings.ChannelPointsSettings
 import nl.diments.requestify.core.settings.ChatPermission
 import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.SettingsStore
@@ -95,8 +96,16 @@ class TwitchChatTest {
             viewer: String = "u1",
             badges: Set<String> = emptySet(),
             source: String? = null,
+            cheermote: String? = null,
+            reward: String? = null,
         ) {
-            events.tryEmit(EventSubEvent.ChatMessage(id, viewer, "login_$viewer", "Name $viewer", text, badges, source))
+            val withoutCheermotes = cheermote?.let { text.replace(it, "") } ?: text
+            events.tryEmit(
+                EventSubEvent.ChatMessage(
+                    id, viewer, "login_$viewer", "Name $viewer", text, badges, source,
+                    isCheer = cheermote != null, textWithoutCheermotes = withoutCheermotes, rewardId = reward,
+                ),
+            )
         }
 
         val queued get() = controller.queue.value.items
@@ -394,6 +403,65 @@ class TwitchChatTest {
         settle()
         assertEquals(listOf("m2"), h.twitch.sends.map { it.replyTo })
         assertEquals(listOf("Bravo"), h.queued.map { it.track.name })
+    }
+
+    /** Twitch sends such a cheer as a cheer too: Bits make a paid request of it, or refuse it below the minimum. */
+    @Test
+    fun aCheerWithALinkIsLeftToBits() = runTest {
+        val h = harness()
+        h.message("m1", "!sr ${link(idA)} Cheer100", cheermote = "Cheer100")
+        h.message("probe", "!song", viewer = "u2")
+
+        awaitUntil("probe reply") { h.twitch.sends.isNotEmpty() }
+        settle()
+        assertEquals(listOf("probe"), h.twitch.sends.map { it.replyTo })
+        assertTrue(h.queued.isEmpty())
+
+        h.settings.setForTest { it.copy(twitch = it.twitch.copy(bitsEnabled = false)) }
+        h.message("m2", "!sr ${link(idA)} Cheer100", cheermote = "Cheer100")
+        awaitUntil("a request like any other without Bits") { h.queued.isNotEmpty() }
+        assertEquals(RequestSource.CHAT, h.queued.single().source)
+    }
+
+    /** Bits are link-only, so chat takes it: with the name alone. */
+    @Test
+    fun aCheerWithASongNameSearchesWithoutTheCheermote() = runTest {
+        val h = harness()
+        h.message("m1", "!sr mr brightside Cheer100", cheermote = "Cheer100")
+
+        awaitUntil("reply") { h.twitch.sends.isNotEmpty() }
+        assertEquals(listOf("search:mr brightside:5"), h.catalog.calls)
+    }
+
+    @Test
+    fun aModeratorCommandInACheerStillCounts() = runTest {
+        val h = harness()
+        h.message("m1", "!sr ${link(idA)}")
+        awaitUntil("queued") { h.queued.isNotEmpty() }
+        h.message("m2", "!remove 1 Cheer100", viewer = "mod", badges = setOf("moderator"), cheermote = "Cheer100")
+        awaitUntil("removed") { h.queued.isEmpty() }
+    }
+
+    /** Twitch sends the text of a redemption as a chat message too: the redemption is the request. */
+    @Test
+    fun theTextOfARedemptionIsLeftToChannelPoints() = runTest {
+        val h = harness()
+        fun points(enabled: Boolean) = h.settings.setForTest {
+            it.copy(twitch = it.twitch.copy(channelPoints = ChannelPointsSettings(enabled = enabled, rewardId = "rw-1")))
+        }
+        points(enabled = true)
+        h.setPermission(ChatPermission.Subscribers) // no "subscribers only" for who paid points
+        h.message("m1", "!sr ${link(idA)}", reward = "rw-1")
+        h.message("m2", "!sr ${link(idB)}", reward = "rw-other", viewer = "u2", badges = setOf("subscriber"))
+
+        awaitUntil("reply") { h.twitch.sends.isNotEmpty() }
+        settle()
+        assertEquals(listOf("m2"), h.twitch.sends.map { it.replyTo }, "another reward is no request, so its text can be one")
+        assertEquals(listOf("Bravo"), h.queued.map { it.track.name })
+
+        points(enabled = false)
+        h.message("m3", "!sr ${link(idA)}", reward = "rw-1", viewer = "u3", badges = setOf("subscriber"))
+        awaitUntil("a request like any other without Channel Points") { h.queued.size == 2 }
     }
 
     /** A folder in the place of rejected.json cannot be read, like a file another program holds. */

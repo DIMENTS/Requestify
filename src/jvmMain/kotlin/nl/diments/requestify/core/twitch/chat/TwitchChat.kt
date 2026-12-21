@@ -20,9 +20,11 @@ import nl.diments.requestify.core.playback.PlaybackController
 import nl.diments.requestify.core.playback.RemoveReason
 import nl.diments.requestify.core.settings.ChatPermission
 import nl.diments.requestify.core.settings.SettingsStore
+import nl.diments.requestify.core.settings.TwitchSettings
 import nl.diments.requestify.core.intake.RequestIntake
 import nl.diments.requestify.core.twitch.TwitchApi
 import nl.diments.requestify.core.twitch.TwitchResult
+import nl.diments.requestify.core.twitch.bits.isBitsRequest
 import nl.diments.requestify.core.twitch.eventsub.EventSubClient
 import nl.diments.requestify.core.twitch.eventsub.EventSubEvent
 
@@ -32,7 +34,8 @@ import nl.diments.requestify.core.twitch.eventsub.EventSubEvent
  * and `!blacklist`; anyone else using them is ignored.
  *
  * Ignored: everything while chat is switched off, messages from another channel in a shared chat (their
- * `sourceBroadcasterId` is not the broadcaster's), and the app's own replies.
+ * `sourceBroadcasterId` is not the broadcaster's), and the app's own replies. A `!sr` in a cheer or a redemption that
+ * is a request already is ignored too: Twitch sends those as a chat message as well, and the song would come twice.
  *
  * `!sr` needs the role of the permission level (a higher role always may). The Followers level also lets every
  * subscriber, VIP, moderator and the broadcaster in; a plain viewer is looked up with [TwitchApi.follows]. A follower
@@ -122,7 +125,11 @@ class TwitchChat(
         if (sender.isOwnMessage(message.messageId)) return
         val command = parseChatCommand(message.text, twitch.commands) ?: return
         when (command) {
-            is ChatCommand.Request -> request(message, command, twitch.chatPermission, twitch.commands.request)
+            is ChatCommand.Request -> if (!isRequestedElsewhere(message, twitch)) {
+                // A cheermote is no part of the song's name.
+                val asked = parseChatCommand(message.textWithoutCheermotes, twitch.commands) as? ChatCommand.Request
+                request(message, asked ?: command, twitch.chatPermission, twitch.commands.request)
+            }
             ChatCommand.Song -> reply(message, replies.song(controller.snapshot(), null))
             ChatCommand.Queue -> reply(message, replies.queue(controller.snapshot(), message.chatterId, null))
             ChatCommand.WrongSong -> wrongSong(message)
@@ -131,6 +138,13 @@ class TwitchChat(
             is ChatCommand.Remove -> if (isModerator(message)) remove(message, command.position, twitch.commands.remove)
             ChatCommand.Blacklist -> if (isModerator(message)) blacklist(message)
         }
+    }
+
+    /** Whether Bits or Channel Points make a request of [message]: a cheer with a link, or the text of the reward. */
+    private fun isRequestedElsewhere(message: EventSubEvent.ChatMessage, twitch: TwitchSettings): Boolean {
+        val points = twitch.channelPoints
+        return (message.isCheer && twitch.bitsEnabled && isBitsRequest(message.text)) ||
+            (points.enabled && points.rewardId != null && message.rewardId == points.rewardId)
     }
 
     private suspend fun request(

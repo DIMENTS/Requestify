@@ -34,6 +34,10 @@ sealed interface EventSubEvent {
      * A message in the broadcaster's chat. [badges] are the chatter's badge `set_id`s in this channel (a lead moderator
      * can show `lead_moderator` instead of `moderator`, a founder `founder` instead of `subscriber`).
      * [sourceBroadcasterId] is set when the message comes from another channel in a shared chat.
+     *
+     * Twitch sends a cheer and the text of a redemption as a chat message too. [isCheer]: it is one that also arrives
+     * as a [Cheer]; [textWithoutCheermotes] leaves out the "Cheer100" in it. [rewardId] is set when it also arrives as
+     * a [Redemption] of that reward.
      */
     data class ChatMessage(
         val messageId: String,
@@ -43,6 +47,9 @@ sealed interface EventSubEvent {
         val text: String,
         val badges: Set<String>,
         val sourceBroadcasterId: String?,
+        val isCheer: Boolean = false,
+        val textWithoutCheermotes: String = text,
+        val rewardId: String? = null,
     ) : EventSubEvent
 
     /**
