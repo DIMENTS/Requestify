@@ -672,6 +672,7 @@ class AppGraphTest {
                 block(graph)
             } finally {
                 graph.stop()
+                graph.gate.awaitSaved() // as at the exit: what stop() remembers is still being written
             }
         } finally {
             scope.coroutineContext.job.cancelAndJoin()
