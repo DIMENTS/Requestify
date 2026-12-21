@@ -204,11 +204,13 @@ class PlaybackController(
     private val stateMutex = Mutex()
 
     // Guarded by [stateMutex], like every write to the state flows above. Only holders of [spotifyMutex]
-    // change [handedOver], [playing] and [lastTrackId] (after the first load), so they stay put during a sequence.
+    // change [handedOver], [playing] and [lastItemId] (after the first load), so they stay put during a sequence.
     private var loaded = false
     private var playing: Request? = null
-    private var lastTrackId: String? = null
     private var lastSaved: PersistedPlayback? = null
+
+    /** What the last settled poll found playing: a track, a local file or a podcast episode. */
+    private var lastItemId: String? = null
 
     /** When [handedOver] went to Spotify (wall time); set and cleared with it, and saved with it. */
     private var handedOverAt: Long? = null
@@ -502,9 +504,9 @@ class PlaybackController(
     private suspend fun trackToSkip(): String? {
         if (!syncState() || _handedOver.value == null) return liveTrackId()
         val now = player.currentlyPlaying() as? SpotifyResult.Ok ?: return liveTrackId()
-        val trackId = now.value?.track?.id
+        val trackId = now.value?.itemId
         withState {
-            val started = trackId != null && trackId != lastTrackId && trackId == _handedOver.value?.track?.id
+            val started = trackId != null && trackId != lastItemId && trackId == _handedOver.value?.track?.id
             if (started) settleTrackChange(trackId, spotifyQueue = null, playedSince = null)
         }
         return trackId
@@ -720,11 +722,11 @@ class PlaybackController(
             is SpotifyResult.Ok -> result.value
             else -> return withState { failed(result) }
         }
-        val track = cp?.track
+        val itemId = cp?.itemId
         val sampledAt = clock()
         wasActive = cp != null
         val quiet = withState { isQuiet(active = cp != null) }
-        val queueCheck = if (withState { needsSpotifyQueueCheck(track?.id) }) player.userQueueTrackIds() else null
+        val queueCheck = if (withState { needsSpotifyQueueCheck(itemId) }) player.userQueueTrackIds() else null
         val spotifyQueue = (queueCheck as? SpotifyResult.Ok)?.value
         // Its quota is used up, for hours perhaps: the song change cannot be settled yet, but the rest goes on.
         val checkHeld = queueCheck is SpotifyResult.RateLimited && queueCheck.quota
@@ -741,23 +743,23 @@ class PlaybackController(
         val connect = if (cp == null && deviceBook.due(quiet = !engaged.value)) connectDevice() else null
         // As it is now, not when Spotify answered: the reads since can have taken a while.
         fun remainingMs(): Long? {
-            val atSample = if (cp != null && track != null) track.durationMs - cp.progressMs else return null
+            val atSample = (cp?.durationMs ?: return null) - cp.progressMs
             return if (cp.isPlaying) atSample - (clock() - sampledAt).coerceAtLeast(0) else atSample
         }
         val head = withState {
             wake.tryReceive()
             if (recentAskedUnder != null && recent != null) lastPlayedBook.answeredRecentlyPlayed(recent, recentAskedUnder)
-            if (track?.id != lastTrackId && !unsettled) {
-                settleTrackChange(track?.id, spotifyQueue, (playedSince as? SpotifyResult.Ok)?.value)
+            if (itemId != lastItemId && !unsettled) {
+                settleTrackChange(itemId, spotifyQueue, (playedSince as? SpotifyResult.Ok)?.value)
             }
             _nowPlaying.value = lastPlayedBook.show(cp, playing, _nowPlaying.value, ::withPlayIntent)
-            if (remainingMs().let { it != null && it <= config.handoverLeadMs }) pickForHandOver(track?.id) else null
+            if (remainingMs().let { it != null && it <= config.handoverLeadMs }) pickForHandOver(itemId) else null
         }
         val handOverResult = head?.let { handOver(it) }
         if (cp == null) upcomingBook.reset() // read again as soon as something is active
         // After the hand-over, so Spotify's queue already has it.
-        val upcoming = if (upcomingBook.due(cp != null && !quiet, track?.id, handOverResult, cp?.isPlaying == true)) {
-            upcomingBook.markRead(track?.id)
+        val upcoming = if (upcomingBook.due(cp != null && !quiet, itemId, handOverResult, cp?.isPlaying == true)) {
+            upcomingBook.markRead(itemId)
             player.userQueue()
         } else {
             null
@@ -781,14 +783,14 @@ class PlaybackController(
                 else -> SpotifyHealth.Ok
             }
             val refused = handOverResult != null && handOverResult !is SpotifyResult.Ok
-            val handOverWaits = handOverCandidate(track?.id) != null
+            val handOverWaits = handOverCandidate(itemId) != null
             // The reads took so long that its moment came after it was decided on.
             val handOverLate = head == null && handOverWaits && cp?.isPlaying == true &&
                 remainingMs().let { it != null && it <= config.handoverLeadMs }
             val paceMs = pace.next(
                 Polled(
                     active = cp != null,
-                    trackId = track?.id,
+                    trackId = itemId,
                     isPlaying = cp?.isPlaying == true,
                     remainingMs = remainingMs(),
                     handOverWaits = handOverWaits,
@@ -854,7 +856,7 @@ class PlaybackController(
      */
     private fun needsSpotifyQueueCheck(trackId: String?): Boolean {
         val sent = _handedOver.value ?: return false
-        return trackId != lastTrackId && sent.track.id != trackId
+        return trackId != lastItemId && sent.track.id != trackId
     }
 
     /**
@@ -871,7 +873,7 @@ class PlaybackController(
      * ([RequestEvent.Started]) or [spotifyQueue] no longer has it. Then, when it is in [playedSince] (Spotify's
      * recently played since its hand-over), it played while nobody watched, e.g. while the app was closed: it gets
      * its [RequestEvent.Started] and goes to history. Otherwise (also when that read failed, [playedSince] null) it
-     * goes back to the head: rather played twice than, paid for, never. A failed queue check never gets here, so [lastTrackId] stays put and the next tick
+     * goes back to the head: rather played twice than, paid for, never. A failed queue check never gets here, so [lastItemId] stays put and the next tick
      * settles the change again.
      */
     private fun settleTrackChange(trackId: String?, spotifyQueue: List<String>?, playedSince: List<RecentTrack>?) {
@@ -895,8 +897,8 @@ class PlaybackController(
             }
             clearHandedOver()
         }
-        if (lastTrackId == null && playing == null) resumeInterrupted(trackId)
-        lastTrackId = trackId
+        if (lastItemId == null && playing == null) resumeInterrupted(trackId)
+        lastItemId = trackId
     }
 
     /**

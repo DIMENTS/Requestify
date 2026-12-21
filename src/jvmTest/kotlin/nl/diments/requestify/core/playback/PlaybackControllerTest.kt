@@ -158,6 +158,59 @@ class PlaybackControllerTest {
         assertEquals(1, player.callsTo("addToQueue").size)
     }
 
+    /** Spotify plays a file of the streamer's own, 200 s long, which it lists without a usable track. */
+    private fun FakeSpotifyPlayer.playsLocalFile(name: String, progressMs: Long) {
+        currentlyPlayingResult = SpotifyResult.Ok(
+            CurrentlyPlaying(track = null, progressMs, isPlaying = true, durationMs = 200_000, itemId = "spotify:local:$name"),
+        )
+    }
+
+    @Test
+    fun aRequestGoesToSpotifyNearTheEndOfALocalFile() = runTest {
+        val player = fakePlayer()
+        player.playsLocalFile("one", progressMs = 184_000)
+        val controller = controller(player)
+        controller.enqueue(r1)
+        controller.start()
+        runCurrent()
+        assertTrue(player.callsTo("addToQueue").isEmpty())
+
+        player.playsLocalFile("one", progressMs = 185_000)
+        advance(1_000)
+        assertEquals(listOf(r1.track.uri), player.callsTo("addToQueue").map { it.arg })
+        player.plays(r1.track)
+        advance(1_000)
+        assertEquals(r1, controller.nowPlaying.value?.request)
+    }
+
+    @Test
+    fun aRequestGoneFromSpotifysQueueBetweenTwoLocalFilesReturnsToHead() = runTest {
+        val player = fakePlayer()
+        player.playsLocalFile("one", progressMs = 185_000)
+        val controller = controller(player)
+        controller.enqueue(r1)
+        controller.start()
+        runCurrent()
+        assertEquals(r1, controller.handedOver.value)
+
+        player.playsLocalFile("two", progressMs = 0) // skipped twice in Spotify, before a poll saw R1
+        advance(1_000)
+        assertEquals(r1, controller.queue.value.head)
+        assertNull(controller.handedOver.value)
+    }
+
+    @Test
+    fun nothingIsHandedOverWhileSpotifyDoesNotSayWhatPlays() = runTest {
+        val player = fakePlayer()
+        player.plays(null, progressMs = 1_000) // an ad
+        val controller = controller(player)
+        controller.enqueue(r1)
+        controller.start()
+        advance(60_000)
+        assertTrue(player.callsTo("addToQueue").isEmpty())
+        assertEquals(r1, controller.queue.value.head)
+    }
+
     @Test
     fun noHandoverWhenRequestsClosed() = runTest {
         val player = fakePlayer()
