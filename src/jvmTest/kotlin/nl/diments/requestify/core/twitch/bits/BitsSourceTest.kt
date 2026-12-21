@@ -15,6 +15,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import nl.diments.requestify.core.intake.IntakeOutcome
 import nl.diments.requestify.core.intake.IntakeRecord
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -50,6 +51,7 @@ class BitsSourceTest {
     }
 
     private val idA = "A".repeat(22)
+    private val idB = "B".repeat(22)
     private fun link(id: String) = "https://open.spotify.com/track/$id"
 
     private class Harness(val rig: TwitchTestRig, val bits: BitsSource) {
@@ -272,6 +274,50 @@ class BitsSourceTest {
         assertNull(reply.replyTo)
         assertTrue(reply.message.startsWith("@Name u1 "), reply.message)
         assertTrue("Alpha" in reply.message, reply.message)
+    }
+
+    /** Nothing runs between the stop and the checks, like at Quit, which holds the thread these coroutines need. */
+    @Test
+    fun cheersNotHandledYetAreKeptWhenTheSourceStops() = runTest {
+        val h = harness()
+        h.rig.catalog.tracks[idB] = h.rig.track(idB, "Bravo")
+        h.rig.catalog.trackGates[idA] = CompletableDeferred() // a slow Spotify
+        h.cheer("c1", "Cheer100 ${link(idA)}")
+        awaitUntil("looking up") { h.rig.catalog.calls.isNotEmpty() }
+        h.cheer("c2", "Cheer100 ${link(idB)}", viewer = "u2")
+        h.cheer("c3", "Cheer50 ${link(idB)}", bits = 50, viewer = "u3")
+        h.cheer("c4", "Cheer100 great stream", viewer = "u4")
+        runCurrent()
+        h.cheer("c5", "Cheer250 ${link(idB)}", bits = 250, anonymous = true)
+        h.bits.stop()
+
+        assertEquals(listOf("c1", "c2", "c5"), h.rig.pending.pending.value.map { it.id })
+        val last = h.rig.pending.pending.value.last()
+        assertEquals(Payment.Bits(250), last.payment)
+        assertEquals("Anonymous", last.requester.displayName)
+        val refused = h.rig.rejectedEntries.single()
+        assertEquals("c3", refused.id, "never waiting: the rules alone would let it in")
+        assertEquals(RejectReason.BelowMinimum(100), refused.reason)
+
+        // The login died, but the app goes on: they are still requests.
+        h.rig.catalog.trackGates.clear()
+        advanceTimeBy(5_001)
+        awaitUntil("queued") { h.rig.queued.size == 3 }
+        assertEquals(setOf("c1", "c2", "c5"), h.rig.queued.map { it.id }.toSet())
+        assertEquals(listOf("c3"), h.rig.rejectedEntries.map { it.id })
+        awaitUntil("no longer waiting") { h.rig.pending.pending.value.isEmpty() }
+    }
+
+    @Test
+    fun cheersLeftWhileBitsAreOffAreNotKept() = runTest {
+        val h = harness()
+        h.rig.settings.setForTest { it.copy(twitch = it.twitch.copy(bitsEnabled = false)) }
+        h.cheer("c1", "Cheer100 ${link(idA)}")
+        h.bits.stop()
+
+        settle()
+        assertTrue(h.rig.pending.pending.value.isEmpty())
+        assertTrue(h.rig.queued.isEmpty())
     }
 
     @Test

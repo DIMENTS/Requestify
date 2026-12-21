@@ -3,9 +3,9 @@ package nl.diments.requestify.core.twitch.bits
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import nl.diments.requestify.core.intake.IncomingRequest
@@ -26,6 +26,12 @@ import nl.diments.requestify.resources.Res
 import nl.diments.requestify.resources.bits_anonymous
 import org.jetbrains.compose.resources.getString
 
+/** Bits are link-only: a cheer without a Spotify link is just a cheer (a spotify.link short link counts). */
+internal fun isBitsRequest(message: String): Boolean = when (classifySpotifyInput(message)) {
+    is SpotifyInput.SearchText, SpotifyInput.Empty -> false
+    else -> true
+}
+
 /**
  * Turns `channel.cheer` events into paid requests while Bits are switched on. Only a cheer with a Spotify link in its
  * message is a request (Bits are link-only; anything else is a plain cheer and ignored). With fewer Bits than the
@@ -34,6 +40,9 @@ import org.jetbrains.compose.resources.getString
  * Replies are plain chat messages (not threaded: a cheer has no chat message to reply to), starting with "@name"; an
  * anonymous cheerer is shown as "Anonymous" and addressed by no name. A request that had to wait for Spotify is
  * answered when it settles (`pendingResolved`), the others at once. Cheers are handled one at a time, in order.
+ *
+ * Twitch keeps no history of cheers, so one that arrived is never dropped: what [stop] finds unhandled goes to the
+ * intake too, which keeps it on disk.
  */
 class BitsSource(
     private val events: Flow<EventSubEvent>,
@@ -57,31 +66,67 @@ class BitsSource(
     private val lock = Any()
     private var job: Job? = null
 
+    /** The cheers the intake does not have yet, oldest first. Guarded by [lock]. */
+    private val waiting = ArrayDeque<EventSubEvent.Cheer>()
+
+    /** Tells the worker to look at [waiting] again. */
+    private val arrived = Channel<Unit>(Channel.CONFLATED)
+
+    /** The name an anonymous cheerer gets; in the app's language as soon as the source runs. */
+    @Volatile
+    private var anonymousName = "Anonymous"
+
     fun start() {
         synchronized(lock) {
             if (job?.isActive == true) return
             job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 // Both are subscribed before anything can arrive or settle (neither flow replays).
-                val inbox = Channel<EventSubEvent.Cheer>(Channel.UNLIMITED)
-                coroutineScope {
-                    launch(start = CoroutineStart.UNDISPATCHED) {
-                        intake.pendingResolved.collect { (incoming, outcome) -> settled(incoming, outcome) }
-                    }
-                    launch { for (cheer in inbox) handleSafely(cheer) }
-                    try {
-                        events.collect { event -> if (event is EventSubEvent.Cheer) inbox.trySend(event) }
-                    } finally {
-                        inbox.close()
-                    }
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    intake.pendingResolved.collect { (incoming, outcome) -> settled(incoming, outcome) }
+                }
+                launch { handleWaiting() }
+                // Unconfined: a cheer is in [waiting] before the connection goes on, so a stop() right after finds it.
+                launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) {
+                    events.collect { event -> if (event is EventSubEvent.Cheer) take(event) }
                 }
             }
         }
     }
 
+    /**
+     * Stops listening. The cheers not handled yet are with the intake when this returns: at Quit no coroutine gets a
+     * turn after it. The one being handled is there already.
+     */
     fun stop() {
-        synchronized(lock) {
+        val left = synchronized(lock) {
             job?.cancel()
             job = null
+            waiting.toList().also { waiting.clear() }
+        }
+        left.forEach(::handOver)
+    }
+
+    private fun handOver(cheer: EventSubEvent.Cheer) {
+        val twitch = settings.settings.value.twitch
+        if (twitch.bitsEnabled && isBitsRequest(cheer.message) && cheer.bits >= twitch.bitsMinimum) {
+            intake.keepForLater(incomingOf(cheer))
+        } else {
+            // One below the minimum is in the Rejected list before anything in here waits.
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { handleSafely(cheer) }
+        }
+    }
+
+    private fun take(cheer: EventSubEvent.Cheer) {
+        synchronized(lock) { waiting.addLast(cheer) }
+        arrived.trySend(Unit)
+    }
+
+    private suspend fun handleWaiting() {
+        while (true) {
+            // Here, as nothing may wait between taking a cheer out of [waiting] and handing it to the intake.
+            anonymousName = getString(Res.string.bits_anonymous)
+            val cheer = synchronized(lock) { waiting.removeFirstOrNull() }
+            if (cheer == null) arrived.receive() else handleSafely(cheer)
         }
     }
 
@@ -98,20 +143,9 @@ class BitsSource(
     private suspend fun handle(cheer: EventSubEvent.Cheer) {
         val twitch = settings.settings.value.twitch
         if (!twitch.bitsEnabled) return
-        // Bits are link-only: a cheer without a Spotify link is just a cheer (a spotify.link short link counts). It
-        // still goes to the intake, which ignores it and reports that for the Log; nothing is said in chat.
-        val input = classifySpotifyInput(cheer.message)
-        val incoming = IncomingRequest(
-            id = cheer.messageId,
-            input = cheer.message,
-            linkOnly = true,
-            requester = requesterOf(cheer),
-            source = RequestSource.BITS,
-            payment = Payment.Bits(cheer.bits),
-            receivedAtEpochMs = clock(),
-        )
-        if (input is SpotifyInput.SearchText || input is SpotifyInput.Empty) {
-            intake.submit(incoming)
+        val incoming = incomingOf(cheer)
+        if (!isBitsRequest(cheer.message)) {
+            intake.submit(incoming) // which ignores it and reports that for the Log; nothing is said in chat
             return
         }
         val outcome = if (cheer.bits < twitch.bitsMinimum) {
@@ -122,6 +156,16 @@ class BitsSource(
         }
         reply(incoming, outcome)
     }
+
+    private fun incomingOf(cheer: EventSubEvent.Cheer) = IncomingRequest(
+        id = cheer.messageId,
+        input = cheer.message,
+        linkOnly = true,
+        requester = requesterOf(cheer),
+        source = RequestSource.BITS,
+        payment = Payment.Bits(cheer.bits),
+        receivedAtEpochMs = clock(),
+    )
 
     /** A paid request that waited for Spotify has settled. */
     private suspend fun settled(incoming: IncomingRequest, outcome: IntakeOutcome) {
@@ -141,10 +185,10 @@ class BitsSource(
         replies.outcome(outcome, mention, refundedPoints = false)?.let { sender.send(it, replyTo = null) }
     }
 
-    private suspend fun requesterOf(cheer: EventSubEvent.Cheer): Requester {
+    private fun requesterOf(cheer: EventSubEvent.Cheer): Requester {
         val id = cheer.userId
         return if (cheer.isAnonymous || id == null) {
-            Requester(getString(Res.string.bits_anonymous))
+            Requester(anonymousName)
         } else {
             Requester(cheer.userName ?: cheer.userLogin ?: id, cheer.userLogin, id)
         }
