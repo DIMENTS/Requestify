@@ -70,6 +70,7 @@ import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.playback.SpotifyHealth
 import nl.diments.requestify.core.queue.PersistedPlayback
 import nl.diments.requestify.core.queue.RequestQueue
+import nl.diments.requestify.core.secrets.DpapiSecretStore
 import nl.diments.requestify.core.secrets.InMemorySecretStore
 import nl.diments.requestify.core.secrets.SecretKeys
 import nl.diments.requestify.core.secrets.SecretStore
@@ -79,6 +80,7 @@ import nl.diments.requestify.core.settings.TwitchAccount
 import nl.diments.requestify.core.settings.TwitchSettings
 import nl.diments.requestify.core.storage.AppPaths
 import nl.diments.requestify.core.storage.JsonFileStore
+import nl.diments.requestify.core.storage.SaveContext
 import nl.diments.requestify.core.stream.StreamState
 import nl.diments.requestify.core.twitch.RedemptionStatus
 import nl.diments.requestify.core.twitch.chat.awaitUntil
@@ -322,6 +324,69 @@ class AppGraphTest {
             scope.launch { delay(200); answer.complete(Unit) }
             assertTrue(graph.flushAll(5_000))
             assertEquals("r2", secrets.get(SecretKeys.TWITCH_REFRESH_TOKEN), "the only token Twitch still takes")
+        } finally {
+            scope.coroutineContext.job.cancelAndJoin()
+        }
+    }
+
+    /** The secrets.json of a user logged in to both; saving it fails while another program holds it ([saveWhileHeld]). */
+    private inner class HeldSecrets(scope: CoroutineScope) {
+        private val file = AppPaths(dir).secretsFile
+        private val context = SaveContext(scope, System::currentTimeMillis)
+        private val failures = AtomicInteger()
+        @Volatile private var held = false
+
+        val store = DpapiSecretStore(file, context, protect = ::protect, unprotect = { it }).apply {
+            val logins = loggedInToBoth()
+            for (key in listOf(SecretKeys.SPOTIFY_REFRESH_TOKEN, SecretKeys.TWITCH_REFRESH_TOKEN)) put(key, logins.get(key)!!)
+        }
+
+        private fun protect(plain: ByteArray): ByteArray {
+            if (!held) return plain
+            failures.incrementAndGet()
+            throw IOException("held")
+        }
+
+        /** Changes the Spotify token to [token] while the file is held, and lets it go after [tries] tries to save it. */
+        suspend fun saveWhileHeld(token: String, tries: Int) {
+            store.awaitSaved()
+            held = true
+            store.put(SecretKeys.SPOTIFY_REFRESH_TOKEN, token)
+            await("$tries failed saves") { failures.get() == tries }
+            held = false
+        }
+
+        /** The Spotify token the next start finds. */
+        fun saved(): String? = DpapiSecretStore(file, context, protect = { it }, unprotect = { it }).get(SecretKeys.SPOTIFY_REFRESH_TOKEN)
+    }
+
+    @Test
+    fun theExitTriesASecretThatCouldNotBeSavedAgainAtOnce() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val secrets = HeldSecrets(scope)
+            val graph = AppGraph(AppPaths(dir), secrets.store, unreachable(), scope)
+            secrets.saveWhileHeld("s2", tries = 2) // by itself the next try is 2 s away
+            assertTrue(graph.flushAll(1_500))
+            assertEquals("s2", secrets.saved())
+        } finally {
+            scope.coroutineContext.job.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun aTwitchThatDoesNotAnswerDoesNotHoldUpASecretAtTheExit() = runBlocking {
+        val asked = CompletableDeferred<Unit>()
+        val hang = MockEngine { asked.complete(Unit); delay(60_000); respondError(HttpStatusCode.ServiceUnavailable) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val secrets = HeldSecrets(scope)
+            val graph = AppGraph(AppPaths(dir), secrets.store, hang, scope)
+            graph.mayInstallAtStartNow(timeoutMs = 500)
+            assertTrue(asked.isCompleted, "the Twitch login is being refreshed")
+            secrets.saveWhileHeld("s2", tries = 1) // by itself the next try is 1 s away
+            graph.flushAll(700)
+            assertEquals("s2", secrets.saved())
         } finally {
             scope.coroutineContext.job.cancelAndJoin()
         }

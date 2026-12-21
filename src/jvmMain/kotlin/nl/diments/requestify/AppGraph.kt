@@ -735,10 +735,11 @@ class AppGraph(
             { redemptionOutbox.flush(timeoutMs) },
             {
                 withTimeoutOrNull(timeoutMs) {
-                    // A login being refreshed first: Twitch no longer takes the saved token, only the one it answers with.
+                    launch { secrets.flush(timeoutMs) } // what waits for its next try goes now, however slow Twitch is
+                    // A login being refreshed: Twitch no longer takes the saved token, only the one it answers with.
                     withTimeoutOrNull(EXIT_REFRESH_TIMEOUT_MS) { twitchAuth.awaitRefresh(); twitchBot.auth.awaitRefresh() }
-                    secrets.awaitSaved()
-                } != null
+                    secrets.flush(timeoutMs)
+                } == true
             },
             { withTimeoutOrNull(timeoutMs) { controller.awaitSaved() } != null },
             { withTimeoutOrNull(timeoutMs) { intake.awaitRejectionsSavedLater() } != null },
