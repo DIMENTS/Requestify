@@ -31,6 +31,8 @@ data class Settings(
     val welcomeDone: Boolean = false,
     /** The wizard's card when the window closed halfway: it resumes there. Null: not started, or done. */
     val welcomeStep: WizardStep? = null,
+    /** The overlay for OBS. */
+    val overlay: OverlaySettings = OverlaySettings(),
 )
 
 /** The welcome wizard's cards, in order. Names are stable (kept in settings.json). */

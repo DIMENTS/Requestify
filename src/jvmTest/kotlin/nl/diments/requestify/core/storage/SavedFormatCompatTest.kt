@@ -16,6 +16,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import nl.diments.requestify.core.model.IgnoredReason
 import nl.diments.requestify.core.settings.KeyExpiryNotice
+import nl.diments.requestify.core.settings.OverlayLayout
+import nl.diments.requestify.core.settings.OverlaySettings
+import nl.diments.requestify.core.settings.OverlayVisibility
 import nl.diments.requestify.core.log.LogConnectionState
 import nl.diments.requestify.core.log.LogRecord
 import nl.diments.requestify.core.log.LogService
@@ -303,6 +306,17 @@ class SavedFormatCompatTest {
         val old = AppJson.instance.decodeFromString(Settings.serializer(), "{}")
         assertEquals(false, old.welcomeDone)
         assertEquals(null, old.welcomeStep)
+    }
+
+    /** The choices for the overlay in OBS are kept in settings.json under these names. */
+    @Test
+    fun overlaySettingsArePinned() {
+        val overlay = OverlaySettings(enabled = true, OverlayLayout.Large, OverlayVisibility.PerSong, showNext = true, hideDonorNames = true)
+        val json = AppJson.instance.encodeToString(Settings.serializer(), Settings(overlay = overlay))
+        assertTrue(""""overlay":{"enabled":true,"layout":"large","visibility":"per_song","showNext":true,"hideDonorNames":true}""" in json, json)
+        assertEquals("\"compact\"", AppJson.instance.encodeToString(OverlayLayout.serializer(), OverlayLayout.Compact))
+        assertEquals("\"always\"", AppJson.instance.encodeToString(OverlayVisibility.serializer(), OverlayVisibility.Always))
+        assertEquals(OverlaySettings(enabled = false), AppJson.instance.decodeFromString(Settings.serializer(), "{}").overlay, "off for who had Requestify already")
     }
 
     /** Which version's "Bijgewerkt" card was closed is kept in settings.json under this name. */

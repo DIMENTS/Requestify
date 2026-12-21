@@ -136,6 +136,39 @@
     <string name="settings_start_hidden">Starts hidden in the system tray when you sign in to Windows.</string>
     <string name="settings_start_only_installed">Only in the installed app.</string>
     <string name="settings_start_disabled_in_task_manager">Switched off in Task Manager → Startup apps. Switch it on here to turn it back on.</string>
+
+    <!-- Settings: the overlay for OBS, then the words on its page (viewers read those) -->
+    <string name="overlay_title">Overlay for OBS</string>
+    <string name="overlay_enabled">Use the overlay</string>
+    <string name="overlay_enabled_hint">A see-through page for your stream, with the song that’s playing and who requested it.</string>
+    <string name="overlay_port_taken">Another program is using port %1$d, so the overlay can’t start. Close that program; Requestify keeps trying.</string>
+    <string name="overlay_retry">Try again</string>
+    <string name="overlay_add">Add it to OBS</string>
+    <string name="overlay_step_source">In OBS, click + under Sources and choose Browser.</string>
+    <string name="overlay_step_link">Paste the link as the URL.</string>
+    <string name="overlay_step_size">Set the width to %1$d and the height to %2$d.</string>
+    <string name="overlay_add_hint">Nothing showing in OBS? Start Requestify first, then refresh the source in OBS.</string>
+    <string name="overlay_copy_link">Copy link</string>
+    <string name="overlay_preview">Open preview</string>
+    <string name="overlay_layout">Layout</string>
+    <string name="overlay_layout_compact">Compact</string>
+    <string name="overlay_layout_large">Large</string>
+    <string name="overlay_visibility">On screen</string>
+    <string name="overlay_visibility_always">Always</string>
+    <string name="overlay_visibility_song">10 s per song</string>
+    <string name="overlay_visibility_always_hint">Shows while a song is playing and fades out when it’s paused.</string>
+    <string name="overlay_visibility_song_hint">Every new song shows for 10 seconds.</string>
+    <string name="overlay_show_next">Show the next requests</string>
+    <string name="overlay_hide_donors">Hide donor names</string>
+    <string name="overlay_hide_donors_hint">Requests through DonoLink and StreamElements then say “Anonymous”.</string>
+    <string name="overlay_next">UP NEXT</string>
+    <string name="overlay_own_music">The streamer’s own music</string>
+    <string name="overlay_streamers_pick">The streamer’s pick</string>
+    <string name="overlay_anonymous">Anonymous</string>
+    <string name="overlay_demo_title">Example song</string>
+    <string name="overlay_demo_artist">An artist</string>
+    <string name="overlay_demo_viewer">viewer</string>
+
     <string name="save_failed">Can’t change this yet: its file can’t be read. Try again in a moment.</string>
     <string name="settings_load_failed">Couldn’t read your settings, so Requestify uses the defaults until it can read them again.</string>
     <string name="save_problem">Can’t save %1$s. Your changes stay; Requestify keeps trying.</string>

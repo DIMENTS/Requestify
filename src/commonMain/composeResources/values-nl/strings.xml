@@ -136,6 +136,39 @@
     <string name="settings_start_hidden">Start verborgen in het systeemvak als je je aanmeldt bij Windows.</string>
     <string name="settings_start_only_installed">Alleen in de geïnstalleerde app.</string>
     <string name="settings_start_disabled_in_task_manager">Uitgezet in Taakbeheer → Opstart-apps. Zet hem hier aan om dat terug te draaien.</string>
+
+    <!-- Settings: the overlay for OBS, then the words on its page (viewers read those) -->
+    <string name="overlay_title">Overlay voor OBS</string>
+    <string name="overlay_enabled">Overlay gebruiken</string>
+    <string name="overlay_enabled_hint">Een doorzichtige pagina voor je stream, met het nummer dat speelt en wie het heeft aangevraagd.</string>
+    <string name="overlay_port_taken">Een ander programma gebruikt poort %1$d, dus de overlay kan niet starten. Sluit dat programma af; Requestify blijft het proberen.</string>
+    <string name="overlay_retry">Opnieuw proberen</string>
+    <string name="overlay_add">Toevoegen in OBS</string>
+    <string name="overlay_step_source">Klik in OBS bij Bronnen op + en kies Browser.</string>
+    <string name="overlay_step_link">Plak de link bij URL.</string>
+    <string name="overlay_step_size">Zet de breedte op %1$d en de hoogte op %2$d.</string>
+    <string name="overlay_add_hint">Zie je niets in OBS? Start eerst Requestify en ververs dan de bron in OBS.</string>
+    <string name="overlay_copy_link">Link kopiëren</string>
+    <string name="overlay_preview">Voorbeeld openen</string>
+    <string name="overlay_layout">Indeling</string>
+    <string name="overlay_layout_compact">Compact</string>
+    <string name="overlay_layout_large">Groot</string>
+    <string name="overlay_visibility">In beeld</string>
+    <string name="overlay_visibility_always">Altijd</string>
+    <string name="overlay_visibility_song">10 s per nummer</string>
+    <string name="overlay_visibility_always_hint">In beeld zolang er iets speelt; bij pauze verdwijnt hij.</string>
+    <string name="overlay_visibility_song_hint">Elk nieuw nummer komt 10 seconden in beeld.</string>
+    <string name="overlay_show_next">Volgende verzoeken tonen</string>
+    <string name="overlay_hide_donors">Namen van donateurs verbergen</string>
+    <string name="overlay_hide_donors_hint">Bij verzoeken via DonoLink en StreamElements staat dan ‘Anoniem’.</string>
+    <string name="overlay_next">HIERNA</string>
+    <string name="overlay_own_music">Eigen muziek van de streamer</string>
+    <string name="overlay_streamers_pick">Keuze van de streamer</string>
+    <string name="overlay_anonymous">Anoniem</string>
+    <string name="overlay_demo_title">Voorbeeldnummer</string>
+    <string name="overlay_demo_artist">Een artiest</string>
+    <string name="overlay_demo_viewer">kijker</string>
+
     <string name="save_failed">Dit kan nog niet worden gewijzigd: het bestand kan niet worden gelezen. Probeer het zo opnieuw.</string>
     <string name="settings_load_failed">Je instellingen konden niet worden gelezen, dus Requestify gebruikt de standaardinstellingen tot dat weer lukt.</string>
     <string name="save_problem">Kan %1$s niet opslaan. Je wijzigingen blijven staan; Requestify blijft het proberen.</string>
