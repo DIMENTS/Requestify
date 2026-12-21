@@ -32,7 +32,7 @@ internal class UpcomingBook(private val config: PlaybackConfig, private val cloc
         stale = false
     }
 
-    /** Something changed Spotify's queue (a skip or previous): read it on the next tick. */
+    /** Spotify's queue changed (a skip or previous), or what was read may be too old: read it on the next tick. */
     fun markStale() {
         stale = true
     }

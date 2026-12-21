@@ -145,6 +145,9 @@ class PlaybackController(
     /** When Spotify's queue is read, and what of it is shown. Guarded by [spotifyMutex]. */
     private val upcomingBook = UpcomingBook(config, clock)
 
+    /** Whether Spotify still has [handedOver] behind the songs it lists. Guarded by [spotifyMutex]. */
+    private val queueEnd = QueueEndBook(config, clock)
+
     /** When Spotify's devices are read while nothing is active, and which is made active. Guarded by [spotifyMutex]. */
     private val deviceBook = DeviceBook(config, clock)
 
@@ -769,7 +772,7 @@ class PlaybackController(
                 _upcoming.value = emptyList()
             } else {
                 commandFoundNoDevice = false
-                if (upcoming is SpotifyResult.Ok) _upcoming.value = upcomingBook.from(upcoming.value, _handedOver.value)
+                if (upcoming is SpotifyResult.Ok) showUpcoming(upcoming.value)
             }
             if (connect?.madeActive == true) commandFoundNoDevice = false
             if (handOverResult != null) handOverHeld = healthOf(handOverResult) as? SpotifyHealth.RateLimited
@@ -811,6 +814,13 @@ class PlaybackController(
             val asked = retryAfterMs(limited)
             NextTick(maxOf(asked, pollMs), deafMs = asked)
         }
+    }
+
+    /** Spotify's queue holds [tracks]. Caller holds [spotifyMutex] and [stateMutex]. */
+    private fun showUpcoming(tracks: List<Track>) {
+        val sent = _handedOver.value
+        _upcoming.value = upcomingBook.from(tracks, sent)
+        if (sent != null && queueEnd.listed(tracks.map { it.id }, sent.track.id)) upcomingBook.markStale()
     }
 
     /**
@@ -870,11 +880,12 @@ class PlaybackController(
 
     /**
      * Spotify moved on to [trackId]: the playing request is done, and the handed-over one either plays now
-     * ([RequestEvent.Started]) or [spotifyQueue] no longer has it. Then, when it is in [playedSince] (Spotify's
-     * recently played since its hand-over), it played while nobody watched, e.g. while the app was closed: it gets
-     * its [RequestEvent.Started] and goes to history. Otherwise (also when that read failed, [playedSince] null) it
-     * goes back to the head: rather played twice than, paid for, never. A failed queue check never gets here, so [lastItemId] stays put and the next tick
-     * settles the change again.
+     * ([RequestEvent.Started]) or Spotify no longer has it: [spotifyQueue] does not list it, nor can it come after what
+     * is listed ([queueEnd]). Then, when it is in [playedSince] (Spotify's recently played since its hand-over), it
+     * played while nobody watched, e.g. while the app was closed: it gets its [RequestEvent.Started] and goes to
+     * history. Otherwise (also when that read failed, [playedSince] null) it goes back to the head: rather played twice
+     * than, paid for, never. A failed queue check never gets here, so [lastItemId] stays put and the next tick settles
+     * the change again.
      */
     private fun settleTrackChange(trackId: String?, spotifyQueue: List<String>?, playedSince: List<RecentTrack>?) {
         playing?.let {
@@ -888,14 +899,15 @@ class PlaybackController(
             playing = sent
             clearHandedOver()
             unsentEvents += RequestEvent.Started(sent)
-        } else if (sent != null && spotifyQueue != null && sent.track.id !in spotifyQueue) {
+        } else if (sent != null && spotifyQueue != null) {
             if (playedSince.orEmpty().any { it.track.id == sent.track.id }) {
                 unsentEvents += RequestEvent.Started(sent)
                 addToHistory(sent) // after the playing one, which ended before it started
-            } else {
+                clearHandedOver()
+            } else if (!queueEnd.stillHas(sent.track.id, spotifyQueue)) {
                 _queue.value = _queue.value.addFirst(sent)
+                clearHandedOver()
             }
-            clearHandedOver()
         }
         if (lastItemId == null && playing == null) resumeInterrupted(trackId)
         lastItemId = trackId
@@ -969,6 +981,7 @@ class PlaybackController(
     private fun markHandedOver(request: Request) {
         _handedOver.value = request
         handedOverAt = clock()
+        queueEnd.handedOver()
         _queue.value = _queue.value.remove(request.id)
         unsentEvents += RequestEvent.HandedOver(request)
     }
