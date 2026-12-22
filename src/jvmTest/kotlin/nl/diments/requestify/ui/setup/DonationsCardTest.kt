@@ -20,6 +20,8 @@ import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -202,5 +204,33 @@ class DonationsCardTest {
         waitForIdle()
 
         onNodeWithText("Tips made while Requestify is off are not picked up.").assertIsDisplayed()
+    }
+
+    @Test
+    fun aMinimumIsReadAsItIsWritten() {
+        val dutch = Locale.forLanguageTag("nl-NL")
+        val cases = listOf(
+            // A lone separator before three digits is the thousands separator of the language, if it is that at all.
+            Triple("1.000", dutch, 100_000L), Triple("1,000", Locale.ENGLISH, 100_000L),
+            Triple("1.000,00", dutch, 100_000L), Triple("1,000.00", Locale.ENGLISH, 100_000L),
+            Triple("1.000.000", dutch, 100_000_000L), Triple("1.000,5", dutch, 100_050L),
+            Triple("1 000", Locale.FRANCE, 100_000L), Triple("1\u202F000,50", Locale.FRANCE, 100_050L),
+            Triple("0.500", dutch, 50L), Triple("1000.000", dutch, 100_000L),
+            // Both decimal separators work in every language.
+            Triple("1,50", dutch, 150L), Triple("1.50", dutch, 150L), Triple("1,50", Locale.ENGLISH, 150L), Triple("1.50", Locale.ENGLISH, 150L),
+            Triple("2", dutch, 200L), Triple(" 2 ", dutch, 200L), Triple("2,", dutch, 200L), Triple(".5", Locale.ENGLISH, 50L),
+        )
+        for ((text, locale, cents) in cases) assertEquals(cents, parseCents(text, locale), "\"$text\" in $locale")
+        val none = listOf("", " ", ".", "NaN", "∞", "5abc", "1e3", "-5", "1,50,00", "1.2.3", "9".repeat(30))
+        for (text in none) for (locale in listOf(dutch, Locale.ENGLISH)) assertNull(parseCents(text, locale), "\"$text\" in $locale")
+    }
+
+    @Test
+    fun theMinimumIsShownWithoutAThousandsSeparator() = runComposeUiTest {
+        val vm = vm(expiry = null)
+        vm.choose(DonationSourceKind.DonoLink)
+        vm.setMinimum(123_400)
+        setContent { RequestifyTheme(BrandSeed, dark = true) { DonationsCard(vm) } }
+        onNodeWithText("1234.00").assertIsDisplayed()
     }
 }

@@ -37,8 +37,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
+import java.math.RoundingMode
+import java.text.DecimalFormatSymbols
 import java.text.NumberFormat
-import java.text.ParseException
 import java.util.Locale
 import nl.diments.requestify.core.donations.DonationStatus
 import nl.diments.requestify.core.settings.DonationSourceKind
@@ -301,17 +302,30 @@ private fun MinimumField(state: DonationsCardState, vm: DonationsSetupViewModel)
 private fun formatAmount(cents: Long, locale: Locale): String = NumberFormat.getNumberInstance(locale).apply {
     minimumFractionDigits = 2
     maximumFractionDigits = 2
+    isGroupingUsed = false
 }.format(BigDecimal.valueOf(cents, 2))
 
-/** "1,50", "1.50" or "2" as cents; null when it is no amount. */
+/** Whole groups of three digits, as in "1.000" or "1,000,000.50", with either separator for the thousands. */
+private val GroupedAmount = Regex("""([1-9]\d{0,2}(?:([.,])\d{3})(?:\2\d{3})*)(?:(?!\2)[.,](\d*))?""")
+private val PlainAmount = Regex("""(\d*)(?:[.,](\d*))?""")
+
+/**
+ * "1,50", "1.50", "2" or "1.000,50" as cents, in every language; null when it is no amount. Only a lone separator
+ * before three digits ("1.000") depends on [locale]: it is the thousands separator where that is what the language
+ * uses it for, else the decimal one.
+ */
 internal fun parseCents(text: String, locale: Locale): Long? {
-    val trimmed = text.trim()
-    if (trimmed.isEmpty()) return null
-    val normalized = trimmed.replace(',', '.')
-    normalized.toBigDecimalOrNull()?.let { return it.movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).toLong() }
-    return try {
-        BigDecimal(NumberFormat.getNumberInstance(locale).parse(trimmed).toString()).movePointRight(2).toLong()
-    } catch (_: ParseException) {
-        null
+    // Some languages separate the thousands with a space or an apostrophe, which cannot mean anything else.
+    val typed = text.filterNot { it.isWhitespace() || it == '\'' || it == '’' }
+    if (typed.none { it.isDigit() }) return null
+    val thousands = DecimalFormatSymbols.getInstance(locale).groupingSeparator
+    val grouped = GroupedAmount.matchEntire(typed)?.takeIf { typed.count { c -> c == '.' || c == ',' } > 1 || thousands in typed }
+    val (whole, decimals) = if (grouped != null) {
+        grouped.groupValues[1].filter { it.isDigit() } to grouped.groupValues[3]
+    } else {
+        val plain = PlainAmount.matchEntire(typed) ?: return null
+        plain.groupValues[1] to plain.groupValues[2]
     }
+    val cents = BigDecimal("0$whole.${decimals}0").movePointRight(2).setScale(0, RoundingMode.HALF_UP)
+    return if (cents > BigDecimal.valueOf(Long.MAX_VALUE)) null else cents.toLong()
 }
