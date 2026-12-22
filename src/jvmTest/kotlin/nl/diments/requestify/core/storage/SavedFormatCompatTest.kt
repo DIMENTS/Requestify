@@ -446,6 +446,19 @@ class SavedFormatCompatTest {
         assertEquals(null, AppJson.instance.decodeFromString(Settings.serializer(), "{}").twitch.bot, "old settings read")
     }
 
+    /** The chat commands keep their saved names; settings from before `!requests` read with its default name. */
+    @Test
+    fun theChatCommandNamesArePinned() {
+        val names = nl.diments.requestify.core.settings.ChatCommandNames.serializer()
+        val json = """{"request":"a","song":"b","queue":"c","wrongSong":"d","skip":"e","remove":"f","blacklist":"g","requests":"h"}"""
+        val read = AppJson.instance.decodeFromString(names, json)
+        assertEquals(nl.diments.requestify.core.settings.ChatCommandNames("a", "b", "c", "d", "e", "f", "g", requests = "h"), read)
+        for (field in json.removeSurrounding("{", "}").split(",")) {
+            assertTrue(field in AppJson.instance.encodeToString(names, read), field)
+        }
+        assertEquals("requests", AppJson.instance.decodeFromString(names, """{"request":"a"}""").requests)
+    }
+
     /** Whose channel each linked reward is (settings.json): refunds find their way back with it after a login change. */
     @Test
     fun theOwnersOfTheLinkedRewardsArePinned() {

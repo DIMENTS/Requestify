@@ -45,6 +45,7 @@ import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.SettingsStore
 import nl.diments.requestify.core.settings.TwitchAccount
 import nl.diments.requestify.core.settings.TwitchSettings
+import nl.diments.requestify.core.settings.setForTest
 import nl.diments.requestify.core.twitch.FakeTwitch
 import nl.diments.requestify.core.twitch.auth.TwitchAuthStatus
 import nl.diments.requestify.core.twitch.points.FakeRewardsHelix
@@ -234,6 +235,23 @@ class TwitchSetupViewModelTest {
         assertEquals("sr", p.settings.settings.value.twitch.commands.request, "not saved")
         assertEquals(mapOf(CommandField.Request to CommandError.Whitespace), p.vm.commandErrors.value)
         assertEquals(mapOf(CommandField.Song to CommandError.Whitespace), commandNameErrors(ChatCommandNames(song = "now\tplaying")))
+    }
+
+    /** The name of a command that came with an update may be in use: the card says so before anything is typed. */
+    @Test
+    fun aNewCommandWhoseNameIsTakenShowsSoAtOnce() = runTest {
+        val p = parts(loggedIn = true, account = account)
+        p.vm.onCommandName { it.copy(requests = "requests", request = "aanvraag") }
+        assertTrue(p.vm.commandErrors.value.isEmpty())
+        p.settings.setForTest { it.copy(twitch = it.twitch.copy(commands = ChatCommandNames(request = "requests"))) } // as an older version saved it
+        val vm = TwitchSetupParts(dir, backgroundScope, settings = p.settings).vm
+        assertEquals(
+            mapOf(CommandField.Request to CommandError.Duplicate, CommandField.Requests to CommandError.Duplicate),
+            vm.commandErrors.value,
+        )
+        vm.onCommandName { it.copy(requests = "verzoeken") }
+        assertEquals(ChatCommandNames(request = "requests", requests = "verzoeken"), p.settings.settings.value.twitch.commands)
+        assertTrue(vm.commandErrors.value.isEmpty())
     }
 
     @Test

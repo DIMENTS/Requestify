@@ -25,13 +25,15 @@ import nl.diments.requestify.core.intake.RequestIntake
 import nl.diments.requestify.core.twitch.TwitchApi
 import nl.diments.requestify.core.twitch.TwitchResult
 import nl.diments.requestify.core.twitch.bits.isBitsRequest
+import nl.diments.requestify.core.stream.RequestsGate
 import nl.diments.requestify.core.twitch.eventsub.EventSubClient
 import nl.diments.requestify.core.twitch.eventsub.EventSubEvent
 
 /**
  * Turns the broadcaster's chat into requests and answers: `!sr`, `!song`, `!queue` and `!wrongsong`, each answered as
  * a reply to the viewer's message through [sender]. Moderators and the broadcaster also have `!skip`, `!remove n`
- * and `!blacklist`; anyone else using them is ignored.
+ * and `!blacklist`; anyone else using them is ignored. So it is with `!requests`, which opens and closes requests, but a
+ * moderator can only use that during a stream.
  *
  * Ignored: everything while chat is switched off, messages from another channel in a shared chat (their
  * `sourceBroadcasterId` is not the broadcaster's), and the app's own replies. A `!sr` in a cheer or a redemption that
@@ -54,6 +56,8 @@ class TwitchChat(
     private val broadcasterId: () -> String?,
     private val scope: CoroutineScope,
     private val clock: () -> Long,
+    /** What `!requests` opens and closes; null: that command is not there. */
+    private val gate: RequestsGate? = null,
 ) {
     constructor(
         eventSub: EventSubClient,
@@ -66,7 +70,8 @@ class TwitchChat(
         broadcasterId: () -> String?,
         scope: CoroutineScope,
         clock: () -> Long,
-    ) : this(eventSub.events, intake, controller, api, settings, replies, sender, broadcasterId, scope, clock)
+        gate: RequestsGate,
+    ) : this(eventSub.events, intake, controller, api, settings, replies, sender, broadcasterId, scope, clock, gate)
 
     private val lock = Any()
     private var job: Job? = null
@@ -137,6 +142,7 @@ class TwitchChat(
             ChatCommand.Skip -> if (isModerator(message)) skip(message)
             is ChatCommand.Remove -> if (isModerator(message)) remove(message, command.position, twitch.commands.remove)
             ChatCommand.Blacklist -> if (isModerator(message)) blacklist(message)
+            is ChatCommand.Requests -> gate?.let { requests(message, command.word, it, twitch.commands.requests) }
         }
     }
 
@@ -265,6 +271,22 @@ class TwitchChat(
         if (!intake.blockTrack(track, by = message.chatterLogin)) return reply(message, replies.blacklistFailed(null))
         val skipped = controller.skipIfPlaying(track.id)
         reply(message, if (skipped) replies.blacklisted(track, null) else replies.blockedNotSkipped(track, null))
+    }
+
+    /**
+     * Opens or closes requests, or starts their last round, and says how they stand then; without a word it only says so.
+     * The broadcaster always may, a moderator only during a stream (the broadcaster's own choice while offline stays),
+     * and anyone else is ignored without a word. [commandName] is for the reply to another word than those.
+     */
+    private suspend fun requests(message: EventSubEvent.ChatMessage, word: RequestsWord?, gate: RequestsGate, commandName: String) {
+        val role = roleOf(message.badges)
+        if (role < ChatRole.Moderator || role == ChatRole.Moderator && !gate.status.value.live) return
+        when (word) {
+            RequestsWord.Unknown -> return reply(message, replies.requestsUsage(commandName, null))
+            is RequestsWord.Choose -> gate.setMode(word.mode, by = message.chatterName.takeIf { role == ChatRole.Moderator })
+            null -> Unit
+        }
+        reply(message, replies.requests(gate.status.value.mode, null))
     }
 
     private fun reply(message: EventSubEvent.ChatMessage, text: String) = sender.send(text, message.messageId)

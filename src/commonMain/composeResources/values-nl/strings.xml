@@ -316,6 +316,7 @@
     <string name="twitch_command_skip">Overslaan</string>
     <string name="twitch_command_remove">Verwijderen</string>
     <string name="twitch_command_blacklist">Blacklist</string>
+    <string name="twitch_command_requests">Verzoeken open of dicht</string>
     <string name="twitch_command_blank">Vul een naam in</string>
     <string name="twitch_command_duplicate">Een ander commando gebruikt deze naam al</string>
     <string name="twitch_command_whitespace">Eén woord, zonder spaties</string>
@@ -415,6 +416,7 @@
         <item quantity="one">Je hebt al %1$d verzoekje in de wachtrij.</item>
         <item quantity="other">Je hebt al %1$d verzoekjes in de wachtrij.</item>
     </plurals>
+    <string name="chat_rejected_last_round">Het is de laatste ronde: er kunnen geen verzoekjes meer bij.</string>
     <string name="chat_rejected_cooldown">Wacht %1$s voor je volgende verzoekje.</string>
     <string name="chat_rejected_duplicate">Dat nummer staat al in de wachtrij of is net gespeeld.</string>
     <string name="chat_rejected_below_minimum">Verzoekjes kosten minimaal %1$d Bits.</string>
@@ -444,6 +446,10 @@
     <string name="chat_blacklist_failed">Kon dat nummer nu niet blokkeren.</string>
     <string name="chat_remove_none">Geen positie %1$s.</string>
     <string name="chat_remove_usage">Gebruik: %1$s &lt;positie&gt;</string>
+    <string name="chat_requests_open">Verzoekjes zijn open.</string>
+    <string name="chat_requests_last_round">Laatste ronde: er kunnen geen verzoekjes meer bij, de wachtrij speelt nog door.</string>
+    <string name="chat_requests_closed">Verzoekjes zijn gesloten.</string>
+    <string name="chat_requests_usage">Gebruik: %1$s open, laatste of dicht</string>
     <string name="bits_anonymous">Anoniem</string>
     <!-- Logboek (plan 3) -->
     <string name="nav_log">Logboek</string>

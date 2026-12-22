@@ -8,6 +8,7 @@ import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.playback.NowPlayingKind
 import nl.diments.requestify.core.playback.PlaybackSnapshot
 import nl.diments.requestify.core.settings.ChatPermission
+import nl.diments.requestify.core.stream.RequestsMode
 import nl.diments.requestify.resources.Res
 import nl.diments.requestify.resources.chat_added
 import nl.diments.requestify.resources.chat_added_soon
@@ -32,6 +33,7 @@ import nl.diments.requestify.resources.chat_rejected_closed
 import nl.diments.requestify.resources.chat_rejected_cooldown
 import nl.diments.requestify.resources.chat_rejected_duplicate
 import nl.diments.requestify.resources.chat_rejected_explicit
+import nl.diments.requestify.resources.chat_rejected_last_round
 import nl.diments.requestify.resources.chat_rejected_no_match
 import nl.diments.requestify.resources.chat_rejected_not_a_track
 import nl.diments.requestify.resources.chat_rejected_not_a_track_generic
@@ -48,6 +50,10 @@ import nl.diments.requestify.resources.chat_rejected_too_short
 import nl.diments.requestify.resources.chat_rejected_track_blocked
 import nl.diments.requestify.resources.chat_rejected_unplayable
 import nl.diments.requestify.resources.chat_rejected_viewer_limit
+import nl.diments.requestify.resources.chat_requests_closed
+import nl.diments.requestify.resources.chat_requests_last_round
+import nl.diments.requestify.resources.chat_requests_open
+import nl.diments.requestify.resources.chat_requests_usage
 import nl.diments.requestify.resources.chat_song_nothing
 import nl.diments.requestify.resources.chat_song_own_music
 import nl.diments.requestify.resources.chat_song_plain
@@ -67,9 +73,9 @@ import org.jetbrains.compose.resources.getString
 /**
  * All chat texts, in the app language. None starts with `!`, so the app's own messages are never read back as
  * commands. [mention] ("@name ") is put in front of replies that are not threaded; a reply to a message already
- * shows who it answers.
+ * shows who it answers. During the [lastRound] a request refused because requests are closed hears that it is that.
  */
-class ChatReplies {
+class ChatReplies(private val lastRound: () -> Boolean = { false }) {
     /** Null when nothing is said: ViewerBlocked, Ignored, Pending. */
     suspend fun outcome(outcome: IntakeOutcome, mention: String?, refundedPoints: Boolean): String? = when (outcome) {
         is IntakeOutcome.Accepted -> mentioned(mention, accepted(outcome))
@@ -191,6 +197,20 @@ class ChatReplies {
         },
     )
 
+    /** `!requests`: how requests stand, also right after the command changed that. */
+    suspend fun requests(mode: RequestsMode, mention: String?): String = mentioned(
+        mention,
+        when (mode) {
+            RequestsMode.Open -> getString(Res.string.chat_requests_open)
+            RequestsMode.LastRound -> getString(Res.string.chat_requests_last_round)
+            RequestsMode.Closed -> getString(Res.string.chat_requests_closed)
+        },
+    )
+
+    /** `!requests` with another word than the ones it knows; it is configured as [commandName]. */
+    suspend fun requestsUsage(commandName: String, mention: String?): String =
+        mentioned(mention, getString(Res.string.chat_requests_usage, "!$commandName"))
+
     private suspend fun accepted(outcome: IntakeOutcome.Accepted): String {
         val track = outcome.request.track
         val name = track.name
@@ -217,7 +237,7 @@ class ChatReplies {
         RejectReason.Explicit -> getString(Res.string.chat_rejected_explicit)
         is RejectReason.TooShort -> getString(Res.string.chat_rejected_too_short, minSec(reason.minMs))
         is RejectReason.TooLong -> getString(Res.string.chat_rejected_too_long, minSec(reason.maxMs))
-        RejectReason.Closed -> getString(Res.string.chat_rejected_closed)
+        RejectReason.Closed -> getString(if (lastRound()) Res.string.chat_rejected_last_round else Res.string.chat_rejected_closed)
         is RejectReason.QueueFull -> getPluralString(Res.plurals.chat_rejected_queue_full, reason.max, reason.max)
         is RejectReason.ViewerLimit -> getPluralString(Res.plurals.chat_rejected_viewer_limit, reason.max, reason.max)
         is RejectReason.Cooldown -> getString(Res.string.chat_rejected_cooldown, minSec(reason.remainingMs))

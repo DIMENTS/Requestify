@@ -343,7 +343,7 @@ class AppGraph(
 
     // The Twitch sources. Built once; they run while the Twitch session is connected (see [startTwitchSources]).
 
-    private val chatReplies = ChatReplies()
+    private val chatReplies = ChatReplies(lastRound = { gate.status.value.mode == RequestsMode.LastRound })
 
     /** Sends the replies of chat, Bits and Channel Points, one at a time: as the bot when one is connected. */
     private val chatSender = ChatReplySender(twitchApi, scope, bot = twitchBot)
@@ -359,6 +359,7 @@ class AppGraph(
         broadcasterId = { settings.settings.value.twitch.account?.userId },
         scope = scope,
         clock = System::currentTimeMillis,
+        gate = gate,
     )
 
     private val bits = BitsSource(

@@ -19,6 +19,7 @@ import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.playback.NowPlaying
 import nl.diments.requestify.core.playback.PlaybackSnapshot
 import nl.diments.requestify.core.settings.ChatPermission
+import nl.diments.requestify.core.stream.RequestsMode
 
 class ChatRepliesTest {
     private lateinit var savedLocale: Locale
@@ -71,6 +72,9 @@ class ChatRepliesTest {
             add(replies.removed(request, 1, "remove", null))
             add(replies.removed(null, 4, "remove", null))
             add(replies.removed(null, null, "remove", null))
+            RequestsMode.entries.forEach { add(replies.requests(it, null)) }
+            add(replies.requestsUsage("requests", null))
+            add(ChatReplies(lastRound = { true }).outcome(IntakeOutcome.Rejected(RejectReason.Closed, track, listed = true), null, refundedPoints = true))
         }.filterNotNull()
     }
 
@@ -79,6 +83,24 @@ class ChatRepliesTest {
         Locale.setDefault(Locale.forLanguageTag("nl-NL"))
         val text = ChatReplies().blockedNotSkipped(Track("t2", "spotify:track:t2", "Alpha", listOf("Artist"), 200_000, false, null), null)
         assertEquals("Geblokkeerd: Alpha – Artist", text)
+    }
+
+    /** The saved reason stays "closed"; only the words differ, and points that came back are still mentioned. */
+    @Test
+    fun aRequestRefusedDuringTheLastRoundHearsSo() = runBlocking {
+        var lastRound = true
+        val replies = ChatReplies(lastRound = { lastRound })
+        val closed = IntakeOutcome.Rejected(RejectReason.Closed, track, listed = true)
+        Locale.setDefault(Locale.forLanguageTag("nl-NL"))
+        assertEquals("Het is de laatste ronde: er kunnen geen verzoekjes meer bij.", replies.outcome(closed, null, refundedPoints = false))
+        assertEquals(
+            "@Jan Het is de laatste ronde: er kunnen geen verzoekjes meer bij. Je punten zijn teruggegeven.",
+            replies.outcome(closed, "@Jan ", refundedPoints = true),
+        )
+        Locale.setDefault(Locale.ENGLISH)
+        assertEquals("It’s the last round: no new requests.", replies.outcome(closed, null, refundedPoints = false))
+        lastRound = false
+        assertEquals("Requests are closed right now.", replies.outcome(closed, null, refundedPoints = false))
     }
 
     @Test

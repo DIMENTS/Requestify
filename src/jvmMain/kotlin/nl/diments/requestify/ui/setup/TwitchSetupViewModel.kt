@@ -62,7 +62,7 @@ sealed interface TwitchLoginState {
     data class OtherAccount(val login: String, val expected: String) : TwitchLoginState
 }
 
-/** The seven chat commands, in the order the card shows them. */
+/** The chat commands, in the order the card shows them. */
 enum class CommandField(val get: (ChatCommandNames) -> String, val set: (ChatCommandNames, String) -> ChatCommandNames) {
     Request({ it.request }, { n, v -> n.copy(request = v) }),
     Song({ it.song }, { n, v -> n.copy(song = v) }),
@@ -71,6 +71,7 @@ enum class CommandField(val get: (ChatCommandNames) -> String, val set: (ChatCom
     Skip({ it.skip }, { n, v -> n.copy(skip = v) }),
     Remove({ it.remove }, { n, v -> n.copy(remove = v) }),
     Blacklist({ it.blacklist }, { n, v -> n.copy(blacklist = v) }),
+    Requests({ it.requests }, { n, v -> n.copy(requests = v) }),
 }
 
 enum class CommandError { Blank, Duplicate, Whitespace }
@@ -149,7 +150,7 @@ class TwitchSetupViewModel(
     private val store = settings
     private val _login = MutableStateFlow<TwitchLoginState>(TwitchLoginState.Idle)
     private val _commands = MutableStateFlow(settings.settings.value.twitch.commands)
-    private val _commandErrors = MutableStateFlow<Map<CommandField, CommandError>>(emptyMap())
+    private val _commandErrors = MutableStateFlow(commandNameErrors(_commands.value))
     private val _saveFailed = MutableStateFlow(false)
     private var loginJob: Job? = null
     private var logoutJob: Job? = null
@@ -168,7 +169,10 @@ class TwitchSetupViewModel(
     /** The command names as typed (the fields show these), which can be ahead of what is saved while one is refused. */
     val commands: StateFlow<ChatCommandNames> = _commands.asStateFlow()
 
-    /** Why the typed command names are not saved, per field; empty when they are. */
+    /**
+     * Why the typed command names are not saved, per field; empty when they are. A saved name can have one too: that of a
+     * command which came with an update may be in use already.
+     */
     val commandErrors: StateFlow<Map<CommandField, CommandError>> = _commandErrors.asStateFlow()
 
     /** The last change could not be saved (e.g. another program holds the file); nothing changed. */
@@ -200,7 +204,7 @@ class TwitchSetupViewModel(
             scope.launch {
                 settings.loadFailed.first { !it }
                 _commands.value = settings.settings.value.twitch.commands
-                _commandErrors.value = emptyMap()
+                _commandErrors.value = commandNameErrors(_commands.value)
             }
         }
     }

@@ -24,6 +24,7 @@ data class ChatCommandNames(
     val skip: String = "skip",
     val remove: String = "remove",
     val blacklist: String = "blacklist",
+    val requests: String = "requests",
 )
 
 @Serializable

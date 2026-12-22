@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import nl.diments.requestify.core.settings.ChatCommandNames
+import nl.diments.requestify.core.stream.RequestsMode
 
 class ChatCommandTest {
     private val names = ChatCommandNames()
@@ -37,6 +38,26 @@ class ChatCommandTest {
         assertEquals(ChatCommand.Remove(2), parseChatCommand("!REMOVE #2 please", names))
         assertEquals(ChatCommand.Remove(null), parseChatCommand("!remove", names))
         assertEquals(ChatCommand.Remove(null), parseChatCommand("!remove abc", names))
+    }
+
+    @Test
+    fun requestsTakesAWordInEitherLanguage() {
+        fun mode(text: String) = ((parseChatCommand(text, names) as ChatCommand.Requests).word as RequestsWord.Choose).mode
+        assertEquals(RequestsMode.Open, mode("!requests open"))
+        assertEquals(RequestsMode.LastRound, mode("!Requests LAST"))
+        assertEquals(RequestsMode.LastRound, mode("!requests laatste ronde"))
+        assertEquals(RequestsMode.Closed, mode("!requests   close now"))
+        assertEquals(RequestsMode.Closed, mode("!requests dicht"))
+        assertEquals(ChatCommand.Requests(null), parseChatCommand("!requests", names))
+        assertEquals(ChatCommand.Requests(RequestsWord.Unknown), parseChatCommand("!requests later", names))
+    }
+
+    /** `!requests` came with an update: a streamer may have given that name to another command long before. */
+    @Test
+    fun aNameInUseStaysWithTheCommandThatHadIt() {
+        assertEquals(ChatCommand.Request("open"), parseChatCommand("!requests open", names.copy(request = "requests")))
+        assertEquals(ChatCommand.Queue, parseChatCommand("!requests", names.copy(queue = "requests")))
+        assertEquals(ChatCommand.Blacklist, parseChatCommand("!requests", names.copy(blacklist = "Requests")))
     }
 
     @Test

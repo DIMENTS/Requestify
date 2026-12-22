@@ -316,6 +316,7 @@
     <string name="twitch_command_skip">Skip</string>
     <string name="twitch_command_remove">Remove</string>
     <string name="twitch_command_blacklist">Blacklist</string>
+    <string name="twitch_command_requests">Open or close requests</string>
     <string name="twitch_command_blank">Enter a name</string>
     <string name="twitch_command_duplicate">Another command already uses this name</string>
     <string name="twitch_command_whitespace">One word, without spaces</string>
@@ -415,6 +416,7 @@
         <item quantity="one">You already have %1$d request waiting.</item>
         <item quantity="other">You already have %1$d requests waiting.</item>
     </plurals>
+    <string name="chat_rejected_last_round">It’s the last round: no new requests.</string>
     <string name="chat_rejected_cooldown">Wait %1$s before your next request.</string>
     <string name="chat_rejected_duplicate">That song is already queued or was played recently.</string>
     <string name="chat_rejected_below_minimum">Requests need at least %1$d Bits.</string>
@@ -444,6 +446,10 @@
     <string name="chat_blacklist_failed">Couldn’t block that song right now.</string>
     <string name="chat_remove_none">No position %1$s.</string>
     <string name="chat_remove_usage">Usage: %1$s &lt;position&gt;</string>
+    <string name="chat_requests_open">Requests are open.</string>
+    <string name="chat_requests_last_round">Last round: no new requests, the queue plays on.</string>
+    <string name="chat_requests_closed">Requests are closed.</string>
+    <string name="chat_requests_usage">Usage: %1$s open, last or close</string>
     <string name="bits_anonymous">Anonymous</string>
     <!-- Log (plan 3) -->
     <string name="nav_log">Log</string>

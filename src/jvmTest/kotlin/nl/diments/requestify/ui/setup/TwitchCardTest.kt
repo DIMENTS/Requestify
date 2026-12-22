@@ -200,6 +200,7 @@ class TwitchCardTest {
         onNodeWithText("Skip").assertDoesNotExist()
         onNodeWithText("Commands").performClick()
         onNodeWithText("Skip").assertIsDisplayed()
+        onNodeWithText("Open or close requests").assertIsDisplayed()
 
         onNodeWithText("Skip").performTextClearance()
         onNodeWithText("Skip").performTextInput("queue")

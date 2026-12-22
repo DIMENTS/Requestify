@@ -1,6 +1,7 @@
 package nl.diments.requestify.core.twitch.chat
 
 import nl.diments.requestify.core.settings.ChatCommandNames
+import nl.diments.requestify.core.stream.RequestsMode
 
 sealed interface ChatCommand {
     /** `!sr <input>`; [input] is empty when the viewer gave none. */
@@ -18,11 +19,23 @@ sealed interface ChatCommand {
     data class Remove(val position: Int?) : ChatCommand
 
     data object Blacklist : ChatCommand
+
+    /** `!requests <word>`; [word] is what they are set to, null without one: how do they stand? */
+    data class Requests(val word: RequestsWord?) : ChatCommand
+}
+
+/** What follows `!requests`. */
+sealed interface RequestsWord {
+    /** `open`, `last` or `close`; in Dutch `open`, `laatste` or `dicht`. */
+    data class Choose(val mode: RequestsMode) : RequestsWord
+
+    data object Unknown : RequestsWord
 }
 
 /**
  * The command a chat message starts with: `!` and a configured name, case-insensitive, as a whole first word. Text
- * that only contains a command further on is not a command.
+ * that only contains a command further on is not a command. When two commands have the same name the first of these is
+ * meant: `!requests` came later, so its name never takes one the streamer had given to another command.
  */
 fun parseChatCommand(text: String, names: ChatCommandNames): ChatCommand? {
     val trimmed = text.trimStart()
@@ -40,8 +53,17 @@ fun parseChatCommand(text: String, names: ChatCommandNames): ChatCommand? {
         named(names.remove) ->
             ChatCommand.Remove(rest.takeWhile { !it.isWhitespace() }.removePrefix("#").toIntOrNull())
         named(names.blacklist) -> ChatCommand.Blacklist
+        named(names.requests) -> ChatCommand.Requests(requestsWord(rest))
         else -> null
     }
+}
+
+private fun requestsWord(rest: String): RequestsWord? = when (rest.takeWhile { !it.isWhitespace() }.lowercase()) {
+    "" -> null
+    "open" -> RequestsWord.Choose(RequestsMode.Open)
+    "last", "laatste" -> RequestsWord.Choose(RequestsMode.LastRound)
+    "close", "dicht" -> RequestsWord.Choose(RequestsMode.Closed)
+    else -> RequestsWord.Unknown
 }
 
 /** What a chatter is in the broadcaster's channel, from their badges; a higher role may do what a lower one may. */

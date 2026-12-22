@@ -80,6 +80,7 @@ import nl.diments.requestify.resources.twitch_command_duplicate
 import nl.diments.requestify.resources.twitch_command_whitespace
 import nl.diments.requestify.resources.twitch_command_queue
 import nl.diments.requestify.resources.twitch_command_remove
+import nl.diments.requestify.resources.twitch_command_requests
 import nl.diments.requestify.resources.twitch_command_request
 import nl.diments.requestify.resources.twitch_command_skip
 import nl.diments.requestify.resources.twitch_command_song
@@ -618,9 +619,10 @@ private fun CommandField.label(): StringResource = when (this) {
     CommandField.Skip -> Res.string.twitch_command_skip
     CommandField.Remove -> Res.string.twitch_command_remove
     CommandField.Blacklist -> Res.string.twitch_command_blacklist
+    CommandField.Requests -> Res.string.twitch_command_requests
 }
 
-/** The command names, folded away: the row shows them in one line, and opens to seven fields. */
+/** The command names, folded away: the row shows them in one line, and opens to a field for each. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CommandsRow(vm: TwitchSetupViewModel) {
