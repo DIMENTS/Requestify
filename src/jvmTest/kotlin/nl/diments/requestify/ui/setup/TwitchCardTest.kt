@@ -368,7 +368,7 @@ class TwitchCardTest {
         onNodeWithText("Change this in the Twitch dashboard").assertDoesNotExist()
 
         p.requestsOpen.value = false
-        onNodeWithText("Paused: requests are closed").assertIsDisplayed()
+        onNodeWithText("Paused: no new requests right now").assertIsDisplayed()
 
         onNode(hasContentDescription("Increase Cost")).performClick()
         waitUntil(timeoutMillis = 10_000) { p.settings.settings.value.twitch.channelPoints.cost == 550 }

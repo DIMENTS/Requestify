@@ -2,9 +2,18 @@ package nl.diments.requestify.ui.window
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
 import java.util.Locale
 import kotlin.test.AfterTest
@@ -12,6 +21,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import nl.diments.requestify.core.stream.GateStatus
+import nl.diments.requestify.core.stream.RequestsMode
 import nl.diments.requestify.ui.theme.BrandSeed
 import nl.diments.requestify.ui.theme.RequestifyTheme
 
@@ -47,6 +57,73 @@ class RequestsToggleTest {
         status.value = status(open = true, twitch = true, live = false).copy(manual = true)
         waitForIdle()
         onNodeWithText("Offline · requests open").assertIsDisplayed()
+
+        status.value = status(open = false, twitch = true, live = true).copy(manual = true, lastRound = true)
+        waitForIdle()
+        onNodeWithText("Live · last round").assertIsDisplayed()
+
+        status.value = status(open = false, twitch = true).copy(manual = true, lastRound = true)
+        waitForIdle()
+        onNodeWithText("Offline · last round").assertIsDisplayed()
+
+        status.value = status(open = false, twitch = false).copy(lastRound = true)
+        waitForIdle()
+        onNodeWithText("Last round").assertIsDisplayed()
+    }
+
+    /** The three states of the menu, with the one that is on selected (so a screen reader says so). */
+    @Test
+    fun theArrowOpensAMenuWithTheThreeStates() = runComposeUiTest {
+        val status = mutableStateOf(status(open = false, twitch = true, live = true).copy(lastRound = true))
+        val picked = mutableListOf<RequestsMode>()
+        var toggles = 0
+        setContent {
+            RequestifyTheme(BrandSeed, dark = true) { RequestsToggle(status.value, onToggle = { toggles++ }, onMode = { picked += it }) }
+        }
+        val states = listOf("Requests open", "Last round", "Requests closed")
+        states.forEach { onNodeWithText(it).assertDoesNotExist() }
+
+        onNodeWithContentDescription(ARROW).performClick()
+        waitForIdle()
+        onNodeWithText("Requests open").assertIsNotSelected()
+        onNodeWithText("Last round").assertIsSelected()
+        onNodeWithText("Requests closed").assertIsNotSelected()
+        onNodeWithText("Requests closed").performClick()
+        waitForIdle()
+        assertEquals(listOf(RequestsMode.Closed), picked)
+        states.forEach { onNodeWithText(it).assertDoesNotExist() }
+
+        status.value = status(open = true, twitch = true, live = true)
+        onNodeWithContentDescription(ARROW).performClick()
+        waitForIdle()
+        onNodeWithText("Requests open").assertIsSelected()
+        onNodeWithText("Last round").performClick()
+        waitForIdle()
+        assertEquals(listOf(RequestsMode.Closed, RequestsMode.LastRound), picked)
+        assertEquals(0, toggles, "the arrow is not the button")
+    }
+
+    @Test
+    fun theMenuWorksByKeyboard() = runComposeUiTest {
+        val picked = mutableListOf<RequestsMode>()
+        setContent {
+            RequestifyTheme(BrandSeed, dark = true) {
+                RequestsToggle(status(open = true, twitch = false), onToggle = {}, onMode = { picked += it })
+            }
+        }
+        val arrow = onNodeWithContentDescription(ARROW)
+        arrow.requestFocus()
+        arrow.performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        onNode(isPopup()).performKeyInput {
+            pressKey(Key.DirectionDown)
+            pressKey(Key.DirectionDown)
+        }
+        waitForIdle()
+        onNodeWithText("Last round").assertIsFocused()
+        onNodeWithText("Last round").performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        assertEquals(listOf(RequestsMode.LastRound), picked)
     }
 
     @Test
@@ -96,5 +173,20 @@ class RequestsToggleTest {
             tip(status(open = true, twitch = true).copy(manual = true)),
         )
         assertEquals("Requests are closed. Click to open them.", tip(status(open = false, twitch = false)))
+    }
+
+    @Test
+    fun tooltipExplainsTheLastRound() {
+        val lastRound = "Last round: no new free requests, but the queue plays on. Click to open requests again."
+        assertEquals(lastRound, tip(status(open = false, twitch = false).copy(lastRound = true)))
+        assertEquals(
+            "$lastRound\nClearing waits until you close requests",
+            tip(status(open = false, twitch = true).copy(manual = true, lastRound = true, clearPostponed = true)),
+        )
+    }
+
+    private companion object {
+        /** What a screen reader calls the arrow. */
+        const val ARROW = "Requests: open, last round or closed"
     }
 }

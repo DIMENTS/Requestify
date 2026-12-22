@@ -174,7 +174,7 @@ fun AppScaffold(graph: AppGraph, window: Frame? = null, openOn: Destination? = n
                     captionInset = caption?.buttonsInset ?: 0.dp,
                     onHitTest = caption?.hitTest,
                     onConnectionsClick = { destination = Destination.Connections },
-                    requestsSwitch = { RequestsToggle(gate, onToggle = graph.gate::toggle) },
+                    requestsSwitch = { RequestsToggle(gate, onToggle = graph.gate::toggle, onMode = { graph.gate.setMode(it) }) },
                 )
                 // A new streamer first gets the welcome wizard, in place of the rail and the screens; the title bar stays.
                 if (welcomeVisible) {

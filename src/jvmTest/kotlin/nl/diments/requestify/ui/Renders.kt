@@ -4,8 +4,14 @@ import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respondError
@@ -83,6 +89,42 @@ class Renders {
                     }
                     waitForIdle()
                     capture("titlebar-$name-${if (dark) "dark" else "light"}")
+                }
+            }
+        }
+    }
+
+    /** The button that opens and closes requests in each state, and its menu, in the smallest window; dark and light. */
+    @Test
+    fun requestsButton() {
+        if (out == null) return
+        dutch {
+            for (mode in nl.diments.requestify.core.stream.RequestsMode.entries) for (dark in listOf(true, false)) {
+                val status = nl.diments.requestify.core.stream.GateStatus(
+                    open = mode == nl.diments.requestify.core.stream.RequestsMode.Open, twitch = true, live = true, manual = true,
+                    clearAtEpochMs = null, clearPostponed = false, lastRound = mode == nl.diments.requestify.core.stream.RequestsMode.LastRound,
+                )
+                runDesktopComposeUiTest(width = nl.diments.requestify.MinimumWindowSize.width.value.toInt(), height = 280) {
+                    setContent {
+                        nl.diments.requestify.ui.theme.RequestifyTheme(nl.diments.requestify.ui.theme.BrandSeed, dark) {
+                            androidx.compose.material3.Surface(
+                                color = androidx.compose.material3.MaterialTheme.colorScheme.surface,
+                                modifier = androidx.compose.ui.Modifier.fillMaxSize(),
+                            ) {
+                                androidx.compose.foundation.layout.Column {
+                                    nl.diments.requestify.ui.window.TitleBar(
+                                        problems = emptyList(),
+                                        captionInset = 141.dp,
+                                        requestsSwitch = { nl.diments.requestify.ui.window.RequestsToggle(status, onToggle = {}) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    onNodeWithContentDescription("Verzoeken: open, laatste ronde of dicht").performClick()
+                    waitForIdle()
+                    val shot = onAllNodes(isRoot()).onFirst().captureToImage().toAwtImage()
+                    ImageIO.write(shot, "png", out.resolve("requests-button-$mode-${if (dark) "dark" else "light"}.png").toFile())
                 }
             }
         }

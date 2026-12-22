@@ -43,6 +43,7 @@ import nl.diments.requestify.core.settings.OverlaySettings
 import nl.diments.requestify.core.storage.AppPaths
 import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.stream.GateStatus
+import nl.diments.requestify.core.stream.RequestsMode
 import nl.diments.requestify.resources.Res
 import nl.diments.requestify.resources.about_open_wizard
 import nl.diments.requestify.resources.blacklist_tab_artists
@@ -285,7 +286,14 @@ class LayoutGuardTest {
             ConnectionProblem.Donation(DonationSourceKind.StreamElements, DonationProblem.KeyRefused),
             ConnectionProblem.Donation(DonationSourceKind.StreamElements, DonationProblem.Disconnected),
         )
-        val gates = listOf(true, false).flatMap { live -> listOf(true, false).map { open -> GateStatus(open, twitch = true, live = live, manual = false, clearAtEpochMs = null, clearPostponed = false) } }
+        val gates = listOf(true, false).flatMap { live ->
+            RequestsMode.entries.map { mode ->
+                GateStatus(
+                    open = mode == RequestsMode.Open, twitch = true, live = live, manual = false, clearAtEpochMs = null, clearPostponed = false,
+                    lastRound = mode == RequestsMode.LastRound,
+                )
+            }
+        }
         val problems = mutableListOf<String>()
         for (tag in languages) inLanguage(tag) {
             runDesktopComposeUiTest(width = MinimumWindowSize.width.value.toInt(), height = 120) {
@@ -305,7 +313,7 @@ class LayoutGuardTest {
                     gate = g
                     waitForIdle()
                     val window = onRoot().fetchSemanticsNode().boundsInRoot
-                    val where = "title bar with ${s ?: "no problem"}, ${if (g.live) "live" else "offline"} ${if (g.open) "open" else "closed"}, $tag"
+                    val where = "title bar with ${s ?: "no problem"}, ${if (g.live) "live" else "offline"} ${g.mode}, $tag"
                     problems += clippedTexts(window).map { "$where: $it" }
                     val toggle = onNodeWithTag("toggle", useUnmergedTree = true).fetchSemanticsNode()
                     if (!wholeInWindow(toggle, window) || toggle.boundsInRoot.right > window.right - WindowsCaptionButtonsWidth.value) {
