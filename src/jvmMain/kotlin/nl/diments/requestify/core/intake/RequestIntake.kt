@@ -50,7 +50,7 @@ import nl.diments.requestify.core.spotify.follow
 
 /** What [RequestIntake.submit] did with a request. */
 sealed interface IntakeOutcome {
-    data class Accepted(val request: Request, val position: Int, val waitMs: Long) : IntakeOutcome
+    data class Accepted(val request: Request, val position: Int, val waitMs: Long?) : IntakeOutcome
 
     /**
      * [listed]: it is in the Rejected list (false for free requests of blocked viewers, and while [notSaved]).

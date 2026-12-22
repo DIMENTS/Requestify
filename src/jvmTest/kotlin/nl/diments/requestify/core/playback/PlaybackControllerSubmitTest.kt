@@ -27,6 +27,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -87,10 +88,14 @@ class PlaybackControllerSubmitTest {
 
     private fun TestScope.fakePlayer() = FakeSpotifyPlayer { testScheduler.currentTime }
 
-    private fun TestScope.controller(player: FakeSpotifyPlayer, store: QueueStore = store()) = PlaybackController(
+    private fun TestScope.controller(
+        player: FakeSpotifyPlayer,
+        store: QueueStore = store(),
+        requestsOpen: StateFlow<Boolean> = MutableStateFlow(true),
+    ) = PlaybackController(
         player = player,
         store = store,
-        requestsOpen = MutableStateFlow(true),
+        requestsOpen = requestsOpen,
         paidPriority = { true },
         scope = backgroundScope,
         clock = { testScheduler.currentTime },
@@ -160,13 +165,34 @@ class PlaybackControllerSubmitTest {
     }
 
     @Test
-    fun waitCountsTheCurrentTrackOnlyWhileItIsLive() = runTest {
+    fun thereIsNoWaitToTellWhileNothingPlays() = runTest {
         store().save(PersistedPlayback(lastPlayed = LastPlayed(trackA, progressMs = 60_000, playedAtEpochMs = 0)))
         val controller = controller(fakePlayer()) // Spotify has nothing active
 
-        assertEquals(SubmitOutcome.Accepted(position = 1, waitMs = 0), controller.submit(r1) { null })
+        assertEquals(SubmitOutcome.Accepted(position = 1, waitMs = null), controller.submit(r1) { null })
         assertEquals(NowPlayingKind.LastPlayed, controller.nowPlaying.value?.kind)
-        assertEquals(SubmitOutcome.Accepted(position = 2, waitMs = 200_000), controller.submit(r2) { null })
+        assertEquals(SubmitOutcome.Accepted(position = 2, waitMs = null), controller.submit(r2) { null })
+    }
+
+    @Test
+    fun thereIsNoWaitToTellWhileSpotifyIsPausedOrNothingGoesThere() = runTest {
+        val open = MutableStateFlow(true)
+        val player = fakePlayer()
+        player.plays(trackA, progressMs = 100_000)
+        val controller = controller(player, requestsOpen = open)
+        controller.start()
+        runCurrent()
+        assertEquals(SubmitOutcome.Accepted(position = 1, waitMs = 100_000), controller.submit(r1) { null })
+
+        controller.togglePause()
+        assertEquals(SubmitOutcome.Accepted(position = 2, waitMs = null), controller.submit(r2) { null })
+        controller.togglePause()
+        assertEquals(100_000L, controller.snapshot().waitMs(0, testScheduler.currentTime))
+
+        open.value = false // paid requests still come in, but wait until requests open
+        val paid = request("r3", payment = Payment.Bits(500), source = RequestSource.BITS)
+        assertEquals(SubmitOutcome.Accepted(position = 1, waitMs = null), controller.submit(paid) { null })
+        assertNull(controller.snapshot().waitMs(0, testScheduler.currentTime))
     }
 
     @Test
@@ -235,7 +261,7 @@ class PlaybackControllerSubmitTest {
         lock.close()
 
         advance(PlaybackConfig().retryMs)
-        assertEquals(SubmitOutcome.Accepted(position = 1, waitMs = 200_000), outcome.getCompleted()) // after R1
+        assertEquals(SubmitOutcome.Accepted(position = 1, waitMs = null), outcome.getCompleted())
         val saved = store().load()
         assertEquals(r1, saved.handedOver)
         assertEquals(listOf(PlayedEntry(r0, playedAtEpochMs = 1)), saved.history)

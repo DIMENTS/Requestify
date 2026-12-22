@@ -562,6 +562,15 @@ class TwitchChatTest {
         assertTrue("Own Song" in h.twitch.sends.last().message, h.twitch.sends.last().message)
         assertTrue("Artist Own Song" in h.twitch.sends.last().message, h.twitch.sends.last().message)
         assertEquals("s2", h.twitch.sends.last().replyTo)
+
+        // Now it can be told how long it takes: 190 s of that song, then Alpha and Bravo.
+        h.message("q2", "!queue", viewer = "u1")
+        awaitUntil("queue with times") { h.twitch.sends.size == 8 }
+        assertTrue(h.twitch.sends.last().message.endsWith("You are at #1 (≈ 4 min), #3 (≈ 10 min)"), h.twitch.sends.last().message)
+        h.open.value = false
+        h.message("q3", "!queue", viewer = "u1")
+        awaitUntil("queue while closed") { h.twitch.sends.size == 9 }
+        assertTrue(h.twitch.sends.last().message.endsWith("You are at #1, #3"), h.twitch.sends.last().message)
     }
 
     @Test

@@ -10,7 +10,7 @@ import nl.diments.requestify.core.queue.QueuePlace
 
 /**
  * The requests as [PlaybackController] holds them at one moment: what the rules decide on, and what `!song` and
- * `!queue` tell. [history] is newest first.
+ * `!queue` tell. [history] is newest first. [queuePlays]: whether queued requests go to Spotify now.
  */
 data class PlaybackSnapshot(
     val queue: List<Request>,
@@ -18,15 +18,33 @@ data class PlaybackSnapshot(
     val playing: Request?,
     val history: List<PlayedEntry>,
     val nowPlaying: NowPlaying?,
-)
+    val queuePlays: Boolean = true,
+) {
+    /**
+     * About how long, at [nowMs], until the queued request at [index] plays: the rest of the track Spotify plays now,
+     * then the handed-over request and the queued ones before it. Null when that cannot be told: nothing goes to
+     * Spotify ([queuePlays]), or nothing plays there or it is paused.
+     */
+    fun waitMs(index: Int, nowMs: Long): Long? {
+        if (!queuePlays) return null
+        val restOfTrackMs = restOfTrackMs(nowMs) ?: return null
+        return restOfTrackMs + (handedOver?.track?.durationMs ?: 0) + queue.take(index).sumOf { it.track.durationMs }
+    }
+
+    /** What is left, at [nowMs], of the track Spotify plays; null while it plays nothing or is paused. */
+    fun restOfTrackMs(nowMs: Long): Long? = nowPlaying
+        ?.takeIf { it.kind == NowPlayingKind.Live && it.isPlaying }
+        ?.let { it.track.durationMs - it.positionAt(nowMs) }
+}
 
 /** What [PlaybackController.submit] did with a request. */
 sealed interface SubmitOutcome {
     /**
      * In the queue (or already further along). [position] is 1-based in the queue; 0 when the id is already handed
-     * over or playing. [waitMs] is about how long until it plays.
+     * over or playing. [waitMs] is about how long until it plays; null when that cannot be told
+     * ([PlaybackSnapshot.waitMs]).
      */
-    data class Accepted(val position: Int, val waitMs: Long) : SubmitOutcome
+    data class Accepted(val position: Int, val waitMs: Long?) : SubmitOutcome
 
     data class Rejected(val reason: RejectReason) : SubmitOutcome
 }

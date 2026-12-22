@@ -17,6 +17,7 @@ import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.playback.NowPlaying
+import nl.diments.requestify.core.playback.NowPlayingKind
 import nl.diments.requestify.core.playback.PlaybackSnapshot
 import nl.diments.requestify.core.settings.ChatPermission
 import nl.diments.requestify.core.stream.RequestsMode
@@ -47,7 +48,7 @@ class ChatRepliesTest {
         val nothing = snapshot.copy(nowPlaying = null, queue = emptyList(), handedOver = null)
         return buildList {
             for (position in listOf(0, 1, 3)) {
-                for (waitMs in listOf(0L, 400_000L)) {
+                for (waitMs in listOf(null, 0L, 400_000L)) {
                     add(replies.outcome(IntakeOutcome.Accepted(request, position, waitMs), null, refundedPoints = false))
                 }
             }
@@ -60,9 +61,9 @@ class ChatRepliesTest {
             add(replies.song(snapshot, null))
             add(replies.song(ownMusic, null))
             add(replies.song(nothing, null))
-            add(replies.queue(snapshot, "u1", null))
-            add(replies.queue(nothing, "u1", null))
-            add(replies.queue(snapshot.copy(handedOver = null), null, null))
+            add(replies.queue(snapshot, "u1", 0, null))
+            add(replies.queue(nothing, "u1", 0, null))
+            add(replies.queue(snapshot.copy(handedOver = null), null, 0, null))
             add(replies.wrongSong(request, null))
             add(replies.wrongSong(null, null))
             add(replies.skipped(track, null))
@@ -76,6 +77,70 @@ class ChatRepliesTest {
             add(replies.requestsUsage("requests", null))
             add(ChatReplies(lastRound = { true }).outcome(IntakeOutcome.Rejected(RejectReason.Closed, track, listed = true), null, refundedPoints = true))
         }.filterNotNull()
+    }
+
+    /** Each 200 s long, and asked by the viewer with that id. */
+    private fun requestBy(viewerId: String, n: Int) = Request(
+        "r$n", Track("t$n", "spotify:track:t$n", "Song $n", listOf("Artist"), 200_000, false, null),
+        Requester("Viewer", "viewer", viewerId), RequestSource.CHAT, null, 0,
+    )
+
+    /** 80 s of its 200 s are left at 20 s on the clock. */
+    private val playing = NowPlaying(track, progressMs = 100_000, isPlaying = true, request = null, sampledAtEpochMs = 0)
+
+    private fun snapshot(vararg viewers: String, handedOver: String? = null, playing: NowPlaying? = this.playing, queuePlays: Boolean = true) =
+        PlaybackSnapshot(
+            viewers.mapIndexed { i, viewer -> requestBy(viewer, i + 1) }, handedOver?.let { requestBy(it, 0) }, null, emptyList(), playing, queuePlays,
+        )
+
+    private suspend fun you(snapshot: PlaybackSnapshot) = ChatReplies().queue(snapshot, "u1", nowMs = 20_000, null).substringAfterLast("; ")
+
+    @Test
+    fun queueTellsAboutHowLongTheAskersRequestsTake() = runBlocking {
+        Locale.setDefault(Locale.forLanguageTag("nl-NL"))
+        assertEquals("Jij staat op #1 (≈ 2 min)", you(snapshot("u1")))
+        assertEquals("Jij staat op #1 (≈ 5 min)", you(snapshot("u1", handedOver = "u2")), "after the one Spotify has")
+        assertEquals("Jij staat op #2 (≈ 5 min), #4 (≈ 12 min)", you(snapshot("u2", "u1", "u2", "u1")))
+        val atItsEnd = playing.copy(progressMs = 200_000)
+        assertEquals("Jij staat op #1 (≈ 1 min)", you(snapshot("u1", playing = atItsEnd)))
+    }
+
+    @Test
+    fun queueTellsNoTimeWhileNothingGoesToSpotifyOrItIsPaused() = runBlocking {
+        Locale.setDefault(Locale.forLanguageTag("nl-NL"))
+        assertEquals("Jij staat op #1", you(snapshot("u1", queuePlays = false)))
+        assertEquals("Jij staat op #1", you(snapshot("u1", playing = playing.copy(isPlaying = false))))
+        assertEquals("Jij staat op #1", you(snapshot("u1", playing = playing.copy(kind = NowPlayingKind.LastPlayed))))
+        assertEquals("Jij staat op #1", you(snapshot("u1", playing = null)))
+    }
+
+    @Test
+    fun queueSaysWhoseRequestIsNext() = runBlocking {
+        Locale.setDefault(Locale.forLanguageTag("nl-NL"))
+        assertEquals("Straks: Song 0 – Artist; Jouw nummer is het volgende", ChatReplies().queue(snapshot(handedOver = "u1"), "u1", 20_000, null))
+        assertEquals(
+            "Straks: Song 0 – Artist; 1. Song 1 – Artist; Jouw nummer is het volgende; Jij staat op #1 (≈ 5 min)",
+            ChatReplies().queue(snapshot("u1", handedOver = "u1"), "u1", 20_000, null),
+        )
+        Locale.setDefault(Locale.ENGLISH)
+        assertEquals("Next: Song 0 – Artist", ChatReplies().queue(snapshot(handedOver = "u2"), "u1", 20_000, null))
+        assertEquals("Next: Song 0 – Artist", ChatReplies().queue(snapshot(handedOver = "u2"), null, 20_000, null))
+    }
+
+    @Test
+    fun aViewerWithManyRequestsStillGetsAReplyThatFits() = runBlocking {
+        val text = ChatReplies().queue(snapshot(*Array(80) { "u1" }), "u1", 20_000, null)
+        assertTrue(text.length <= 500, "${text.length} characters")
+        assertTrue("You are at #1 (≈ 2 min), #2 (≈ 5 min)" in text, text)
+    }
+
+    @Test
+    fun anAddedRequestTellsNoTimeWhenThatCannotBeTold() = runBlocking {
+        Locale.setDefault(Locale.forLanguageTag("nl-NL"))
+        suspend fun added(waitMs: Long?) = ChatReplies().outcome(IntakeOutcome.Accepted(requestBy("u1", 1), 3, waitMs), null, refundedPoints = false)
+        assertEquals("Toegevoegd: Song 1 – Artist op #3", added(null))
+        assertEquals("Toegevoegd: Song 1 – Artist op #3 (zo meteen)", added(0))
+        assertEquals("Toegevoegd: Song 1 – Artist op #3 (≈ 7 min)", added(400_000))
     }
 
     @Test

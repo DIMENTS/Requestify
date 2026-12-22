@@ -136,7 +136,7 @@ class TwitchChat(
                 request(message, asked ?: command, twitch.chatPermission, twitch.commands.request)
             }
             ChatCommand.Song -> reply(message, replies.song(controller.snapshot(), null))
-            ChatCommand.Queue -> reply(message, replies.queue(controller.snapshot(), message.chatterId, null))
+            ChatCommand.Queue -> reply(message, replies.queue(controller.snapshot(), message.chatterId, clock(), null))
             ChatCommand.WrongSong -> wrongSong(message)
             // Moderator commands: anyone else is ignored without a word.
             ChatCommand.Skip -> if (isModerator(message)) skip(message)

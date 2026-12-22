@@ -11,6 +11,7 @@ import nl.diments.requestify.core.settings.ChatPermission
 import nl.diments.requestify.core.stream.RequestsMode
 import nl.diments.requestify.resources.Res
 import nl.diments.requestify.resources.chat_added
+import nl.diments.requestify.resources.chat_added_no_time
 import nl.diments.requestify.resources.chat_added_soon
 import nl.diments.requestify.resources.chat_already_next
 import nl.diments.requestify.resources.chat_blacklist_failed
@@ -23,7 +24,9 @@ import nl.diments.requestify.resources.chat_denied_vips
 import nl.diments.requestify.resources.chat_queue_empty
 import nl.diments.requestify.resources.chat_queue_item
 import nl.diments.requestify.resources.chat_queue_next
+import nl.diments.requestify.resources.chat_queue_wait
 import nl.diments.requestify.resources.chat_queue_you
+import nl.diments.requestify.resources.chat_queue_you_next
 import nl.diments.requestify.resources.chat_refunded
 import nl.diments.requestify.resources.chat_remove_none
 import nl.diments.requestify.resources.chat_remove_usage
@@ -137,27 +140,34 @@ class ChatReplies(private val lastRound: () -> Boolean = { false }) {
 
     /**
      * The request handed over to Spotify, then the next [QUEUE_ITEMS] numbered, then where the asker's own requests
-     * are. Never longer than [MAX_CHARS]: numbered items are dropped from the end, whole.
+     * are and about how long that takes at [nowMs], when that can be told. Never longer than [MAX_CHARS]: numbered
+     * items are dropped from the end, whole, and then the asker's last positions.
      */
-    suspend fun queue(snapshot: PlaybackSnapshot, askerId: String?, mention: String?): String {
+    suspend fun queue(snapshot: PlaybackSnapshot, askerId: String?, nowMs: Long, mention: String?): String {
+        fun Request.isAskers() = askerId != null && requester.twitchUserId == askerId
         val prefix = mention.orEmpty()
         val next = snapshot.handedOver?.let { getString(Res.string.chat_queue_next, it.track.name, artistsOf(it.track)) }
         val items = snapshot.queue.take(QUEUE_ITEMS).mapIndexed { i, r ->
             getString(Res.string.chat_queue_item, i + 1, r.track.name, artistsOf(r.track))
         }
-        val own = snapshot.queue.withIndex()
-            .filter { askerId != null && it.value.requester.twitchUserId == askerId }
-            .map { "#${it.index + 1}" }
-        val you = own.takeIf { it.isNotEmpty() }?.let { getString(Res.string.chat_queue_you, it.joinToString(", ")) }
+        val youNext = snapshot.handedOver?.takeIf { it.isAskers() }?.let { getString(Res.string.chat_queue_you_next) }
+        val own = snapshot.queue.withIndex().filter { it.value.isAskers() }.map { (index, _) ->
+            val position = "#${index + 1}"
+            snapshot.waitMs(index, nowMs)?.let { getString(Res.string.chat_queue_wait, position, minutes(it).coerceAtLeast(1)) } ?: position
+        }
 
-        if (next == null && items.isEmpty()) return prefix + (you ?: getString(Res.string.chat_queue_empty))
+        if (next == null && items.isEmpty()) return prefix + getString(Res.string.chat_queue_empty)
 
-        fun render(count: Int): String =
-            listOfNotNull(next, items.take(count).joinToString(" ").ifEmpty { null }, you).joinToString("; ")
+        suspend fun render(items: List<String>, own: List<String>): String {
+            val you = if (own.isEmpty()) null else getString(Res.string.chat_queue_you, own.joinToString(", "))
+            return prefix + listOfNotNull(next, items.joinToString(" ").ifEmpty { null }, youNext, you).joinToString("; ")
+        }
 
         var count = items.size
-        while (count > 0 && (prefix + render(count)).length > MAX_CHARS) count--
-        return prefix + render(count)
+        while (count > 0 && render(items.take(count), own).length > MAX_CHARS) count--
+        var positions = own.size
+        while (positions > 1 && render(items.take(count), own.take(positions)).length > MAX_CHARS) positions--
+        return render(items.take(count), own.take(positions))
     }
 
     suspend fun wrongSong(removed: Request?, mention: String?): String = mentioned(
@@ -216,13 +226,16 @@ class ChatReplies(private val lastRound: () -> Boolean = { false }) {
         val name = track.name
         val artists = artistsOf(track)
         if (outcome.position <= 0) return getString(Res.string.chat_already_next, name, artists)
-        val minutes = ceil(outcome.waitMs / 60_000.0).toInt()
-        return if (minutes < 1) {
-            getString(Res.string.chat_added_soon, name, artists, outcome.position)
-        } else {
-            getString(Res.string.chat_added, name, artists, outcome.position, minutes)
+        val minutes = outcome.waitMs?.let(::minutes)
+        return when {
+            minutes == null -> getString(Res.string.chat_added_no_time, name, artists, outcome.position)
+            minutes < 1 -> getString(Res.string.chat_added_soon, name, artists, outcome.position)
+            else -> getString(Res.string.chat_added, name, artists, outcome.position, minutes)
         }
     }
+
+    /** A wait in whole minutes, rounded up. */
+    private fun minutes(waitMs: Long): Int = ceil(waitMs / 60_000.0).toInt()
 
     private suspend fun reason(reason: RejectReason): String = when (reason) {
         is RejectReason.NotATrack -> kindName(reason.kind)

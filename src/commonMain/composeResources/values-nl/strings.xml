@@ -408,6 +408,7 @@
     <!-- Chat replies (never start with an exclamation mark: the app's own messages are not read back as commands) -->
     <string name="chat_added">Toegevoegd: %1$s – %2$s op #%3$d (≈ %4$d min)</string>
     <string name="chat_added_soon">Toegevoegd: %1$s – %2$s op #%3$d (zo meteen)</string>
+    <string name="chat_added_no_time">Toegevoegd: %1$s – %2$s op #%3$d</string>
     <string name="chat_already_next">Komt al: %1$s – %2$s</string>
     <string name="chat_refunded">Je punten zijn teruggegeven.</string>
     <string name="chat_rejected_not_a_track">Alleen nummers kunnen worden aangevraagd, geen %1$s.</string>
@@ -450,6 +451,8 @@
     <string name="chat_queue_next">Straks: %1$s – %2$s</string>
     <string name="chat_queue_item">%1$d. %2$s – %3$s</string>
     <string name="chat_queue_you">Jij staat op %1$s</string>
+    <string name="chat_queue_wait">%1$s (≈ %2$d min)</string>
+    <string name="chat_queue_you_next">Jouw nummer is het volgende</string>
     <string name="chat_queue_empty">De wachtrij is leeg.</string>
     <string name="chat_wrongsong_removed">Verwijderd: %1$s – %2$s</string>
     <string name="chat_wrongsong_none">Je hebt geen nummer in de wachtrij.</string>

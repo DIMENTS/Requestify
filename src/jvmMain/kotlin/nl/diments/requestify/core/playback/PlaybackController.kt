@@ -500,7 +500,7 @@ class PlaybackController(
      */
     fun snapshot(): PlaybackSnapshot {
         val now = _nowPlaying.value
-        return PlaybackSnapshot(_queue.value.items, _handedOver.value, now?.request, _history.value, now)
+        return PlaybackSnapshot(_queue.value.items, _handedOver.value, now?.request, _history.value, now, requestsOpen.value)
     }
 
     /**
@@ -544,23 +544,19 @@ class PlaybackController(
 
     /** What [decide][submit] sees: the state with the request playing now. Caller holds [stateMutex]. */
     private fun stateSnapshot() =
-        PlaybackSnapshot(_queue.value.items, _handedOver.value, playing, _history.value, _nowPlaying.value)
+        PlaybackSnapshot(_queue.value.items, _handedOver.value, playing, _history.value, _nowPlaying.value, requestsOpen.value)
 
     /**
-     * Where the known request with [id] is, and about how long until it plays: the rest of the track Spotify plays
-     * now (none while only the last played song is shown), the handed-over one, then the queued ones before it.
-     * Caller holds [stateMutex].
+     * Where the known request with [id] is, and about how long until it plays ([PlaybackSnapshot.waitMs]). Caller
+     * holds [stateMutex].
      */
     private fun whereIs(id: String): SubmitOutcome.Accepted {
         if (playing?.hasId(id) == true) return SubmitOutcome.Accepted(0, 0)
-        val live = _nowPlaying.value?.takeIf { it.kind == NowPlayingKind.Live }
-        val restOfTrackMs = live?.let { it.track.durationMs - it.positionAt(clock()) } ?: 0
-        if (_handedOver.value?.hasId(id) == true) return SubmitOutcome.Accepted(0, restOfTrackMs)
-        val index = _queue.value.items.indexOfFirst { it.hasId(id) }
+        val state = stateSnapshot()
+        if (state.handedOver?.hasId(id) == true) return SubmitOutcome.Accepted(0, state.restOfTrackMs(clock()))
+        val index = state.queue.indexOfFirst { it.hasId(id) }
         check(index >= 0) { "request $id is not known" }
-        val handedOverMs = _handedOver.value?.track?.durationMs ?: 0
-        val queuedBeforeMs = _queue.value.items.take(index).sumOf { it.track.durationMs }
-        return SubmitOutcome.Accepted(index + 1, restOfTrackMs + handedOverMs + queuedBeforeMs)
+        return SubmitOutcome.Accepted(index + 1, state.waitMs(index, clock()))
     }
 
     /**
