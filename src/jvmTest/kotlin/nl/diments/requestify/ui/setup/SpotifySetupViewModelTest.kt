@@ -29,6 +29,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
@@ -38,6 +39,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -46,9 +48,14 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import nl.diments.requestify.core.storage.inCallerSaveContext
+import nl.diments.requestify.core.model.Request
+import nl.diments.requestify.core.model.RequestSource
+import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.playback.FakeSpotifyPlayer
 import nl.diments.requestify.core.playback.PlaybackController
+import nl.diments.requestify.core.playback.STEADY_POLLS
+import nl.diments.requestify.core.playback.SpotifyHealth
 import nl.diments.requestify.core.queue.PersistedPlayback
 import nl.diments.requestify.core.queue.QueueStore
 import nl.diments.requestify.core.secrets.InMemorySecretStore
@@ -72,12 +79,17 @@ class SpotifySetupViewModelTest {
     @BeforeTest fun setUp() { dir = createTempDirectory("requestify-setup") }
     @AfterTest fun tearDown() { dir.deleteRecursively() }
 
-    private class FakeCatalog(private val premium: SpotifyResult<Boolean?>) : SpotifyCatalog {
+    private class FakeCatalog(@Volatile var premium: SpotifyResult<Boolean?>) : SpotifyCatalog {
+        /** How often Premium was asked for. */
+        @Volatile var asked = 0
         override suspend fun searchTracks(query: String, limit: Int) = SpotifyResult.Ok(emptyList<Track>())
         override suspend fun track(id: String) = SpotifyResult.Failed("unused")
         override suspend fun searchArtists(query: String, limit: Int) = SpotifyResult.Ok(emptyList<ArtistRef>())
         override suspend fun artist(id: String) = SpotifyResult.Failed("unused")
-        override suspend fun isPremium() = premium
+        override suspend fun isPremium(): SpotifyResult<Boolean?> {
+            asked++
+            return premium
+        }
     }
 
     private fun settingsStore() =
@@ -142,7 +154,8 @@ class SpotifySetupViewModelTest {
         scope: CoroutineScope,
         premium: SpotifyResult<Boolean?> = SpotifyResult.Ok(true),
         controller: PlaybackController = controller(scope),
-    ): SpotifySetupViewModel = SpotifySetupViewModel(settings, auth, FakeCatalog(premium), controller, scope)
+        catalog: FakeCatalog = FakeCatalog(premium),
+    ): SpotifySetupViewModel = SpotifySetupViewModel(settings, auth, catalog, controller, scope)
 
     /** The first state that matches [predicate], waited for on real threads (a login cannot follow virtual time). */
     private suspend fun SpotifySetupViewModel.awaitState(predicate: (SpotifySetupState) -> Boolean): SpotifySetupState =
@@ -399,6 +412,92 @@ class SpotifySetupViewModelTest {
             assertNull(after.loginError)
             assertEquals("r1", secrets.get(SecretKeys.SPOTIFY_REFRESH_TOKEN), "the new login replaced the old one")
             assertFalse(controller.needsExtraPermission.value)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    /** Logged in with a saved login, in virtual time. */
+    private fun TestScope.loggedIn(catalog: FakeCatalog, controller: PlaybackController = controller(backgroundScope)): SpotifySetupViewModel {
+        val settings = settingsStore().apply { tryUpdate { it.copy(spotifyClientId = VALID_ID) } }
+        val secrets = InMemorySecretStore().apply { put(SecretKeys.SPOTIFY_REFRESH_TOKEN, "r0") }
+        return viewModel(settings, auth(settings, secrets = secrets), backgroundScope, controller = controller, catalog = catalog)
+            .also { runCurrent() }
+    }
+
+    @Test
+    fun aPremiumCheckThatFailedIsDoneAgain() = runTest {
+        val catalog = FakeCatalog(SpotifyResult.Failed("offline")) // e.g. started with Windows, before the network is up
+        val vm = loggedIn(catalog)
+        assertEquals(PremiumCheck.Unknown, vm.state.value.premium)
+
+        catalog.premium = SpotifyResult.Ok(true)
+        advanceTimeBy(1.minutes)
+        runCurrent()
+        assertEquals(PremiumCheck.Premium, vm.state.value.premium)
+
+        advanceTimeBy(24.hours)
+        runCurrent()
+        assertEquals(2, catalog.asked, "an answer is not asked for again")
+    }
+
+    @Test
+    fun aPremiumCheckThatKeepsFailingAsksEverLess() = runTest {
+        val catalog = FakeCatalog(SpotifyResult.Failed("HTTP 403"))
+        loggedIn(catalog)
+        advanceTimeBy(24.hours)
+        runCurrent()
+        assertTrue(catalog.asked in 10..35, "asked ${catalog.asked} times in a day")
+    }
+
+    /** Spotify may leave `product` out of `GET /me`: then only a command that works or is refused tells. */
+    @Test
+    fun aPlayerCommandTellsWhetherThereIsPremium() = runTest {
+        val player = FakeSpotifyPlayer { testScheduler.currentTime }
+        val playing = Track("a", "spotify:track:a", "A", listOf("X"), 200_000, false, null)
+        val asked = playing.copy(id = "b", uri = "spotify:track:b", name = "B")
+        val controller = PlaybackController(
+            player, queueStore(), MutableStateFlow(true), { true }, backgroundScope, clock = { testScheduler.currentTime },
+            config = STEADY_POLLS, ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+        player.plays(playing, progressMs = 60_000)
+        controller.start()
+        val catalog = FakeCatalog(SpotifyResult.Ok(null))
+        val vm = loggedIn(catalog, controller)
+        assertEquals(PremiumCheck.Unknown, vm.state.value.premium)
+
+        player.skipResult = SpotifyResult.PremiumRequired
+        backgroundScope.launch { controller.skip() }
+        runCurrent()
+        assertEquals(PremiumCheck.NotPremium, vm.state.value.premium)
+        advanceTimeBy(1.minutes)
+        runCurrent()
+        assertEquals(SpotifyHealth.Ok, vm.state.value.health, "the next poll works without Premium")
+        assertEquals(PremiumCheck.NotPremium, vm.state.value.premium, "and does not make it Premium")
+
+        // Upgraded: the next request goes to Spotify.
+        controller.enqueue(Request("r1", asked, Requester("Viewer"), RequestSource.CHAT, null, createdAtEpochMs = 1L))
+        player.plays(playing, progressMs = 190_000)
+        advanceTimeBy(10.seconds)
+        runCurrent()
+        assertEquals(1, player.callsTo("addToQueue").size)
+        assertEquals(PremiumCheck.Premium, vm.state.value.premium)
+        assertEquals(1, catalog.asked, "an answer without product is not asked for again")
+    }
+
+    @Test
+    fun loggingInAgainChecksPremiumAgain() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val settings = settingsStore().apply { tryUpdate { it.copy(spotifyClientId = VALID_ID) } }
+            val secrets = InMemorySecretStore().apply { put(SecretKeys.SPOTIFY_REFRESH_TOKEN, "old") }
+            val catalog = FakeCatalog(SpotifyResult.Ok(false))
+            val vm = viewModel(settings, auth(settings, openBrowser = ::allowInBrowser, secrets = secrets), scope, catalog = catalog)
+            vm.awaitState { it.premium == PremiumCheck.NotPremium }
+
+            catalog.premium = SpotifyResult.Ok(true) // upgraded meanwhile
+            vm.onLogin()
+            vm.awaitState { it.premium == PremiumCheck.Premium }
         } finally {
             scope.cancel()
         }

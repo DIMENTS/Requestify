@@ -4,6 +4,7 @@ import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -32,9 +33,13 @@ sealed interface PremiumCheck {
     data object Premium : PremiumCheck
     data object NotPremium : PremiumCheck
 
-    /** Spotify did not say; playback reports it when the first track plays. */
+    /** Not known: the check failed (it is done again), or Spotify does not say; then the first player command tells. */
     data object Unknown : PremiumCheck
 }
+
+/** After a failed Premium check the next one comes this long after it at the earliest, doubling up to an hour. */
+private const val PREMIUM_RETRY_FIRST_MS = 30_000L
+private const val PREMIUM_RETRY_MAX_MS = 3_600_000L
 
 /** Why the last login did not succeed. The screen shows its own message for each, never Spotify's text. */
 enum class LoginError { TimedOut, PortInUse, Failed }
@@ -79,10 +84,18 @@ class SpotifySetupViewModel(
 
     private val local = MutableStateFlow(Local(settings.settings.value.spotifyClientId.orEmpty()))
     private val premiumCheck = MutableStateFlow<PremiumCheck?>(null)
+
+    /** What the last player command said: Spotify only takes one from an account with Premium. Null: none since the login. */
+    private val premiumByCommand = MutableStateFlow<PremiumCheck?>(null)
+
+    /** Counts the logins that replaced a working one: [SpotifyAuth.status] does not change for those. */
+    private val loggedInAgain = MutableStateFlow(0)
     private var loginJob: Job? = null
 
+    private val premium = combine(premiumCheck, premiumByCommand) { check, command -> command ?: check }
+
     val state: StateFlow<SpotifySetupState> =
-        combine(local, auth.status, premiumCheck, controller.health, controller.needsExtraPermission, ::toState).stateIn(
+        combine(local, auth.status, premium, controller.health, controller.needsExtraPermission, ::toState).stateIn(
             scope,
             SharingStarted.Eagerly,
             toState(
@@ -97,9 +110,10 @@ class SpotifySetupViewModel(
     init {
         // Premium is checked whenever Spotify is logged in: right after a login, and at start with a saved one.
         scope.launch {
-            auth.status.collectLatest { status ->
+            combine(auth.status, loggedInAgain, ::Pair).collectLatest { (status, _) ->
                 premiumCheck.value = null
-                if (status == SpotifyAuthStatus.LoggedIn) premiumCheck.value = checkPremium()
+                premiumByCommand.value = null
+                if (status == SpotifyAuthStatus.LoggedIn) checkPremium()
             }
         }
         // Settings that could not be read at start: the saved Client ID comes in once they are, unless one was typed.
@@ -109,6 +123,13 @@ class SpotifySetupViewModel(
                 val saved = settings.settings.value.spotifyClientId.orEmpty()
                 local.update { if (it.clientId.isBlank()) it.copy(clientId = saved) else it }
             }
+        }
+        // Kept, as the next poll clears it from the health: reading what plays needs no Premium.
+        scope.launch {
+            controller.health.collect { if (it == SpotifyHealth.PremiumRequired) premiumByCommand.value = PremiumCheck.NotPremium }
+        }
+        scope.launch {
+            controller.handedOver.collect { if (it != null) premiumByCommand.value = PremiumCheck.Premium }
         }
     }
 
@@ -128,8 +149,12 @@ class SpotifySetupViewModel(
         loginJob = scope.launch {
             var error: LoginError? = LoginError.Failed
             try {
+                val replaces = auth.status.value == SpotifyAuthStatus.LoggedIn
                 val result = auth.login()
-                if (result == LoginResult.Success) controller.onLoginChanged()
+                if (result == LoginResult.Success) {
+                    controller.onLoginChanged()
+                    if (replaces) loggedInAgain.update { it + 1 }
+                }
                 error = errorOf(result)
             } catch (e: CancellationException) {
                 error = null // cancelled by the streamer: not an error
@@ -191,14 +216,25 @@ class SpotifySetupViewModel(
         is LoginResult.Failed -> if (result.reason == LOGIN_FAILED_PORT_IN_USE) LoginError.PortInUse else LoginError.Failed
     }
 
-    private suspend fun checkPremium(): PremiumCheck = when (val result = catalog.isPremium()) {
-        is SpotifyResult.Ok -> when (result.value) {
-            true -> PremiumCheck.Premium
-            false -> PremiumCheck.NotPremium
-            null -> PremiumCheck.Unknown
+    /** Asks Spotify until it answers: a failed check is done again, ever later, once playback reaches Spotify. */
+    private suspend fun checkPremium() {
+        var retryMs = PREMIUM_RETRY_FIRST_MS
+        while (true) {
+            val result = catalog.isPremium()
+            premiumCheck.value = when (result) {
+                is SpotifyResult.Ok -> when (result.value) {
+                    true -> PremiumCheck.Premium
+                    false -> PremiumCheck.NotPremium
+                    null -> PremiumCheck.Unknown
+                }
+                SpotifyResult.PremiumRequired -> PremiumCheck.NotPremium
+                else -> PremiumCheck.Unknown
+            }
+            if (result is SpotifyResult.Ok || result == SpotifyResult.PremiumRequired) return
+            delay(retryMs)
+            retryMs = (retryMs * 2).coerceAtMost(PREMIUM_RETRY_MAX_MS)
+            controller.health.first { it !is SpotifyHealth.Unreachable && it !is SpotifyHealth.RateLimited }
         }
-        SpotifyResult.PremiumRequired -> PremiumCheck.NotPremium
-        else -> PremiumCheck.Unknown
     }
 
     private fun toState(
