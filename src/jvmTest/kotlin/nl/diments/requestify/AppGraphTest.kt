@@ -629,8 +629,7 @@ class AppGraphTest {
         val services = Services()
         withGraph(services, loggedInToBoth()) { graph ->
             awaitTwitch(graph, services, sockets = 1)
-            await("requests open: Twitch says the stream is live") { graph.gate.open.value }
-            assertTrue(graph.gate.status.value.live)
+            await("requests open: Twitch says the stream is live") { graph.gate.open.value && graph.gate.status.value.live }
 
             services.lastSocket.push(chat("msg-1", "!sr https://open.spotify.com/track/$TRACK_A"))
             await("the request in the queue") { graph.home.state.value.queue.isNotEmpty() }
