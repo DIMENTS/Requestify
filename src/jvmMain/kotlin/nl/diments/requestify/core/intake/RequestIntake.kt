@@ -228,6 +228,24 @@ class RequestIntake(
     }
 
     /**
+     * [keepUntilSubmitted]'s counterpart for a request its source refuses before the rules: lists [incoming] from its
+     * arrival, without its track. The source hands what this returns to [finishRefused] when it is its turn, or calls
+     * [listRefused] when it stops first.
+     */
+    fun listUntilFinished(incoming: IncomingRequest, reason: RejectReason): IntakeOutcome.Rejected =
+        reject(incoming, reason, null)
+
+    /**
+     * True when the request with [id], which [keepUntilSubmitted] keeps, was here already after all ([isKnownNow] could
+     * not tell: the queue or the Rejected list was not read yet). It leaves pending.json again: do not [submit] it.
+     */
+    suspend fun letGoIfKnown(id: String): Boolean {
+        val known = controller.loadedSnapshot().has(id) || rejected.entries.value.any { it.id == id }
+        if (known) settled(id, IntakeOutcome.Ignored)
+        return known
+    }
+
+    /**
      * For a source that stops with a paid request it did not get to: like [keepUntilSubmitted], but the intake tries
      * [incoming] itself, on the retry schedule or at the next start. It returns at once, so it works while the app
      * closes; [listRefused] is its counterpart for one that is refused before the rules.
@@ -243,8 +261,15 @@ class RequestIntake(
      * without one (the row then offers "Dismiss"). It is listed before the lookup, so nothing is lost when that is cut
      * off; never in pending.json, as the rules alone could let it in at the next start.
      */
-    suspend fun rejectBeforeRules(incoming: IncomingRequest, reason: RejectReason): IntakeOutcome.Rejected {
-        var outcome = reject(incoming, reason, null)
+    suspend fun rejectBeforeRules(incoming: IncomingRequest, reason: RejectReason): IntakeOutcome.Rejected =
+        finishRefused(incoming, reject(incoming, reason, null))
+
+    /**
+     * What [rejectBeforeRules] does once [incoming] is [listed]: its track is looked up and the Log hears of it. An entry
+     * the streamer dismissed meanwhile stays gone.
+     */
+    suspend fun finishRefused(incoming: IncomingRequest, listed: IntakeOutcome.Rejected): IntakeOutcome.Rejected {
+        var outcome = listed
         try {
             (resolve(incoming) as? Resolved.Found)?.track?.let { track ->
                 val request = buildRequest(incoming, track)
@@ -297,10 +322,17 @@ class RequestIntake(
      * waiting for Spotify, or a paid one this run took on before. A source that may see the same item twice (a catch-up
      * after a restart) checks this first.
      */
-    suspend fun isKnown(id: String): Boolean {
-        if (id in taken || rejected.entries.value.any { it.id == id } || pending.pending.value.any { it.id == id }) return true
-        return controller.loadedSnapshot().has(id)
-    }
+    suspend fun isKnown(id: String): Boolean = isKnownHere(id) || controller.loadedSnapshot().has(id)
+
+    /**
+     * [isKnown] without waiting: false for a request in a queue that is not loaded yet, or that changes places in it
+     * right now. A source that goes on with what this does not know asks [letGoIfKnown] later.
+     */
+    fun isKnownNow(id: String): Boolean = isKnownHere(id) || controller.snapshot().has(id)
+
+    /** The intake's own side of [isKnown]. */
+    private fun isKnownHere(id: String): Boolean =
+        id in taken || rejected.entries.value.any { it.id == id } || pending.pending.value.any { it.id == id }
 
     /** The queue's side of [isKnown]. */
     private fun PlaybackSnapshot.has(id: String): Boolean = queue.any { it.id == id } || isWithSpotify(id)

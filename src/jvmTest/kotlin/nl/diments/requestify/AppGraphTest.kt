@@ -573,17 +573,24 @@ class AppGraphTest {
             services.astro.tip("t2", TRACK_B)
             services.astro.tip("t3", TRACK_A, euros = "0.5") // below the minimum
             await("the first tip's lookup") { services.trackLookups.get() == 1 }
+            await("the others on disk before their turn: the quit could be a crash") {
+                pendingOnDisk() == listOf("se-t1", "se-t2") && rejectedOnDisk() == listOf("se-t3")
+            }
             started.set(System.nanoTime())
         }
         val tookMs = (System.nanoTime() - started.get()) / 1_000_000
         assertTrue(tookMs in 2_500..6_000, "the quit waited $tookMs ms")
-        val pending = JsonFileStore(AppPaths(dir).pendingFile, ListSerializer(IncomingRequest.serializer())) { emptyList() }.read()
-        assertEquals(listOf("se-t1", "se-t2"), pending.map { it.id }, "looked up at the next start")
-        val rejected = JsonFileStore(AppPaths(dir).rejectedFile, ListSerializer(RejectedEntry.serializer())) { emptyList() }.read()
-        assertEquals(listOf("se-t3"), rejected.map { it.id })
+        assertEquals(listOf("se-t1", "se-t2"), pendingOnDisk(), "looked up at the next start")
+        assertEquals(listOf("se-t3"), rejectedOnDisk())
         val steps = runBlocking { savedLog() }.filterIsInstance<LogRecord.RequestStep>()
         assertTrue(steps.any { it.rowId == "se-t3" && it.step is LogStep.Rejected }, "in the Log: $steps")
     }
+
+    private fun pendingOnDisk(): List<String> =
+        JsonFileStore(AppPaths(dir).pendingFile, ListSerializer(IncomingRequest.serializer())) { emptyList() }.read().map { it.id }
+
+    private fun rejectedOnDisk(): List<String> =
+        JsonFileStore(AppPaths(dir).rejectedFile, ListSerializer(RejectedEntry.serializer())) { emptyList() }.read().map { it.id }
 
     /** The Log would say the source was changed, or its connection restored, while the outage goes on. */
     @Test

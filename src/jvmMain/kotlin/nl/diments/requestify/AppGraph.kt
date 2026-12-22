@@ -481,6 +481,7 @@ class AppGraph(
             scope = scope,
             clock = System::currentTimeMillis,
         ),
+        arrive = donationHandler::arrive,
         handle = { donationHandler.decide(it) },
         keep = donationHandler::keepForLater,
         ignore = { donation, reason -> donationHandler.ignore(donation, reason) },

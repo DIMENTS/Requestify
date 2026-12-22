@@ -8,12 +8,14 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -720,6 +722,59 @@ class RequestIntakeTest {
         assertEquals(listOf("p2"), rejectedOnDisk())
         pass(60_000)
         assertEquals(1, catalog.calls.size, "nothing tries them again")
+    }
+
+    @Test
+    fun aKeptRequestThatWasInTheQueueAllAlongIsLetGo() = runTest {
+        catalog.tracks[idA] = track(idA)
+        val before = parts()
+        before.intake.submit(cheer("p1"))
+        runCurrent()
+        val saved = dir.resolve("queue.json").toFile().readText()
+        dir.resolve("queue.json").toFile().delete()
+        makeUnreadable("queue.json")
+
+        val p = parts()
+        assertFalse(p.intake.isKnownNow("p1"), "nobody can tell yet")
+        p.intake.keepUntilSubmitted(cheer("p1")) // sent again
+        runCurrent()
+        assertEquals(listOf("p1"), pendingOnDisk())
+        val known = backgroundScope.async { p.intake.letGoIfKnown("p1") }
+        runCurrent()
+        assertTrue(known.isActive, "it waits for the queue")
+
+        putBack("queue.json", saved)
+        pass(60_000)
+        assertTrue(known.getCompleted())
+        assertEquals(emptyList(), pendingOnDisk())
+        assertTrue(p.intake.isKnownNow("p1"))
+        assertEquals(listOf("p1"), queueOnDisk().queue.items.map { it.id })
+    }
+
+    @Test
+    fun aKeptRequestThatIsNewStaysKept() = runTest {
+        val p = parts()
+        p.intake.keepUntilSubmitted(cheer("p1"))
+        assertFalse(p.intake.letGoIfKnown("p1"))
+        runCurrent()
+        assertEquals(listOf("p1"), pendingOnDisk())
+    }
+
+    @Test
+    fun aRefusedRequestDismissedBeforeItsTurnStaysGone() = runTest {
+        catalog.tracks[idA] = track(idA)
+        val p = parts()
+        val records = recordsOf(p)
+        val listed = p.intake.listUntilFinished(cheer("b1"), RejectReason.BelowMinimum(1_000))
+        runCurrent()
+        assertEquals(listOf("b1"), rejectedOnDisk())
+        assertTrue(records.isEmpty(), "the Log hears of it once")
+
+        p.intake.dismiss("b1")
+        p.intake.finishRefused(cheer("b1"), listed)
+        runCurrent()
+        assertEquals(emptyList(), rejectedOnDisk())
+        assertEquals("b1", records.single().incoming.id)
     }
 
     @Test

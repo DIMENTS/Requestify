@@ -15,6 +15,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -268,6 +269,133 @@ class DonationHandlerTest {
             assertTrue('@' !in reply, "no one is tagged: $reply")
             assertTrue('\n' !in reply, "one line: $reply")
         }
+    }
+
+    private val idB = "B".repeat(22)
+
+    private fun tip(id: String, message: String = link(idB), cents: Long = 300, currency: String = "EUR", name: String? = "Jan") =
+        donation(id, message, cents, currency, name, RequestSource.STREAMELEMENTS)
+
+    /** A harness whose tips must be 2.00 EUR or more, with Bravo in Spotify too. */
+    private fun TestScope.tipHarness() = harness().also { h ->
+        h.rig.catalog.tracks[idB] = h.rig.track(idB, "Bravo")
+        h.rig.settings.tryUpdate { it.copy(donations = it.donations.copy(streamElementsCurrency = "EUR", streamElementsMinimumCents = 200)) }
+    }
+
+    /** The first tip's lookup hangs; [others] arrive behind it. Returns the source's worker, which has each its turn. */
+    private fun TestScope.behindASlowTip(h: Harness, vararg others: Donation): Job {
+        h.rig.catalog.trackGates[idA] = CompletableDeferred()
+        val first = tip("se-1", link(idA))
+        h.handler.arrive(first)
+        val worker = backgroundScope.launch { (listOf(first) + others).forEach { h.handler.decide(it) } }
+        awaitUntil("looking up") { h.rig.catalog.calls.isNotEmpty() }
+        others.forEach(h.handler::arrive)
+        return worker
+    }
+
+    /** A kill or a power cut: nobody calls keepForLater. */
+    @Test
+    fun aTipWaitingBehindASlowLookupIsOnDiskFromItsArrival() = runTest {
+        val h = tipHarness()
+        val seen = mutableListOf<String>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { h.rig.intake.records.collect { seen += it.incoming.id } }
+        val album = "https://open.spotify.com/album/$idB"
+        val worker = behindASlowTip(
+            h, tip("se-2", name = " "), tip("se-3", cents = 150), tip("se-4", currency = "USD"), tip("se-5", album), tip("se-6", "leuk!"),
+        )
+
+        val next = TwitchTestRig(this, dir) // what the next start would find
+        assertEquals(listOf("se-1", "se-2", "se-5"), next.pending.pending.value.map { it.id })
+        assertEquals("Anonymous", next.pending.pending.value[1].requester.displayName)
+        assertEquals(
+            mapOf("se-3" to RejectReason.BelowMinimumAmount(200, "EUR"), "se-4" to RejectReason.OtherCurrency("USD")),
+            next.rejectedEntries.associate { it.id to it.reason },
+            "never waiting: the rules alone would let them in",
+        )
+
+        // The app goes on: each has one outcome, in the order they came.
+        h.rig.catalog.trackGates.getValue(idA).complete(Unit)
+        awaitUntil("all had their turn") { worker.isCompleted }
+        assertEquals(listOf("se-1", "se-2"), h.rig.queued.map { it.id })
+        assertEquals(setOf("se-3", "se-4", "se-5"), h.rig.rejectedEntries.map { it.id }.toSet())
+        assertEquals("Bravo", h.rig.rejectedEntries.single { it.id == "se-3" }.request?.track?.name, "for Add anyway")
+        awaitUntil("no longer waiting") { h.rig.pending.pending.value.isEmpty() }
+        awaitUntil("replies") { h.sends.size == 5 }
+        advanceTimeBy(60_000)
+        settle()
+        assertEquals(listOf("se-1", "se-2", "se-3", "se-4", "se-5", "se-6"), seen, "in the Log")
+        assertEquals(5, h.sends.size, "nothing is tried or answered again")
+    }
+
+    @Test
+    fun whatADonorTippedForCountsAlsoWhenTheMinimumChangesWhileItWaits() = runTest {
+        val h = tipHarness()
+        val worker = behindASlowTip(h, tip("se-2", cents = 300), tip("se-3", cents = 150))
+        h.rig.settings.tryUpdate { it.copy(donations = it.donations.copy(streamElementsMinimumCents = 500)) }
+
+        h.rig.catalog.trackGates.getValue(idA).complete(Unit)
+        awaitUntil("all had their turn") { worker.isCompleted }
+        assertEquals(listOf("se-1", "se-2"), h.rig.queued.map { it.id })
+        assertEquals(RejectReason.BelowMinimumAmount(200, "EUR"), h.rig.rejectedEntries.single().reason)
+        awaitUntil("no longer waiting") { h.rig.pending.pending.value.isEmpty() }
+    }
+
+    @Test
+    fun aTipThatIsHereAlreadyIsNotKeptAgain() = runTest {
+        val h = tipHarness()
+        val queued = tip("se-1")
+        val refused = tip("se-2", cents = 150)
+        handled(h, queued)
+        handled(h, refused)
+        awaitUntil("settled") { h.rig.pending.pending.value.isEmpty() }
+        awaitUntil("replies") { h.sends.size == 2 }
+
+        for (again in listOf(queued, refused)) {
+            h.handler.arrive(again)
+            assertTrue(h.rig.pending.pending.value.isEmpty())
+            assertNull(handled(h, again))
+        }
+        settle()
+        assertEquals(listOf("se-1"), h.rig.queued.map { it.id })
+        assertEquals(1, h.rig.rejectedEntries.size)
+        assertEquals(2, h.sends.size)
+    }
+
+    @Test
+    fun aTipThatComesTwiceWhileItWaitsHasOneOutcome() = runTest {
+        val h = tipHarness()
+        val worker = behindASlowTip(h, tip("se-2"), tip("se-2"), tip("se-3", cents = 150), tip("se-3", cents = 150))
+        assertEquals(listOf("se-1", "se-2"), h.rig.pending.pending.value.map { it.id })
+        h.rig.catalog.trackGates.getValue(idA).complete(Unit)
+        awaitUntil("all had their turn") { worker.isCompleted }
+        awaitUntil("no longer waiting") { h.rig.pending.pending.value.isEmpty() }
+        settle()
+        assertEquals(listOf("se-1", "se-2"), h.rig.queued.map { it.id })
+        assertEquals(listOf("se-3"), h.rig.rejectedEntries.map { it.id })
+        assertEquals(3, h.sends.size)
+    }
+
+    /** The app closes: what a tip is was decided, and saved, when it arrived. */
+    @Test
+    fun tipsThatArrivedAreKeptForLaterOnce() = runTest {
+        val h = tipHarness()
+        val seen = mutableListOf<String>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { h.rig.intake.records.collect { seen += it.incoming.id } }
+        val others = listOf(tip("se-2"), tip("se-3", cents = 150), tip("se-4", "leuk!"))
+        val worker = behindASlowTip(h, *others.toTypedArray())
+        h.rig.settings.tryUpdate { it.copy(donations = it.donations.copy(streamElementsMinimumCents = 500)) }
+        worker.cancel()
+        settle()
+
+        val kept = CompletableDeferred<Unit>()
+        backgroundScope.launch {
+            h.handler.keepForLater(listOf(tip("se-1", link(idA))) + others)
+            kept.complete(Unit)
+        }
+        awaitUntil("kept") { kept.isCompleted }
+        assertEquals(listOf("se-1", "se-2"), TwitchTestRig(this, dir).pending.pending.value.map { it.id })
+        assertEquals(listOf("se-3"), h.rig.rejectedEntries.map { it.id })
+        assertEquals(listOf("se-3", "se-4"), seen, "in the Log; the others are once they are looked up")
     }
 
     /** The app closes before the source got to them: Spotify may not answer in time any more. */

@@ -83,6 +83,15 @@ class StreamElementsSourceTest {
         val kept = mutableListOf<Donation>()
         val ignored = mutableListOf<Pair<String, IgnoredReason>>()
 
+        /** What was kept on its arrival; while [arriveFails], nothing can be. */
+        val arrived = mutableListOf<String>()
+        var arriveFails = false
+
+        fun arrive(d: Donation) {
+            if (arriveFails) throw IllegalStateException("odd tip")
+            arrived += d.id
+        }
+
         /** What was kept for the next start. */
         val forLater = mutableListOf<Donation>()
         var failures = 0
@@ -144,7 +153,7 @@ class StreamElementsSourceTest {
         val feed = FakeFeed()
         val sink = Sink()
         val source = StreamElementsSource(
-            feed, sink::handle, { sink.forLater += it }, store, backgroundScope,
+            feed, sink::arrive, sink::handle, { sink.forLater += it }, store, backgroundScope,
             clock = { now() },
             ignore = { d, reason -> sink.ignored += d.id to reason },
             handling = StandardTestDispatcher(testScheduler),
@@ -317,6 +326,31 @@ class StreamElementsSourceTest {
         assertTrue(handled.isCompleted)
     }
 
+    /** A kill or a power cut can come before its turn, and StreamElements sends a tip once. */
+    @Test
+    fun aTipIsKeptOnItsArrivalNotInItsTurn() = runTest {
+        val r = start()
+        r.feed.state.value = AstroState.Connected
+        r.sink.hold = CompletableDeferred() // a slow Spotify
+        r.feed.tips.emit(tip("t1"))
+        runCurrent()
+        r.feed.tips.emit(tip("t2"))
+        r.feed.tips.emit(JsonObject(tip("m1") + ("approved" to JsonPrimitive("rejected"))))
+        assertEquals(listOf("se-t1", "se-t2"), r.sink.arrived, "at once, and only what is a tip")
+        assertEquals(listOf("se-t1"), r.sink.calls)
+    }
+
+    @Test
+    fun aTipThatCannotBeKeptOnItsArrivalStillHasItsTurn() = runTest {
+        val r = start()
+        r.feed.state.value = AstroState.Connected
+        r.sink.arriveFails = true
+        r.feed.tips.emit(tip("t1"))
+        r.feed.tips.emit(tip("t2"))
+        runCurrent()
+        assertEquals(listOf("se-t1", "se-t2"), r.sink.kept.map { it.id })
+    }
+
     @Test
     fun tipsTheExitCannotWaitForAreKept() = runTest {
         val r = start()
@@ -346,7 +380,7 @@ class StreamElementsSourceTest {
         val scope = CoroutineScope(SupervisorJob() + ui)
         val feed = FakeFeed()
         val handled = CopyOnWriteArrayList<String>()
-        val source = StreamElementsSource(feed, { delay(100); handled += it.id }, { fail("kept: $it") }, cursors(), scope, System::currentTimeMillis)
+        val source = StreamElementsSource(feed, {}, { delay(100); handled += it.id }, { fail("kept: $it") }, cursors(), scope, System::currentTimeMillis)
         try {
             val inTime = withContext(ui) {
                 source.start()

@@ -41,11 +41,13 @@ import nl.diments.requestify.core.settings.DonationSourceKind
  * than a minute is no gap.
  *
  * A tip that was received is handed over, whatever happens to the connection: [stop] ends only the listening, and the
- * tips it already has are handled after it, one at a time ([awaitHandled]). What the exit cannot wait for is kept
- * ([keepUnhandled]).
+ * tips it already has are handled after it, one at a time ([awaitHandled]). One that waits for its turn is on disk from
+ * its arrival ([arrive]); what the exit cannot wait for is kept ([keepUnhandled]).
  */
 class StreamElementsSource(
     private val feed: AstroFeed,
+    /** Has a tip kept before it returns, as a crash can come before its turn to be [handle]d; it must not wait. */
+    private val arrive: (Donation) -> Unit,
     private val handle: suspend (Donation) -> Unit,
     /** Keeps the tips the app closes too soon for ([keepUnhandled]); it must not wait for Spotify. */
     private val keep: suspend (List<Donation>) -> Unit,
@@ -94,7 +96,7 @@ class StreamElementsSource(
             if (worker?.isActive != true) worker = scope.launch(handling) { handOver() }
             job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 // Unconfined: a tip is in [unhandled] before the feed goes on, so a stop() right after cannot drop it.
-                launch(Dispatchers.Unconfined) { feed.tips.collect { tip -> unhandled.update { it + tip } } }
+                launch(Dispatchers.Unconfined) { feed.tips.collect(::take) }
                 launch(start = CoroutineStart.UNDISPATCHED) { readOffSince() }
                 launch(start = CoroutineStart.UNDISPATCHED) { followState() }
             }
@@ -133,6 +135,16 @@ class StreamElementsSource(
             }
         }
         if (left.isNotEmpty()) keep(left)
+    }
+
+    /** Has [tip] kept, then puts it in line; it must not suspend. */
+    private fun take(tip: JsonObject) {
+        try {
+            parseStreamElementsTip(tip, clock())?.let(arrive)
+        } catch (_: Exception) {
+            // Not kept, but it has its turn like any other, and the listening goes on.
+        }
+        unhandled.update { it + tip }
     }
 
     private suspend fun handOver() {
