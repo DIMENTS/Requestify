@@ -60,6 +60,11 @@ class AboutCardTest {
         onNodeWithText("Update now").assertIsNotEnabled()
         onNodeWithText("You can update while you're offline and requests are closed").assertIsDisplayed()
 
+        // Also shown to someone who is offline already, in the ten minutes a dropped stream may still come back in.
+        state = UpdateState.WaitingForOffline(AppVersion(0, 2, 1))
+        waitForIdle()
+        onNodeWithText("Version 0.2.1 found; it downloads once your stream has really ended (ten minutes offline).").assertIsDisplayed()
+
         state = UpdateState.InstallFailed(AppVersion(0, 2, 1), page)
         waitForIdle()
         onNodeWithText("Update failed").assertIsDisplayed()
