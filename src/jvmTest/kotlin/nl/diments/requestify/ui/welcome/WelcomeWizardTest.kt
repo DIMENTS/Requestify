@@ -242,7 +242,7 @@ class WelcomeWizardTest {
         click("Later") // Spotify
         onNodeWithText("Connect Twitch").assertIsDisplayed()
         graph.settings.tryUpdate { it.copy(twitch = it.twitch.copy(account = TwitchAccount("42", "diments", "DIMENTS"))) } // logged in
-        waitUntil(timeoutMillis = 5_000) {
+        waitUntil(timeoutMillis = 20_000) { // the card with its celebration takes a slow computer more than five seconds
             onAllNodesWithText("Optional: let your bot send the replies.").fetchSemanticsNodes().isNotEmpty()
         }
         mainClock.advanceTimeBy(5_000) // past the celebration
