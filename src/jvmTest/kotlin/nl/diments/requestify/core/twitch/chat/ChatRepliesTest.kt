@@ -58,15 +58,15 @@ class ChatRepliesTest {
             }
             add(replies.usage("sr", null))
             ChatPermission.entries.forEach { add(replies.denied(it, null)) }
-            add(replies.song(snapshot, null))
-            add(replies.song(ownMusic, null))
-            add(replies.song(nothing, null))
+            add(replies.song(snapshot, 0, null))
+            add(replies.song(ownMusic, 0, null))
+            add(replies.song(nothing, 0, null))
             add(replies.queue(snapshot, "u1", 0, null))
             add(replies.queue(nothing, "u1", 0, null))
             add(replies.queue(snapshot.copy(handedOver = null), null, 0, null))
             add(replies.wrongSong(request, null))
             add(replies.wrongSong(null, null))
-            add(replies.song(nothing.copy(namelessPlays = true), null))
+            add(replies.song(nothing.copy(namelessPlays = true), 0, null))
             add(replies.skipped(track, null))
             add(replies.skipped(null, null))
             add(replies.skipFailed(null))
@@ -137,7 +137,8 @@ class ChatRepliesTest {
         assertEquals("Next: Song 0 – Artist", ChatReplies().queue(snapshot(handedOver = "u2"), null, 20_000, null))
     }
 
-    private suspend fun song(playing: NowPlaying) = ChatReplies().song(snapshot(playing = playing), null)
+    private suspend fun song(playing: NowPlaying, nowMs: Long = 20_000) =
+        ChatReplies().song(snapshot(playing = playing), nowMs, null)
 
     /** The streamer's own add has no requester's name, nor does every donation have one. */
     @Test
@@ -151,6 +152,20 @@ class ChatRepliesTest {
         assertEquals("Nu aan: Alpha – Artist (de eigen muziek van de streamer)", song(by(Requester(""), RequestSource.MANUAL)))
         assertEquals("Nu aan: Alpha – Artist (aangevraagd door kim)", song(by(Requester(" ", "kim", "u1"), RequestSource.CHAT)))
         assertEquals("Nu aan: Alpha – Artist", song(by(Requester(""), RequestSource.STREAMELEMENTS)))
+    }
+
+    /** Spotify gave no answer since: something else plays by now, for hours perhaps. */
+    @Test
+    fun aSongThatIsLongOverIsNotTheOneThatPlaysAndTellsNoTime() = runBlocking {
+        Locale.setDefault(Locale.forLanguageTag("nl-NL"))
+        val end = 100_000L // 100 s are left of it at 0
+        assertTrue(song(playing, end + 89_999).startsWith("Nu aan: "), "the next answer can still be on its way")
+        assertEquals("Ik kan nu niet zien welk nummer er speelt.", song(playing, end + 90_000))
+        assertTrue(song(playing.copy(isPlaying = false), end + 90_000).startsWith("Nu aan: "), "paused, it does not end")
+
+        suspend fun you(nowMs: Long) = ChatReplies().queue(snapshot("u1"), "u1", nowMs, null).substringAfterLast("; ")
+        assertEquals("Jij staat op #1 (≈ 1 min)", you(end + 89_999))
+        assertEquals("Jij staat op #1", you(end + 90_000))
     }
 
     @Test

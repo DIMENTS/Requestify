@@ -196,6 +196,32 @@ class TwitchChatModTest {
         assertEquals("Skipped: Charlie – Artist Charlie", h.sends.last().message)
     }
 
+    /** Spotify's quota is used up for hours, so the song of the last poll is over: nobody means that one anymore. */
+    @Test
+    fun aSongThatIsLongOverIsNeitherBlockedNorNamed() = runTest {
+        val h = harness(playing = true)
+        h.rig.player.currentlyPlayingResult = SpotifyResult.RateLimited(4 * 3_600_000, quota = true)
+        testScheduler.advanceTimeBy(3_600_000)
+        h.message("a", "!sr ${link(idB)}", viewer = "u1")
+        h.message("s1", "!song")
+        h.message("q1", "!queue", viewer = "u1")
+        h.mod("b1", "!blacklist")
+        awaitUntil("four replies") { h.sends.size == 4 }
+        assertEquals(
+            listOf(
+                "Added: Bravo – Artist Bravo at #1", "I can’t see which song is playing right now.",
+                "1. Bravo – Artist Bravo; You are at #1", "I can’t see which song is playing right now.",
+            ),
+            h.sends.map { it.message },
+        )
+        assertTrue(h.rig.blacklist.blacklist.value.tracks.isEmpty())
+
+        h.mod("m1", "!skip")
+        awaitUntil("skipped") { h.sends.size == 5 }
+        assertEquals("Skipped.", h.sends.last().message)
+        assertEquals(1, h.rig.player.callsTo("skipNext").size)
+    }
+
     @Test
     fun aSkipWhenTheMusicJustStoppedSaysNothingPlays() = runTest {
         val h = harness(playing = true)

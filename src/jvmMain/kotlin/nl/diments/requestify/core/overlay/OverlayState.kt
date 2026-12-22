@@ -7,7 +7,7 @@ import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.playback.NowPlaying
 import nl.diments.requestify.core.playback.NowPlayingKind
-import nl.diments.requestify.core.playback.PlaybackConfig
+import nl.diments.requestify.core.playback.SONG_GRACE_MS
 import nl.diments.requestify.core.settings.OverlayLayout
 import nl.diments.requestify.core.settings.OverlaySettings
 import nl.diments.requestify.core.settings.OverlayVisibility
@@ -31,11 +31,8 @@ import org.jetbrains.compose.resources.getString
 /** The most next requests the page gets; the compact layout shows only the first. */
 const val OVERLAY_NEXT_LIMIT = 3
 
-/**
- * How long a song may stay after its end while nothing new is heard from Spotify. Longer than the longest usual wait
- * for news ([PlaybackConfig.quietPlayingPollMs]), so a song never goes and comes back between two answers.
- */
-const val OVERLAY_SONG_GRACE_MS = 90_000L
+/** How long a song may stay after its end while nothing new is heard from Spotify. */
+const val OVERLAY_SONG_GRACE_MS = SONG_GRACE_MS
 
 /** Names and titles longer than this are cut off before they go to the page, which has room for far less. */
 private const val MAX_TEXT = 200

@@ -143,7 +143,7 @@ class TwitchChat(
                 val asked = parseChatCommand(message.textWithoutCheermotes, twitch.commands) as? ChatCommand.Request
                 request(message, asked ?: command, twitch.chatPermission, twitch.commands.request)
             }
-            ChatCommand.Song -> reply(message, replies.song(controller.snapshot(), null))
+            ChatCommand.Song -> reply(message, replies.song(controller.snapshot(), clock(), null))
             ChatCommand.Queue -> reply(message, replies.queue(controller.snapshot(), message.chatterId, clock(), null))
             ChatCommand.WrongSong -> wrongSong(message)
             // Moderator commands: anyone else is ignored without a word.
@@ -242,9 +242,12 @@ class TwitchChat(
 
     private fun isModerator(message: EventSubEvent.ChatMessage) = roleOf(message.badges) >= ChatRole.Moderator
 
-    /** The track that plays now, or null while Spotify has nothing active (the last-played card is not "playing"). */
+    /**
+     * The track that plays now, or null while Spotify has nothing active (the last-played card is not "playing") or gave
+     * no news since well after its end.
+     */
     private fun playingNow(): Track? =
-        controller.snapshot().nowPlaying?.takeIf { it.kind == NowPlayingKind.Live }?.track
+        controller.snapshot().nowPlaying?.takeIf { it.kind == NowPlayingKind.Live && !it.isLongOver(clock()) }?.track
 
     /**
      * Skips like the app's own skip (a request next is handed over first) and says which song it was, or that Spotify did
@@ -293,7 +296,7 @@ class TwitchChat(
             if (!isBlocked) reply(message, replies.blacklistTooLate(null))
             return
         }
-        val track = playingNow() ?: return reply(message, replies.song(controller.snapshot(), null))
+        val track = playingNow() ?: return reply(message, replies.song(controller.snapshot(), clock(), null))
         if (!intake.blockTrack(track, by = message.chatterLogin)) return reply(message, replies.blacklistFailed(null))
         val skipped = controller.skipIfPlaying(track.id)
         if (skipped) blacklistSkippedAt = clock()

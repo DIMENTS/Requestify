@@ -46,6 +46,12 @@ import nl.diments.requestify.core.spotify.SpotifyResult
 /** How many of Spotify's own upcoming tracks [PlaybackController.upcoming] holds at most. */
 const val UPCOMING_LIMIT = 15
 
+/**
+ * How long after its end a song still counts as the one playing while nothing new is heard from Spotify. Longer than the
+ * longest usual wait for news ([PlaybackConfig.quietPlayingPollMs]), so a song is never over between two answers.
+ */
+const val SONG_GRACE_MS = 90_000L
+
 enum class NowPlayingKind {
     /** What Spotify reports playing (or paused) right now. */
     Live,
@@ -77,6 +83,13 @@ data class NowPlaying(
         val sinceSampleMs = if (isPlaying) nowEpochMs - sampledAtEpochMs else 0
         return (progressMs + sinceSampleMs).coerceIn(0, track.durationMs.coerceAtLeast(0))
     }
+
+    /**
+     * True when it must have ended [SONG_GRACE_MS] or longer before [nowEpochMs], and nothing was heard from Spotify since:
+     * something else plays by then.
+     */
+    fun isLongOver(nowEpochMs: Long): Boolean =
+        isPlaying && nowEpochMs - sampledAtEpochMs - (track.durationMs - progressMs).coerceAtLeast(0) >= SONG_GRACE_MS
 }
 
 sealed interface SpotifyHealth {
@@ -605,9 +618,16 @@ class PlaybackController(
         playing = playing,
         history = _history.value,
         nowPlaying = now,
-        queuePlays = requestsOpen.value,
+        queuePlays = requestsOpen.value && spotifyTakesRequests(),
         namelessPlays = now == null && lastItemId != null,
     )
+
+    /** Not while a quota is used up or the login does not work: that lasts, for hours perhaps. */
+    private fun spotifyTakesRequests(): Boolean = when (val health = _health.value) {
+        is SpotifyHealth.RateLimited -> !health.quota
+        SpotifyHealth.LoginNeeded, SpotifyHealth.LoggedOut, SpotifyHealth.PremiumRequired -> false
+        else -> true
+    }
 
     /**
      * Where the known request with [id] is, and about how long until it plays ([PlaybackSnapshot.waitMs]). Caller
@@ -668,7 +688,11 @@ class PlaybackController(
         val shown = liveItemId() ?: return@withLock ChatSkip.NothingPlays
         val now = player.currentlyPlaying()
         val itemId = if (now is SpotifyResult.Ok) now.value?.itemId else shown
-        val track = if (now is SpotifyResult.Ok) now.value?.track else liveTrack()
+        val track = when {
+            now is SpotifyResult.Ok -> now.value?.track
+            _nowPlaying.value?.isLongOver(clock()) == true -> null // another one plays by now
+            else -> liveTrack()
+        }
         if (itemId == null) {
             wake.trySend(Unit) // what is shown is out of date
             return@withLock ChatSkip.NothingPlays

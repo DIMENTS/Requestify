@@ -195,6 +195,58 @@ class PlaybackControllerSubmitTest {
         assertNull(controller.snapshot().waitMs(0, testScheduler.currentTime))
     }
 
+    /** With a quota used up or the login gone nothing goes to Spotify, for hours perhaps: any time would be wrong. */
+    @Test
+    fun thereIsNoWaitToTellWhileSpotifyTakesNothing() = runTest {
+        val refusals = listOf(SpotifyResult.RateLimited(4 * 3_600_000L, quota = true), SpotifyResult.LoginNeeded)
+        for ((i, refusal) in refusals.withIndex()) {
+            val player = fakePlayer()
+            player.plays(trackA, progressMs = 100_000)
+            val controller = controller(player)
+            controller.start()
+            runCurrent()
+            assertEquals(100_000L, controller.snapshot().waitMs(0, testScheduler.currentTime))
+
+            player.currentlyPlayingResult = refusal
+            advance(3_000)
+            assertNull(controller.snapshot().waitMs(0, testScheduler.currentTime), "$refusal")
+            assertEquals(SubmitOutcome.Accepted(position = i + 1, waitMs = null), controller.submit(request("q$i")) { null })
+            controller.stop()
+        }
+    }
+
+    /** What Spotify plays is known, but it takes no requests. */
+    @Test
+    fun thereIsNoWaitToTellWhileTheQuotaForAddingIsUsedUp() = runTest {
+        val player = fakePlayer()
+        player.plays(trackA, progressMs = 190_000)
+        player.addToQueueResults += List(50) { SpotifyResult.RateLimited(4 * 3_600_000L, quota = true) }
+        val controller = controller(player)
+        controller.enqueue(r1)
+        controller.start()
+        runCurrent()
+        player.plays(track("B"), progressMs = 20_000)
+        advance(5_000)
+        assertEquals("B", controller.nowPlaying.value?.track?.id)
+        assertNull(controller.snapshot().waitMs(0, testScheduler.currentTime))
+        assertEquals(SubmitOutcome.Accepted(position = 2, waitMs = null), controller.submit(r2) { null })
+    }
+
+    /** One answer that did not come, or a wait of seconds, says nothing about when the queue plays. */
+    @Test
+    fun aHiccupOfSpotifyLeavesTheWait() = runTest {
+        val player = fakePlayer()
+        player.plays(trackA, progressMs = 100_000)
+        val controller = controller(player)
+        controller.start()
+        runCurrent()
+        for (hiccup in listOf(SpotifyResult.Failed("HTTP 503"), SpotifyResult.RateLimited(5_000))) {
+            player.currentlyPlayingResult = hiccup
+            advance(3_000)
+            assertEquals(100_000L, controller.snapshot().waitMs(0, nowMs = 0), "$hiccup")
+        }
+    }
+
     @Test
     fun aSubmitCancelledDuringItsSaveIsStillAddedAndSaved() = runTest {
         val controller = controller(fakePlayer())

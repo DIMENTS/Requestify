@@ -10,7 +10,8 @@ import nl.diments.requestify.core.queue.QueuePlace
 
 /**
  * The requests as [PlaybackController] holds them at one moment: what the rules decide on, and what `!song` and
- * `!queue` tell. [history] is newest first. [queuePlays]: whether queued requests go to Spotify now.
+ * `!queue` tell. [history] is newest first. [queuePlays]: whether queued requests go to Spotify now, so not while requests
+ * are closed, Spotify's quota is used up or its login does not work.
  */
 data class PlaybackSnapshot(
     val queue: List<Request>,
@@ -25,7 +26,7 @@ data class PlaybackSnapshot(
     /**
      * About how long, at [nowMs], until the queued request at [index] plays: the rest of the track Spotify plays now,
      * then the handed-over request and the queued ones before it. Null when that cannot be told: nothing goes to
-     * Spotify ([queuePlays]), or nothing plays there or it is paused.
+     * Spotify ([queuePlays]), or it is not known what is left of the track that plays ([restOfTrackMs]).
      */
     fun waitMs(index: Int, nowMs: Long): Long? {
         if (!queuePlays) return null
@@ -33,9 +34,12 @@ data class PlaybackSnapshot(
         return restOfTrackMs + (handedOver?.track?.durationMs ?: 0) + queue.take(index).sumOf { it.track.durationMs }
     }
 
-    /** What is left, at [nowMs], of the track Spotify plays; null while it plays nothing or is paused. */
+    /**
+     * What is left, at [nowMs], of the track Spotify plays; null while it plays nothing or is paused, and when that track
+     * must be over for a while ([NowPlaying.isLongOver]).
+     */
     fun restOfTrackMs(nowMs: Long): Long? = nowPlaying
-        ?.takeIf { it.kind == NowPlayingKind.Live && it.isPlaying }
+        ?.takeIf { it.kind == NowPlayingKind.Live && it.isPlaying && !it.isLongOver(nowMs) }
         ?.let { it.track.durationMs - it.positionAt(nowMs) }
 }
 
@@ -53,7 +57,7 @@ sealed interface SubmitOutcome {
 
 /** What [PlaybackController.skipFromChat] did. */
 sealed interface ChatSkip {
-    /** [track] is null for a local file or a podcast episode: Spotify gives those no name here. */
+    /** [track] is null when its name is not known: a local file, a podcast, or what came after a song that is long over. */
     data class Skipped(val track: Track?) : ChatSkip
 
     /** Nothing: Spotify did not take the skip. */

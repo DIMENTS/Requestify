@@ -6,6 +6,8 @@ import nl.diments.requestify.core.model.RejectReason
 import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.Track
+import nl.diments.requestify.core.playback.ChatSkip
+import nl.diments.requestify.core.playback.NowPlaying
 import nl.diments.requestify.core.playback.NowPlayingKind
 import nl.diments.requestify.core.playback.PlaybackSnapshot
 import nl.diments.requestify.core.settings.ChatPermission
@@ -138,12 +140,14 @@ class ChatReplies(private val lastRound: () -> Boolean = { false }) {
     }
 
     /**
-     * What plays now. While Spotify has nothing active the last-played card is not "playing", and a local file or a podcast
-     * is no song this can name. A song the streamer added themselves is their own music.
+     * What plays at [nowMs]. While Spotify has nothing active the last-played card is not "playing". A local file or a
+     * podcast is no song this can name, nor is what came after a song that is long over ([NowPlaying.isLongOver]). A song
+     * the streamer added themselves is their own music.
      */
-    suspend fun song(snapshot: PlaybackSnapshot, mention: String?): String {
+    suspend fun song(snapshot: PlaybackSnapshot, nowMs: Long, mention: String?): String {
         val now = snapshot.nowPlaying?.takeIf { it.kind == NowPlayingKind.Live }
             ?: return if (snapshot.namelessPlays) unknownSong(mention) else nothingPlays(mention)
+        if (now.isLongOver(nowMs)) return unknownSong(mention)
         val name = now.track.name
         val artists = artistsOf(now.track)
         val request = now.request
@@ -208,7 +212,7 @@ class ChatReplies(private val lastRound: () -> Boolean = { false }) {
         },
     )
 
-    /** A moderator's `!skip`: the song that was playing, or null for a local file or a podcast. */
+    /** A moderator's `!skip`: the song that was playing, or null when its name is not known ([ChatSkip.Skipped]). */
     suspend fun skipped(track: Track?, mention: String?): String = mentioned(
         mention,
         if (track == null) getString(Res.string.chat_skipped_no_name) else getString(Res.string.chat_skipped, track.name, artistsOf(track)),
