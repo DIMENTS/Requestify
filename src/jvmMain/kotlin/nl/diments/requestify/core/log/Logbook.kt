@@ -81,9 +81,12 @@ class Logbook(
     private val receivedRows = HashSet<String>()
     private val resolvedRows = HashSet<String>()
     private val redemptionRows = HashMap<String, String>()
-    private val connectionNow = HashMap<LogService, ConnectionSnapshot>()
-    private val openOutage = HashMap<LogService, String>()
-    private val lastReason = HashMap<LogService, String?>()
+
+    /** The last change of each service's outage that is not over yet. */
+    private val openOutage = HashMap<LogService, LogRecord.ConnectionChanged>()
+
+    /** The last change of each service's warning ([LogConnectionState.isWarning]) that is not over yet. */
+    private val openWarning = HashMap<LogService, LogRecord.ConnectionChanged>()
 
     private val changed = MutableStateFlow(0L)
     private val _rows = MutableStateFlow<List<LogRow>>(emptyList())
@@ -127,10 +130,8 @@ class Logbook(
             val saved = store.readAll()
             synchronized(lock) { records.addAll(0, saved) }
             saved.forEach(::index)
-            // An outage the last run left open ended with it: the first "up" of this run is no restore.
-            openOutage.toList().forEach { (service, row) ->
-                add(LogRecord.ConnectionChanged(row, clock(), service, LogConnectionState.EndedWithApp))
-            }
+            // What the last run left open ended with it: the first "up" of this run is no restore.
+            (openOutage.keys + openWarning.keys).forEach { endRows(it, LogConnectionState.EndedWithApp) }
             changed.value++
             // Once a day what is older than the retention leaves memory too, like its day files leave the disk.
             launch {
@@ -261,41 +262,47 @@ class Logbook(
         add(LogRecord.StreamChanged("stream:${event.atEpochMs}:${change.name}", event.atEpochMs, change))
     }
 
+    /**
+     * An outage and a warning of one service each have their own row. With only a warning left the outage is over, or a
+     * drop of a minute would seem to last until the key is renewed; a warning stays open through an outage, which does
+     * not solve it.
+     */
     private fun onConnection(service: LogService, snapshot: ConnectionSnapshot, detail: String? = null) {
-        if (snapshot == ConnectionSnapshot.SourceChanged) {
-            // The streamer switched sources: this one's outage is over, and it starts afresh if chosen again.
-            connectionNow.remove(service)
-            openOutage[service]?.let { add(LogRecord.ConnectionChanged(it, clock(), service, LogConnectionState.SourceChanged)) }
-            return
-        }
-        // Held back for a new reason: the same row says so too (one row per stretch, each reason in it).
-        // So is another limit, not the same one reached again after a few more calls.
-        val reason = if (snapshot == ConnectionSnapshot.LimitReached) detail?.split(", ")?.take(2)?.joinToString() else detail
-        val hasReasons = snapshot == ConnectionSnapshot.MessagesDropped || snapshot == ConnectionSnapshot.LimitReached
-        val newReason = hasReasons && reason != lastReason[service]
-        if (connectionNow[service] == snapshot && !newReason) return
-        connectionNow[service] = snapshot
-        if (hasReasons) lastReason[service] = reason else lastReason.remove(service)
-        val now = clock()
-        val open = openOutage[service]
-        if (snapshot == ConnectionSnapshot.Up) {
-            if (open != null) {
-                add(LogRecord.ConnectionChanged(open, now, service, LogConnectionState.Restored))
-                openOutage.remove(service)
-            }
-            return
-        }
         val state = when (snapshot) {
+            ConnectionSnapshot.Up -> return endRows(service, LogConnectionState.Restored)
+            // The streamer switched sources: this one's rows are over, and it starts afresh if chosen again.
+            ConnectionSnapshot.SourceChanged -> return endRows(service, LogConnectionState.SourceChanged)
             ConnectionSnapshot.Down -> LogConnectionState.Lost
             ConnectionSnapshot.LoginExpired -> LogConnectionState.LoginExpired
             ConnectionSnapshot.KeyRefused -> LogConnectionState.KeyRefused
+            ConnectionSnapshot.KeyExpiring -> LogConnectionState.KeyExpiring
             ConnectionSnapshot.MessagesDropped -> LogConnectionState.MessagesDropped
             ConnectionSnapshot.LimitReached -> LogConnectionState.LimitReached
-            else -> LogConnectionState.KeyExpiring
         }
-        val row = open ?: "conn:${service.name}:$now".also { openOutage[service] = it }
+        if (state.isWarning) openOutage[service]?.let { end(it, LogConnectionState.Restored) }
+        val open = (if (state.isWarning) openWarning else openOutage)[service]
+        if (open?.state == state && state.reason(open.detail) == state.reason(detail)) return
+        val now = clock()
+        val row = open?.rowId ?: "${if (state.isWarning) "warn" else "conn"}:${service.name}:$now"
         add(LogRecord.ConnectionChanged(row, now, service, state, detail))
     }
+
+    /**
+     * What makes the same state news again, in the same row (one row per stretch, each reason in it): messages held back
+     * for another reason, or another limit, not the same one reached again after a few more calls.
+     */
+    private fun LogConnectionState.reason(detail: String?): String? = when (this) {
+        LogConnectionState.MessagesDropped -> detail
+        LogConnectionState.LimitReached -> detail?.split(", ")?.take(2)?.joinToString()
+        else -> null
+    }
+
+    /** Ends every open row of [service] with [state]; one row, when an older version kept both in it. */
+    private fun endRows(service: LogService, state: LogConnectionState) =
+        listOfNotNull(openOutage[service], openWarning[service]).distinctBy { it.rowId }.forEach { end(it, state) }
+
+    private fun end(open: LogRecord.ConnectionChanged, state: LogConnectionState) =
+        add(LogRecord.ConnectionChanged(open.rowId, clock(), open.service, state))
 
     private fun received(
         id: String,
@@ -331,9 +338,14 @@ class Logbook(
                 ChannelPointsRef.parse(record.sourceRef)?.let { redemptionRows[it.redemptionId] = record.rowId }
             }
             is LogRecord.RequestStep -> if (record.step is LogStep.Resolved) resolvedRows += record.rowId
-            // An outage still open when the app last closed ended with that run (see [start]).
-            is LogRecord.ConnectionChanged ->
-                if (record.state.closesOutage) openOutage.remove(record.service) else openOutage[record.service] = record.rowId
+            // A row still open when the app last closed ended with that run (see [start]).
+            is LogRecord.ConnectionChanged -> when {
+                record.state.closesOutage -> listOf(openOutage, openWarning).forEach { open ->
+                    if (open[record.service]?.rowId == record.rowId) open.remove(record.service)
+                }
+                record.state.isWarning -> openWarning[record.service] = record
+                else -> openOutage[record.service] = record
+            }
             else -> Unit
         }
     }

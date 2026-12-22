@@ -38,7 +38,10 @@ sealed interface LogRecord {
     @SerialName("request_step")
     data class RequestStep(override val rowId: String, override val atEpochMs: Long, val step: LogStep) : LogRecord
 
-    /** One outage is one row: [rowId] is `conn:<service>:<start>`. */
+    /**
+     * One outage is one row: [rowId] is `conn:<service>:<start>`. A warning ([LogConnectionState.isWarning]) has its own
+     * row, `warn:<service>:<start>`.
+     */
     @Serializable
     @SerialName("connection")
     data class ConnectionChanged(
@@ -189,6 +192,9 @@ enum class LogConnectionState {
 
     /** Whether this ends an outage row. */
     val closesOutage: Boolean get() = this == Restored || this == SourceChanged || this == EndedWithApp
+
+    /** Whether the service itself still works: no outage, so it never shares a row with one. */
+    val isWarning: Boolean get() = this == KeyExpiring || this == MessagesDropped
 }
 
 @Serializable

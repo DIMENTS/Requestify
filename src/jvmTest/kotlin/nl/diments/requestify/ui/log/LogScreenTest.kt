@@ -189,6 +189,19 @@ class LogScreenTest {
     }
 
     @Test
+    fun aDropInOneRowWithAKeyAboutToExpireLastedOnlyUntilThen() = runComposeUiTest {
+        // As an older version saved it: the key was renewed three days after a drop of one minute.
+        val vm = vmOf(
+            change("c1", at, LogService.DonoLink, LogConnectionState.Lost),
+            change("c1", at + MINUTE, LogService.DonoLink, LogConnectionState.KeyExpiring),
+            change("c1", at + 72 * HOUR, LogService.DonoLink, LogConnectionState.Restored),
+        )
+        setContent { RequestifyTheme(BrandSeed, dark = true) { LogScreen(vm) } }
+
+        onNodeWithText("Connection lost · restored after 1 min").assertIsDisplayed()
+    }
+
+    @Test
     fun aFileThatCouldNotBeSavedIsNoLostConnectionInItsDetails() = runComposeUiTest {
         val vm = vmOf(
             change("c1", at, LogService.Files, LogConnectionState.Lost, "queue.json: disk full"),

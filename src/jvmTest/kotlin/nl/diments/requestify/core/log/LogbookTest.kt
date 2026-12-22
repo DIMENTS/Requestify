@@ -367,6 +367,126 @@ class LogbookTest {
         assertEquals(day, changes.single().atEpochMs, "from the moment a week is left")
     }
 
+    /** The states of [service]'s rows, oldest row first. */
+    private fun Logbook.states(service: LogService): List<List<LogConnectionState>> = rows.value.reversed()
+        .map { row -> row.records.map { it as LogRecord.ConnectionChanged } }
+        .filter { it.first().service == service }
+        .map { changes -> changes.map { it.state } }
+
+    @Test
+    fun aDropIsOverOnceOnlyAKeyAboutToExpireIsLeft() = runTest {
+        val log = logbook()
+        fun donoLink(snapshot: ConnectionSnapshot, thenMs: Long) {
+            connections.tryEmit(LogService.DonoLink to snapshot)
+            runCurrent()
+            advanceTimeBy(thenMs)
+        }
+        val hour = 3_600_000L
+        donoLink(ConnectionSnapshot.Down, thenMs = 60_000) // the PC slept past the moment the key had a week left
+        donoLink(ConnectionSnapshot.KeyExpiring, thenMs = 72 * hour)
+        donoLink(ConnectionSnapshot.Up, thenMs = 0)
+
+        assertEquals(
+            listOf(
+                listOf(LogConnectionState.Lost, LogConnectionState.Restored),
+                listOf(LogConnectionState.KeyExpiring, LogConnectionState.Restored),
+            ),
+            log.states(LogService.DonoLink),
+        )
+        val drop = log.rows.value.last()
+        assertEquals(60_000, drop.records.last().atEpochMs - drop.records.first().atEpochMs, "down for a minute, not for three days")
+    }
+
+    @Test
+    fun aDropWhileTheKeyIsAboutToExpireHasItsOwnRow() = runTest {
+        val log = logbook()
+        fun donoLink(vararg snapshots: ConnectionSnapshot) = snapshots.forEach {
+            connections.tryEmit(LogService.DonoLink to it)
+            runCurrent()
+            advanceTimeBy(60_000)
+        }
+        donoLink(ConnectionSnapshot.KeyExpiring, ConnectionSnapshot.Down, ConnectionSnapshot.KeyExpiring)
+        assertEquals(
+            listOf(listOf(LogConnectionState.KeyExpiring), listOf(LogConnectionState.Lost, LogConnectionState.Restored)),
+            log.states(LogService.DonoLink),
+            "the key is still about to expire: said once, and not solved by the drop",
+        )
+        assertTrue(log.rows.value.last().isProblem)
+
+        donoLink(ConnectionSnapshot.Down, ConnectionSnapshot.Up) // renewed meanwhile
+        assertEquals(
+            listOf(
+                listOf(LogConnectionState.KeyExpiring, LogConnectionState.Restored),
+                listOf(LogConnectionState.Lost, LogConnectionState.Restored),
+                listOf(LogConnectionState.Lost, LogConnectionState.Restored),
+            ),
+            log.states(LogService.DonoLink),
+        )
+        assertTrue(log.rows.value.none { it.isProblem })
+    }
+
+    @Test
+    fun aLoginThatExpiresIsNotPartOfMessagesHeldBack() = runTest {
+        val log = logbook()
+        fun bot(snapshot: ConnectionSnapshot, detail: String? = null) {
+            reports.tryEmit(ConnectionReport(LogService.TwitchBot, snapshot, detail))
+            runCurrent()
+        }
+        bot(ConnectionSnapshot.MessagesDropped, "Slow mode")
+        bot(ConnectionSnapshot.LoginExpired)
+        bot(ConnectionSnapshot.MessagesDropped, "Slow mode") // logged in again, nothing sent yet
+        bot(ConnectionSnapshot.Up)
+        assertEquals(
+            listOf(
+                listOf(LogConnectionState.MessagesDropped, LogConnectionState.Restored),
+                listOf(LogConnectionState.LoginExpired, LogConnectionState.Restored),
+            ),
+            log.states(LogService.TwitchBot),
+        )
+    }
+
+    @Test
+    fun switchingAwayClosesTheKeysRowToo() = runTest {
+        val log = logbook()
+        connections.tryEmit(LogService.DonoLink to ConnectionSnapshot.KeyExpiring)
+        connections.tryEmit(LogService.DonoLink to ConnectionSnapshot.Down)
+        connections.tryEmit(LogService.DonoLink to ConnectionSnapshot.SourceChanged)
+        runCurrent()
+        assertEquals(
+            listOf(
+                listOf(LogConnectionState.KeyExpiring, LogConnectionState.SourceChanged),
+                listOf(LogConnectionState.Lost, LogConnectionState.SourceChanged),
+            ),
+            log.states(LogService.DonoLink),
+        )
+    }
+
+    @Test
+    fun everyRowTheLastRunLeftOpenEndsWithIt() = runTest {
+        fun left(row: String, at: Long, service: LogService, state: LogConnectionState) = LogRecord.ConnectionChanged(row, at, service, state)
+        val earlier = store()
+        earlier.start()
+        earlier.append(left("warn:DonoLink:0", 0, LogService.DonoLink, LogConnectionState.KeyExpiring))
+        earlier.append(left("conn:DonoLink:1", 1, LogService.DonoLink, LogConnectionState.Lost))
+        // An older version kept both in one row.
+        earlier.append(left("conn:TwitchBot:2", 2, LogService.TwitchBot, LogConnectionState.LoginExpired))
+        earlier.append(left("conn:TwitchBot:2", 3, LogService.TwitchBot, LogConnectionState.MessagesDropped))
+        earlier.stop()
+        advanceTimeBy(3_600_000)
+        val log = logbook()
+        assertEquals(
+            listOf(
+                listOf(LogConnectionState.KeyExpiring, LogConnectionState.EndedWithApp),
+                listOf(LogConnectionState.Lost, LogConnectionState.EndedWithApp),
+            ),
+            log.states(LogService.DonoLink),
+        )
+        assertEquals(
+            listOf(listOf(LogConnectionState.LoginExpired, LogConnectionState.MessagesDropped, LogConnectionState.EndedWithApp)),
+            log.states(LogService.TwitchBot),
+        )
+    }
+
     @Test
     fun droppedMessagesAreOneRowUntilOneIsSent() = runTest {
         val log = logbook()

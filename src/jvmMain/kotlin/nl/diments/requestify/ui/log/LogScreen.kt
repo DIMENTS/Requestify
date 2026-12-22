@@ -349,7 +349,10 @@ private fun LogRow.title(zone: ZoneId): String = when (kind) {
                 stringResource(Res.string.log_save_failing, changes.first().detail.orEmpty())
             }
         } else if (last.state == LogConnectionState.Restored) {
-            changes.first().state.overAfter(shortDuration(last.atEpochMs - changes.first().atEpochMs))
+            val first = changes.first()
+            // An older version kept a warning in the outage's row: the outage was over once only the warning was left.
+            val over = changes.firstOrNull { it.state.isWarning && !first.state.isWarning } ?: last
+            first.state.overAfter(shortDuration(over.atEpochMs - first.atEpochMs))
         } else {
             last.state.text(last.detail)
         }
