@@ -1,6 +1,7 @@
 package nl.diments.requestify.ui.window
 
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowPosition
@@ -50,7 +51,21 @@ class WindowSizeTest {
     }
 
     @Test
+    fun `a screen too low for the smallest window keeps the title bar in sight`() {
+        // Full HD at 175%: 617 tall, 569 above the taskbar. Centred, the window's top would be 35 above the screen.
+        assertEquals(
+            FirstWindow(DpSize(1097.dp, 640.dp), WindowPosition(Alignment.TopCenter)),
+            firstWindow(preferred, DpSize(1097.dp, 569.dp), minimum),
+        )
+    }
+
+    @Test
     fun `the first window is never smaller than the smallest one`() {
-        assertEquals(FirstWindow(minimum, centred), firstWindow(preferred, DpSize(640.dp, 400.dp), minimum))
+        // Too large both ways: from the screen's top left corner, so the title bar can be reached.
+        assertEquals(FirstWindow(minimum, WindowPosition(Alignment.TopStart)), firstWindow(preferred, DpSize(640.dp, 400.dp), minimum))
+        assertEquals(
+            FirstWindow(DpSize(720.dp, 700.dp), WindowPosition(BiasAlignment(horizontalBias = -1f, verticalBias = 0f))),
+            firstWindow(preferred, DpSize(640.dp, 700.dp), minimum),
+        )
     }
 }
