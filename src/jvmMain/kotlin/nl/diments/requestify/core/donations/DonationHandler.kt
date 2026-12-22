@@ -96,7 +96,8 @@ class DonationHandler(
 
     /**
      * [decide], for a source that can fetch [d] again: returns only once the outcome is on disk, so the source saves
-     * its cursor past [d] only then ([RequestIntake.awaitSaved]).
+     * its cursor past [d] only then ([RequestIntake.awaitSaved]). A file that could not be read at start is not waited
+     * for: [RequestIntake.awaitAllSaved] tells the source whether one still has to take something.
      */
     suspend fun handle(d: Donation): IntakeOutcome? = decide(d).also { intake.awaitSaved() }
 

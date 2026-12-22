@@ -29,6 +29,9 @@ import nl.diments.requestify.core.settings.DonationSourceKind
  * "now" and saves nothing; once it can be, it goes back to the saved one, and what it handed over meanwhile is not
  * handed over again.
  *
+ * While a donation that was handed over is only in memory ([allSaved]), the next ones do not wait for it, but the saved
+ * cursor stays before it: after a crash it comes round again.
+ *
  * A refused key stops it until the next [start] ([DonationStatus.KeyRefused]); a rate limit or maintenance waits as
  * long as DonoLink asks (never shorter than [pollMs]); anything else is tried again after 5 s, doubling to 60 s. While
  * failures go on it is [DonationStatus.Retrying], and so it is while waits do: from the second in a row, or the first
@@ -40,6 +43,8 @@ class DonoLinkSource(
     private val cursors: DonationCursorStore,
     private val scope: CoroutineScope,
     private val clock: () -> Long,
+    /** Whether everything handed over is on disk, waiting for a save that is under way. */
+    private val allSaved: suspend () -> Boolean,
     private val pollMs: Long = 5_000,
     /** At most this many pages per poll; a long catch-up goes on at the next poll, from the saved cursor. */
     private val maxPagesPerPoll: Int = 10,
@@ -131,8 +136,15 @@ class DonoLinkSource(
     }
 
     /** The saved cursor; [unsaved], saved at once, when there is none. */
-    private fun savedOr(unsaved: DonationCursor): DonationCursor =
-        cursors.get(DonationSourceKind.DonoLink) ?: unsaved.also { cursors.save(DonationSourceKind.DonoLink, it) }
+    private suspend fun savedOr(unsaved: DonationCursor): DonationCursor =
+        cursors.get(DonationSourceKind.DonoLink) ?: unsaved.also { save(it) }
+
+    /** Saves [cursor], unless a donation before it is not on disk yet: the poll that finds it there does. */
+    private suspend fun save(cursor: DonationCursor) {
+        if (cursor == cursors.get(DonationSourceKind.DonoLink)) return // nothing new: nothing to wait for
+        // Without ids no donation came by yet.
+        if (cursor.seenAtSince.isEmpty() || allSaved()) cursors.save(DonationSourceKind.DonoLink, cursor)
+    }
 
     private fun retrying(sinceMs: Long) {
         _health.value = health.value.copy(status = DonationStatus.Retrying, retryingSinceMs = sinceMs)
@@ -154,7 +166,7 @@ class DonoLinkSource(
 
     /**
      * Reads every page recorded since [start]'s cursor and hands each new donation over; returns how it ended and the
-     * cursor as far as it got: saved after each page, unless the saved one was not read yet when this began
+     * cursor as far as it got: [save]d after each page, unless the saved one was not read yet when this began
      * ([savedUnread]), as that may be further back.
      */
     private suspend fun poll(start: DonationCursor, savedUnread: Boolean): Pair<Polled, DonationCursor> {
@@ -190,7 +202,7 @@ class DonoLinkSource(
                 }
                 cursor = if (recordedMs == cursorMs) cursor.copy(seenAtSince = cursor.seenAtSince + id) else DonationCursor(recorded, setOf(id))
             }
-            if (!savedUnread) cursors.save(DonationSourceKind.DonoLink, cursor)
+            if (!savedUnread) save(cursor)
             pageCursor = page.nextCursor
             if (++pages >= maxPagesPerPoll) return Polled.Done to cursor
             if (!page.hasMore || pageCursor == null) return Polled.Done to cursor

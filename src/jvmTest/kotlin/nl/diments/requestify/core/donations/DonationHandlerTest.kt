@@ -1,6 +1,7 @@
 package nl.diments.requestify.core.donations
 
 import java.nio.file.Path
+import java.time.Instant
 import java.util.Locale
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
@@ -26,7 +27,15 @@ import nl.diments.requestify.core.intake.IncomingRequest
 import nl.diments.requestify.core.intake.IntakeOutcome
 import nl.diments.requestify.core.intake.RejectedEntry
 import nl.diments.requestify.core.storage.JsonFileStore
+import nl.diments.requestify.core.storage.inCallerSaveContext
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import nl.diments.requestify.core.donations.donolink.DonoLinkFeed
+import nl.diments.requestify.core.donations.donolink.DonoLinkMe
+import nl.diments.requestify.core.donations.donolink.DonoLinkPage
+import nl.diments.requestify.core.donations.donolink.DonoLinkResult
+import nl.diments.requestify.core.donations.donolink.DonoLinkSource
 import nl.diments.requestify.core.model.Payment
 import nl.diments.requestify.core.model.RejectReason
 import nl.diments.requestify.core.model.RequestSource
@@ -158,6 +167,53 @@ class DonationHandlerTest {
         awaitUntil("both decided") { done.isCompleted }
         assertEquals(listOf("se-1"), h.rig.rejectedEntries.map { it.id })
         assertEquals(listOf("se-2"), h.rig.queued.map { it.id })
+    }
+
+    /** Neither pending.json nor the cursor in donations.json knows of it then: DonoLink has to be asked for it again. */
+    @Test
+    fun aDonationThatWaitsForSpotifySurvivesACrashAlsoWhilePendingJsonCannotBeRead() = runTest {
+        val feed = object : DonoLinkFeed {
+            override suspend fun me() = DonoLinkResult.Ok(DonoLinkMe("DIMENTS", null))
+            override suspend fun activity(since: String, cursor: String?) = DonoLinkResult.Ok(
+                DonoLinkPage(listOf(donoLinkItem("a", recordedAtMs = 1_000), donoLinkItem("b", recordedAtMs = 2_000)), false, null),
+            )
+        }
+        fun TestScope.source(h: Harness): DonoLinkSource {
+            val file = JsonFileStore(dir.resolve("donations.json"), DonationCursors.serializer()) { DonationCursors() }
+            return DonoLinkSource(
+                feed, { h.handler.handle(it) }, DonationCursorStore(file, inCallerSaveContext()), backgroundScope,
+                clock = { testScheduler.currentTime }, allSaved = h.rig.intake::awaitAllSaved,
+            ).also { it.start() }
+        }
+        val pendingFile = dir.resolve("pending.json").toFile()
+        pendingFile.mkdirs() // cannot be read
+        val h = harness()
+        h.rig.catalog.failure = SpotifyResult.Failed("down")
+        val before = source(h)
+        awaitUntil("both handed over") { h.rig.catalog.calls.size == 2 }
+        advanceTimeBy(20_000)
+        settle()
+        before.stop() // a power cut
+
+        pendingFile.delete()
+        val next = harness()
+        source(next)
+        awaitUntil("queued after all") { next.rig.queued.size == 2 }
+        assertEquals(listOf("dl-a", "dl-b"), next.rig.queued.map { it.id })
+        val cursors = JsonFileStore(dir.resolve("donations.json"), DonationCursors.serializer()) { DonationCursors() }
+        awaitUntil("the cursor past them") { cursors.read().donoLink?.seenAtSince == setOf("b") }
+    }
+
+    private fun donoLinkItem(id: String, recordedAtMs: Long) = buildJsonObject {
+        put("id", id)
+        put("type", "donation")
+        put("platform", "donolink")
+        put("recorded_at", Instant.ofEpochMilli(recordedAtMs).toString())
+        put("actor", buildJsonObject { put("name", "Jan") })
+        put("message", link(idA))
+        put("value", 300)
+        put("unit", "cents")
+        put("currency", "EUR")
     }
 
     @Test

@@ -16,6 +16,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -123,8 +124,8 @@ class DonoLinkSourceTest {
 
     private fun TestScope.now() = base + testScheduler.currentTime
 
-    private fun TestScope.source(feed: FakeFeed, sink: Sink, store: DonationCursorStore = cursors()) =
-        DonoLinkSource(feed, sink::handle, store, backgroundScope, clock = { now() }).also {
+    private fun TestScope.source(feed: FakeFeed, sink: Sink, store: DonationCursorStore = cursors(), allSaved: suspend () -> Boolean = { true }) =
+        DonoLinkSource(feed, sink::handle, store, backgroundScope, clock = { now() }, allSaved = allSaved).also {
             feed.now = { now() }
             it.start()
             runCurrent()
@@ -167,7 +168,7 @@ class DonoLinkSourceTest {
         val feed = FakeFeed()
         val onDisk = CompletableDeferred<Unit>() // the handler returns once the request is on disk
         val handled = mutableListOf<String>()
-        DonoLinkSource(feed, { d -> onDisk.await(); handled += d.id }, cursors(), backgroundScope, clock = { now() }).also {
+        DonoLinkSource(feed, { d -> onDisk.await(); handled += d.id }, cursors(), backgroundScope, clock = { now() }, allSaved = { true }).also {
             feed.now = { now() }
             it.start()
             runCurrent()
@@ -180,6 +181,44 @@ class DonoLinkSourceTest {
         runCurrent()
         assertEquals(listOf("dl-don_a"), handled)
         assertEquals(DonationCursor(iso(base + 1_000), setOf("don_a")), cursors().get(DonationSourceKind.DonoLink))
+    }
+
+    /** It waits for Spotify while pending.json cannot be read, say. */
+    @Test
+    fun theSavedCursorStaysBeforeADonationThatIsOnlyInMemory() = runTest {
+        val feed = FakeFeed()
+        val sink = Sink()
+        var onDisk = false
+        val first = source(feed, sink) { onDisk }
+        assertEquals(DonationCursor(iso(base)), cursors().get(DonationSourceKind.DonoLink), "the first start is remembered at once")
+        feed.items += item("don_a", base + 1_000)
+        wait(5_000)
+        feed.items += item("don_b", base + 6_000)
+        wait(10_000)
+        assertEquals(listOf("dl-don_a", "dl-don_b"), sink.calls, "the next one does not wait for it, and none comes twice")
+        assertEquals(DonationCursor(iso(base)), cursors().get(DonationSourceKind.DonoLink))
+
+        first.stop() // the PC loses its power
+        val afterwards = Sink()
+        source(feed, afterwards) { onDisk }
+        assertEquals(listOf("dl-don_a", "dl-don_b"), afterwards.calls)
+
+        onDisk = true
+        wait(5_000)
+        assertEquals(DonationCursor(iso(base + 6_000), setOf("don_b")), cursors().get(DonationSourceKind.DonoLink))
+        assertEquals(2, afterwards.calls.size)
+    }
+
+    /** The queue cannot be saved: a poll that brings nothing new does not wait for that. */
+    @Test
+    fun aPollWithoutNewDonationsWaitsForNoSave() = runTest {
+        val feed = FakeFeed()
+        val sink = Sink()
+        source(feed, sink) { awaitCancellation() }
+        wait(20_000)
+        feed.items += item("don_a", base + 21_000)
+        wait(5_000)
+        assertEquals(listOf("dl-don_a"), sink.calls)
     }
 
     @Test
@@ -434,7 +473,7 @@ class DonoLinkSourceTest {
         feed.items += item("don_live", base + 1_000)
         val saved = CompletableDeferred<Unit>()
         val handled = mutableListOf<String>()
-        val src = DonoLinkSource(feed, { d -> saved.await(); handled += d.id }, store, backgroundScope, clock = { now() })
+        val src = DonoLinkSource(feed, { d -> saved.await(); handled += d.id }, store, backgroundScope, clock = { now() }, allSaved = { true })
         feed.now = { now() }
         src.start()
         wait(5_000) // the live one is being handled

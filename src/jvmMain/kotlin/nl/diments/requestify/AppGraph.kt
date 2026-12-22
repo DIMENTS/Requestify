@@ -494,7 +494,10 @@ class AppGraph(
     val donationSources = DonationSources(
         settings = settings,
         donoLink = {
-            DonoLinkSource(donoLinkApi, { donationHandler.handle(it) }, donationCursors, scope, clock = System::currentTimeMillis)
+            DonoLinkSource(
+                donoLinkApi, { donationHandler.handle(it) }, donationCursors, scope,
+                clock = System::currentTimeMillis, allSaved = intake::awaitAllSaved,
+            )
         },
         streamElements = { streamElementsSource },
         scope = scope,

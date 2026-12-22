@@ -297,6 +297,18 @@ class RequestIntake(
     }
 
     /**
+     * [awaitSaved] for a source that can fetch what it handed over again: false, without waiting, while a paid request
+     * is only in memory, as a file that could not be read at start did not take it yet. The source saves its cursor
+     * only when this is true, and asks again later: a crash meanwhile makes it fetch that request again.
+     */
+    suspend fun awaitAllSaved(): Boolean {
+        // Looked at before the wait: what leaves these two is given to its file first, and that is waited for.
+        if (rejectionsWaiting.value > 0 || synchronized(notInPending) { notInPending.isNotEmpty() }) return false
+        awaitSaved()
+        return true
+    }
+
+    /**
      * Quit and Windows shutting down: the paid rejections that wait to be saved later (their file could not be read at
      * start) try again at once, and this returns once none waits any more. Bound it with a timeout: while the file
      * stays unreadable it does not return. Not part of [awaitSaved], which a donation source awaits for every donation.
@@ -318,9 +330,9 @@ class RequestIntake(
     }
 
     /**
-     * True when a request with [id] is already here: queued, handed over, playing, played, in the Rejected list or
-     * waiting for Spotify, or a paid one this run took on before. A source that may see the same item twice (a catch-up
-     * after a restart) checks this first.
+     * True when a request with [id] is already here: queued, handed over, playing, played, in the Rejected list (or
+     * about to be) or waiting for Spotify, or a paid one this run took on before. A source that may see the same item
+     * twice (a catch-up after a restart) checks this first.
      */
     suspend fun isKnown(id: String): Boolean = isKnownHere(id) || controller.loadedSnapshot().has(id)
 
@@ -332,7 +344,8 @@ class RequestIntake(
 
     /** The intake's own side of [isKnown]. */
     private fun isKnownHere(id: String): Boolean =
-        id in taken || rejected.entries.value.any { it.id == id } || pending.pending.value.any { it.id == id }
+        id in taken || savingRejection.containsKey(id) || rejected.entries.value.any { it.id == id } ||
+            pending.pending.value.any { it.id == id }
 
     /** The queue's side of [isKnown]. */
     private fun PlaybackSnapshot.has(id: String): Boolean = queue.any { it.id == id } || isWithSpotify(id)

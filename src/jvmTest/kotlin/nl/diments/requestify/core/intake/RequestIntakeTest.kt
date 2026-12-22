@@ -777,6 +777,43 @@ class RequestIntakeTest {
         assertEquals("b1", records.single().incoming.id)
     }
 
+    /** What the cursor of a source that can fetch again goes by. */
+    @Test
+    fun notAllIsSavedWhileAPaidRequestIsOnlyInMemory() = runTest {
+        catalog.failure = SpotifyResult.Failed("boom")
+        makeUnreadable("pending.json")
+        val p = parts()
+        assertTrue(p.intake.awaitAllSaved())
+        assertEquals(IntakeOutcome.Pending, p.intake.submit(cheer("p1")))
+        p.intake.awaitSaved() // waits for no file that cannot be read
+        assertFalse(p.intake.awaitAllSaved())
+
+        putBack("pending.json")
+        breakWrites("pending.json")
+        pass(5_001) // it can be read, but not be written yet
+        val saved = backgroundScope.async { p.intake.awaitAllSaved() }
+        runCurrent()
+        assertTrue(saved.isActive, "still only in memory")
+        healWrites("pending.json")
+        pass(60_000)
+        assertTrue(saved.getCompleted())
+        assertEquals(listOf("p1"), pendingOnDisk())
+    }
+
+    @Test
+    fun notAllIsSavedWhileAPaidRejectionIsOnlyInMemory() = runTest {
+        makeUnreadable("rejected.json")
+        val p = parts()
+        p.intake.rejectBeforeRules(cheer("b1"), RejectReason.BelowMinimum(1_000))
+        assertFalse(p.intake.awaitAllSaved())
+        assertTrue(p.intake.isKnown("b1"), "fetched again, it is not refused twice")
+
+        putBack("rejected.json")
+        pass(60_000)
+        assertTrue(p.intake.awaitAllSaved())
+        assertEquals(listOf("b1"), rejectedOnDisk())
+    }
+
     @Test
     fun aPaidRequestCutOffDuringItsLookupIsPickedUpAtTheNextStart() = runTest {
         catalog.tracks[idA] = track(idA)
