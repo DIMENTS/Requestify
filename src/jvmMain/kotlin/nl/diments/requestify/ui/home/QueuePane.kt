@@ -80,7 +80,8 @@ private enum class QueueTab { Queue, Played, Rejected }
 /**
  * Left side of Home: the queue (drag to reorder, X to remove) with the request Spotify already has on top and
  * what Spotify itself plays after the requests below, the played history and the field to add a track. A removal can be
- * undone from a snackbar at the bottom of the list ([HomeUiState.undo]). Spotify's status is in the title bar.
+ * undone from a snackbar at the bottom ([HomeUiState.undo]): over the list, and over the add field too where banners leave
+ * the list no room. Spotify's status is in the title bar.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -106,51 +107,51 @@ fun QueuePane(
     var tab by rememberSaveable { mutableStateOf(QueueTab.Queue) }
     var typing by remember { mutableStateOf(false) }
     val motion = MaterialTheme.motionScheme
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(Spacing.l)) {
-        Column(verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
-            Text(stringResource(Res.string.home_queue_title), style = MaterialTheme.typography.headlineMediumEmphasized)
-            Row {
-                QueueTabs(tab, queueSize = state.queue.size, rejectedBadge = state.rejectedBadge, onSelect = { tab = it }, Modifier.alignByBaseline())
-                Spacer(Modifier.weight(1f))
-                if (state.queueDurationMs > 0) {
-                    Text(
-                        stringResource(Res.string.home_queue_total, formatDuration(state.queueDurationMs)),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.alignByBaseline(),
-                    )
+    Box(modifier) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Spacing.l)) {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
+                Text(stringResource(Res.string.home_queue_title), style = MaterialTheme.typography.headlineMediumEmphasized)
+                Row {
+                    QueueTabs(tab, queueSize = state.queue.size, rejectedBadge = state.rejectedBadge, onSelect = { tab = it }, Modifier.alignByBaseline())
+                    Spacer(Modifier.weight(1f))
+                    if (state.queueDurationMs > 0) {
+                        Text(
+                            stringResource(Res.string.home_queue_total, formatDuration(state.queueDurationMs)),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.alignByBaseline(),
+                        )
+                    }
                 }
             }
-        }
-        AnimatedVisibility(
-            visible = state.loadFailing,
-            enter = motion.appear(),
-            exit = motion.disappear(),
-        ) {
-            ProblemBanner(stringResource(Res.string.home_load_failing), compact = compact)
-        }
-        AnimatedVisibility(
-            visible = state.blockFailing,
-            enter = motion.appear(),
-            exit = motion.disappear(),
-        ) {
-            ProblemBanner(stringResource(Res.string.home_block_failing), compact = compact)
-        }
-        AddTrackField(
-            results = state.results,
-            resultsStale = state.lookingUp,
-            message = state.addMessage,
-            onInput = onAddInput,
-            onSubmit = onAddSubmit,
-            onPick = onAddTrack,
-            focusRequester = addFieldFocus,
-            modifier = Modifier.onFocusChanged { typing = it.hasFocus },
-        )
-        Box(Modifier.weight(1f)) {
+            AnimatedVisibility(
+                visible = state.loadFailing,
+                enter = motion.appear(),
+                exit = motion.disappear(),
+            ) {
+                ProblemBanner(stringResource(Res.string.home_load_failing), compact = compact)
+            }
+            AnimatedVisibility(
+                visible = state.blockFailing,
+                enter = motion.appear(),
+                exit = motion.disappear(),
+            ) {
+                ProblemBanner(stringResource(Res.string.home_block_failing), compact = compact)
+            }
+            AddTrackField(
+                results = state.results,
+                resultsStale = state.lookingUp,
+                message = state.addMessage,
+                onInput = onAddInput,
+                onSubmit = onAddSubmit,
+                onPick = onAddTrack,
+                focusRequester = addFieldFocus,
+                modifier = Modifier.onFocusChanged { typing = it.hasFocus },
+            )
             AnimatedContent(
                 targetState = tab,
                 transitionSpec = { motion.fadeThrough() using motion.sizeTransform(clip = true) },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.weight(1f),
             ) { shown ->
                 when (shown) {
                     QueueTab.Queue -> QueueList(
@@ -167,15 +168,15 @@ fun QueuePane(
                     QueueTab.Rejected -> RejectedList(state.rejected, onAddAnyway, onDismiss, Modifier.fillMaxSize())
                 }
             }
-            UndoSnackbar(
-                undo = state.undo,
-                onUndo = onUndo,
-                onClose = onUndoClose,
-                onHeld = onUndoHeld,
-                typing = typing,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(Spacing.l),
-            )
         }
+        UndoSnackbar(
+            undo = state.undo,
+            onUndo = onUndo,
+            onClose = onUndoClose,
+            onHeld = onUndoHeld,
+            typing = typing,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(Spacing.l),
+        )
     }
 }
 

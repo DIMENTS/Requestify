@@ -30,6 +30,7 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.Locale
 import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteRecursively
@@ -44,6 +45,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import nl.diments.requestify.AppGraph
+import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.secrets.InMemorySecretStore
 import nl.diments.requestify.core.settings.DarkMode
 import nl.diments.requestify.core.settings.Settings
@@ -53,6 +55,7 @@ import nl.diments.requestify.core.storage.JsonFileStore
 import nl.diments.requestify.core.update.AppVersion
 import nl.diments.requestify.core.update.JustUpdated
 import nl.diments.requestify.core.update.UpdateStore
+import nl.diments.requestify.ui.home.UNDO_SNACKBAR_TAG
 import nl.diments.requestify.ui.settings.CustomSeedPresets
 import nl.diments.requestify.ui.theme.BrandSeed
 import nl.diments.requestify.ui.window.TitleBarHeight
@@ -165,6 +168,25 @@ class AppScaffoldTest {
         onNode(hasText("Kan settings.json niet opslaan", substring = true)).performClick()
         waitForIdle()
         assertTrue(text.fetchSemanticsNode().boundsInRoot.height > oneLine, "a click shows all of it")
+    }
+
+    @Test
+    fun aRemovalCanBeUndoneInTheSmallestWindowWhileNothingCanBeSaved() = runDesktopComposeUiTest(width = 720, height = 640) {
+        val graph = graph()
+        for (id in listOf("a", "b")) graph.home.onAddTrack(Track(id, "spotify:track:$id", "Song $id", listOf("Artist"), 200_000, false, null))
+        setContent { AppScaffold(graph, openOn = Destination.Home) }
+        waitUntil(timeoutMillis = 5_000) { graph.home.state.value.queue.size == 2 }
+        dir.resolve("queue.json.tmp").createDirectory() // every save of the queue fails
+        graph.home.onRemove(graph.home.state.value.queue.first().id)
+        waitUntil(timeoutMillis = 5_000) { graph.saveHealth.problems.value.isNotEmpty() && graph.home.state.value.undo != null }
+        waitForIdle()
+        onNode(hasText("Can’t save queue.json", substring = true)).assertIsDisplayed()
+
+        val snackbar = onNodeWithTag(UNDO_SNACKBAR_TAG).getBoundsInRoot()
+        assertTrue(snackbar.bottom - snackbar.top >= 48.dp, "$snackbar")
+        mainClock.advanceTimeBy(500) // right away a click does nothing
+        onNodeWithText("Undo").performClick()
+        waitUntil(timeoutMillis = 5_000) { graph.home.state.value.queue.size == 2 }
     }
 
     @Test
