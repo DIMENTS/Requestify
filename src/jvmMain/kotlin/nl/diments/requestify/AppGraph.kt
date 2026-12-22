@@ -812,12 +812,12 @@ class AppGraph(
         false
     }
 
-    /** Puts [text] on the system clipboard; nothing happens when another program holds it. */
-    private fun copyToClipboard(text: String) {
-        try {
-            Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
-        } catch (_: Exception) {
-        }
+    /** Puts [text] on the system clipboard; false (and nothing copied) when another program holds it. */
+    private fun copyToClipboard(text: String): Boolean = try {
+        Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+        true
+    } catch (_: Exception) {
+        false
     }
 }
 

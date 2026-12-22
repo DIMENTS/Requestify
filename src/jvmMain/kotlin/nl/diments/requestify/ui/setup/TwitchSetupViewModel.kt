@@ -139,7 +139,7 @@ class TwitchSetupViewModel(
     settings: SettingsStore,
     private val scope: CoroutineScope,
     private val openBrowser: (String) -> Unit,
-    private val copyToClipboard: (String) -> Unit,
+    private val copyToClipboard: (String) -> Boolean,
 ) {
     private val store = settings
     private val _login = MutableStateFlow<TwitchLoginState>(TwitchLoginState.Idle)
@@ -245,9 +245,9 @@ class TwitchSetupViewModel(
         (_login.value as? TwitchLoginState.ShowingCode)?.let { openBrowser(it.code.verificationUri) }
     }
 
-    fun onCopyCode() {
-        (_login.value as? TwitchLoginState.ShowingCode)?.let { copyToClipboard(it.code.userCode) }
-    }
+    /** Copies the code; false when nothing was copied. */
+    fun onCopyCode(): Boolean =
+        (_login.value as? TwitchLoginState.ShowingCode)?.let { copyToClipboard(it.code.userCode) } ?: false
 
     /**
      * Pauses Requestify's own reward while the login still works (at most [LOGOUT_PAUSE_TIMEOUT_MS]; nothing would

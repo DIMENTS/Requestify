@@ -41,6 +41,9 @@ internal class TwitchSetupParts(
 ) {
     val opened = mutableListOf<String>()
     val copied = mutableListOf<String>()
+
+    /** False while another program holds the clipboard: copying then does nothing. */
+    var clipboardWorks = true
     val secrets = InMemorySecretStore().apply { if (loggedIn) put(SecretKeys.TWITCH_REFRESH_TOKEN, "r0") }
         .apply { if (botLoggedIn) put(SecretKeys.TWITCH_BOT_REFRESH_TOKEN, "b0") }
     val auth = TwitchAuth(twitch.http, secrets, clock, background = scope)
@@ -53,7 +56,7 @@ internal class TwitchSetupParts(
     val requestsOpen = MutableStateFlow(true)
     val rewardEvents = MutableSharedFlow<EventSubEvent>(extraBufferCapacity = 16)
     val rewards = RewardManager(helix.api, settings, rewardEvents, {}, requestsOpen, { AppLanguage.English }, scope, retryFirstMs = 20, retryMaxMs = 80)
-    val vm = TwitchSetupViewModel(auth, api, rewards, settings, scope, openBrowser = { opened += it }, copyToClipboard = { copied += it })
+    val vm = TwitchSetupViewModel(auth, api, rewards, settings, scope, openBrowser = { opened += it }, copyToClipboard = { clipboardWorks && copied.add(it) })
 
     val botAuth = TwitchAuth(twitch.http, secrets, clock, secretKey = SecretKeys.TWITCH_BOT_REFRESH_TOKEN, scopes = TWITCH_BOT_SCOPES, background = scope)
     val bot = TwitchBot(
@@ -62,5 +65,5 @@ internal class TwitchSetupParts(
         settings,
         scope,
     )
-    val botVm = TwitchBotSetupViewModel(bot, settings, scope, openBrowser = { opened += it }, copyToClipboard = { copied += it })
+    val botVm = TwitchBotSetupViewModel(bot, settings, scope, openBrowser = { opened += it }, copyToClipboard = { clipboardWorks && copied.add(it) })
 }

@@ -62,7 +62,7 @@ class TwitchBotSetupViewModelTest {
         val bot = TwitchBot(auth, api, settings, scope.backgroundScope)
         val opened = mutableListOf<String>()
         val copied = mutableListOf<String>()
-        val vm = TwitchBotSetupViewModel(bot, settings, scope.backgroundScope, openBrowser = { opened += it }, copyToClipboard = { copied += it })
+        val vm = TwitchBotSetupViewModel(bot, settings, scope.backgroundScope, openBrowser = { opened += it }, copyToClipboard = { copied.add(it) })
     }
 
     private fun FakeTwitch.isTheBot() {

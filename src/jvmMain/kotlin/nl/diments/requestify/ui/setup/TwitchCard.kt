@@ -305,13 +305,13 @@ private fun DeadLoginBanner(account: TwitchAccount, login: TwitchLoginState, vm:
 @Composable
 internal fun CodePanel(
     login: TwitchLoginState,
-    onCopyCode: () -> Unit,
+    onCopyCode: () -> Boolean,
     onOpenBrowser: () -> Unit,
     onCancel: () -> Unit,
     codeText: @Composable (String) -> Unit,
     modifier: Modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xl).padding(top = Spacing.m),
     note: (@Composable () -> Unit)? = null,
-    onCopyLink: (() -> Unit)? = null,
+    onCopyLink: (() -> Boolean)? = null,
 ) {
     Surface(
         shape = MaterialTheme.shapes.large,
@@ -363,10 +363,10 @@ internal fun CodePanel(
     }
 }
 
-/** Copy ([label]), which says "Copied" for a moment after it copied. */
+/** Copy ([label]), which says "Copied" for a moment after it copied; [onCopy] is false when nothing was copied. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun CopyCodeButton(onCopy: () -> Unit, label: StringResource = Res.string.setup_copy) {
+internal fun CopyCodeButton(onCopy: () -> Boolean, label: StringResource = Res.string.setup_copy) {
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
@@ -376,8 +376,7 @@ internal fun CopyCodeButton(onCopy: () -> Unit, label: StringResource = Res.stri
     }
     OutlinedButton(
         onClick = {
-            onCopy()
-            copied = true
+            copied = onCopy()
         },
         shapes = ButtonDefaults.shapes(),
     ) {

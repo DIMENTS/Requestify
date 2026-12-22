@@ -95,6 +95,24 @@ class TwitchCardTest {
     }
 
     @Test
+    fun aCopyThatFailsNeverSaysCopied() = runDesktopComposeUiTest(width = 900, height = 900) {
+        val p = parts(twitch = FakeTwitch().apply { pendingPolls = Int.MAX_VALUE })
+        p.clipboardWorks = false // another program holds the clipboard
+        show(p)
+        onNode(hasText("Log in with Twitch") and hasClickAction()).performClick()
+        awaitText("ABCDEFGH")
+
+        onNode(hasText("Copy") and hasClickAction()).performClick()
+        waitForIdle()
+        onNodeWithText("Copied").assertDoesNotExist()
+
+        p.clipboardWorks = true
+        onNode(hasText("Copy") and hasClickAction()).performClick()
+        onNodeWithText("Copied").assertIsDisplayed()
+        assertEquals(listOf("ABCDEFGH"), p.copied)
+    }
+
+    @Test
     fun anUnreachableTwitchSaysSo() = runDesktopComposeUiTest(width = 900, height = 900) {
         val p = parts(twitch = FakeTwitch().apply { deviceDown = true })
         show(p)
