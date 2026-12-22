@@ -21,6 +21,7 @@ import nl.diments.requestify.core.donations.donolink.DonoLinkFeed
 import nl.diments.requestify.core.donations.donolink.DonoLinkResult
 import nl.diments.requestify.core.donations.streamelements.SeResult
 import nl.diments.requestify.core.donations.streamelements.StreamElementsApi
+import nl.diments.requestify.core.donations.streamelements.refreshCurrency
 import nl.diments.requestify.core.secrets.SecretKeys
 import nl.diments.requestify.core.secrets.SecretStore
 import nl.diments.requestify.core.settings.DonationSourceKind
@@ -171,8 +172,8 @@ class DonationsSetupViewModel(
 
     /**
      * Tests [kind]'s key. The source tries by itself too: once it is connected the key works, so a test that failed is
-     * forgotten. Not for StreamElements: only its test reads the channel's currency, so that one is done again until
-     * it has an answer, ever later.
+     * forgotten. Not for StreamElements: connected does not mean that its API told the channel's currency, so that one is
+     * done again until it has an answer, ever later.
      */
     private fun runTest(kind: DonationSourceKind) {
         test.value = DonationTest.Testing
@@ -198,10 +199,7 @@ class DonationsSetupViewModel(
         }
         DonationSourceKind.StreamElements -> when (val channel = streamElements.channel()) {
             is SeResult.Ok -> {
-                // The channel's currency; no currency in the answer clears a saved one (a failed lookup keeps it).
-                (streamElements.channelCurrency(channel.value.id) as? SeResult.Ok)?.let { found ->
-                    settings.tryUpdate { it.copy(donations = it.donations.copy(streamElementsCurrency = found.value)) }
-                }
+                streamElements.refreshCurrency(channel.value.id, settings)
                 DonationTest.Ok(channel.value.name, null)
             }
             SeResult.Refused -> DonationTest.Refused

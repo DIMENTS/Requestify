@@ -59,6 +59,7 @@ import nl.diments.requestify.core.donations.streamelements.SeResult
 import nl.diments.requestify.core.donations.streamelements.StreamElementsApi
 import nl.diments.requestify.core.donations.streamelements.StreamElementsSource
 import nl.diments.requestify.core.donations.streamelements.channelIdFromJwt
+import nl.diments.requestify.core.donations.streamelements.refreshCurrency
 import nl.diments.requestify.core.log.BitsGapWatcher
 import nl.diments.requestify.core.log.ConnectionReport
 import nl.diments.requestify.core.log.ConnectionSnapshot
@@ -508,7 +509,10 @@ class AppGraph(
             jwt = { secrets.get(SecretKeys.STREAMELEMENTS_JWT) },
             room = {
                 when (val channel = streamElementsApi.channel()) {
-                    is SeResult.Ok -> channel.value.id
+                    is SeResult.Ok -> channel.value.id.also { id ->
+                        // The streamer can change it at StreamElements; the connection does not wait for the answer.
+                        scope.launch { streamElementsApi.refreshCurrency(id, settings) }
+                    }
                     else -> secrets.get(SecretKeys.STREAMELEMENTS_JWT)?.let(::channelIdFromJwt)
                 }
             },

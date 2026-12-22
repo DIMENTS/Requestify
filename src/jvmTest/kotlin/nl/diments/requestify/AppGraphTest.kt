@@ -609,6 +609,15 @@ class AppGraphTest {
         }
     }
 
+    /** The streamer changed it at StreamElements while the app was off: a minimum in the old one would refuse every tip. */
+    @Test
+    fun theCurrencyOfStreamElementsIsReadAtEveryConnection() = runBlocking {
+        val services = Services().apply { tipCurrency = "USD" }
+        withGraph(services, streamElementsWithoutTwitch()) { graph ->
+            await("the channel's currency") { graph.settings.settings.value.donations.streamElementsCurrency == "USD" }
+        }
+    }
+
     @Test
     fun tipsReceivedJustBeforeQuitAreQueuedAndLogged() {
         val services = Services()
@@ -1061,7 +1070,7 @@ class AppGraphTest {
     private suspend fun withGraph(services: Services, secrets: SecretStore, block: suspend (AppGraph) -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val graph = AppGraph(AppPaths(dir), secrets, services.engine, scope, services.connector, overlayPort = 0)
+            val graph = AppGraph(AppPaths(dir), secrets, services.engine, scope, services.connector, services.astro, overlayPort = 0)
             graph.start()
             try {
                 block(graph)
@@ -1165,6 +1174,9 @@ class AppGraphTest {
         /** How long Twitch takes to change the reward. */
         @Volatile var rewardUpdatesTakeMs = 0L
 
+        /** The currency StreamElements says the channel takes tips in; null: it does not answer. */
+        @Volatile var tipCurrency: String? = null
+
         /** What `GET /helix/streams` says. */
         @Volatile var streamLive = true
         private val sentIds = AtomicInteger()
@@ -1208,6 +1220,11 @@ class AppGraphTest {
                     respond("", HttpStatusCode.NoContent)
                 }
                 host == "api.spotify.com" -> respondError(HttpStatusCode.ServiceUnavailable)
+                host == "api.streamelements.com" -> when {
+                    tipCurrency == null -> respondError(HttpStatusCode.ServiceUnavailable)
+                    path.endsWith("/channels/me") -> respond("""{"_id":"c1","username":"diments"}""", HttpStatusCode.OK, json)
+                    else -> respond("""{"currency":"$tipCurrency"}""", HttpStatusCode.OK, json)
+                }
                 host == "id.twitch.tv" && path == "/oauth2/token" -> {
                     // The bot's login (refresh token b1) gets an access token of its own, so a test can tell who sent.
                     val form = (request.body as? io.ktor.http.content.OutgoingContent.ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
