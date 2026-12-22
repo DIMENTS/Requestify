@@ -1278,6 +1278,25 @@ class RequestIntakeTest {
     }
 
     @Test
+    fun addAnywayAddsNoSecondOneOfARequestThatWaitsUnderAnotherId() = runTest {
+        val p = parts()
+        p.intake.playAgain(paidRequest("p1"))
+        runCurrent()
+        p.intake.removeBlocked("new-1", RejectReason.TrackBlocked)
+        assertEquals(listOf("new-1"), p.rejected.entries.value.map { it.id })
+        p.intake.putBack(RemovedRequest(paidRequest("p1"), place = null))
+        runCurrent()
+        val records = recordsOf(p)
+
+        p.intake.addAnyway("new-1")
+        runCurrent()
+        assertEquals(listOf("new-2"), p.queued().map { it.id }, "it was paid for once")
+        assertTrue(p.queued().single().rulesWaived)
+        assertTrue(p.rejected.entries.value.isEmpty())
+        assertEquals(1, assertIs<IntakeOutcome.Accepted>(records.single().outcome).position)
+    }
+
+    @Test
     fun aPlayedRequestPlaysAgainFirstWhateverIsBlocked() = runTest {
         val p = parts()
         pass(60_000)

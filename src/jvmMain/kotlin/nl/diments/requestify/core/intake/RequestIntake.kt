@@ -429,8 +429,8 @@ class RequestIntake(
     /**
      * "Add anyway": queues the rejected request past the rules, and takes it off the list once the queue is saved, so
      * it is always in one of the two files. A block still waiting to take it out of the queue leaves it alone, and so do
-     * later ones. Points that went back stay with the viewer: it no longer refers to its redemption. Asked again before the
-     * entry is gone, it does nothing.
+     * later ones. Points that went back stay with the viewer: it no longer refers to its redemption. One that was put back
+     * and waits under another id is not added a second time. Asked again before the entry is gone, it does nothing.
      */
     fun addAnyway(entryId: String) {
         val entry = rejected.entries.value.firstOrNull { it.id == entryId } ?: return
@@ -491,7 +491,7 @@ class RequestIntake(
     /** Reports [request], just enqueued, with where it went (a later read of the same lock-guarded state). */
     private fun recordAdded(incoming: IncomingRequest, request: Request) {
         scope.launch {
-            val position = controller.loadedSnapshot().queue.indexOfFirst { it.id == request.id } + 1
+            val position = controller.loadedSnapshot().queue.indexOfFirst { it.origin == request.origin } + 1
             recorded(incoming, IntakeOutcome.Accepted(request, position, waitMs = 0))
         }
     }

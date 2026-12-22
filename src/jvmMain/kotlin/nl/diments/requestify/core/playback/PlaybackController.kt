@@ -352,16 +352,16 @@ class PlaybackController(
     }
 
     /**
-     * Adds [request] unless a request with its id is already queued, handed over or playing. One that is queued keeps
-     * its place, and is past the rules from now on when [request] is.
+     * Adds [request] unless a request with its id is already queued, handed over or playing, or it waits already
+     * ([waits]). One that is queued keeps its place, and is past the rules from now on when [request] is.
      */
     fun enqueue(request: Request) {
         change {
-            if (!isKnown(request.id)) {
+            if (!isKnown(request.id) && !waits(request)) {
                 _queue.value = _queue.value.add(request, paidPriority())
                 askToLookAgain()
             } else if (request.rulesWaived) {
-                _queue.value = _queue.value.waiveRules(request.id)
+                _queue.value = _queue.value.waiveRules(request.origin)
             }
         }
     }
@@ -431,14 +431,12 @@ class PlaybackController(
     }
 
     /**
-     * Puts [request] in the queue: in [place], or first without one. Does nothing when it waits there, or with Spotify,
-     * already, also under the id it came in under or another one it was put back under ([Request.origin]): however often it is
-     * asked, it waits once. One that plays right now can wait to play again.
+     * Puts [request] in the queue: in [place], or first without one. Does nothing when it waits already ([waits]). One that
+     * plays right now can wait to play again.
      */
     fun putBack(request: Request, place: QueuePlace?) {
         change {
-            val waiting = _queue.value.items + listOfNotNull(_handedOver.value)
-            if (waiting.none { it.origin == request.origin }) {
+            if (!waits(request)) {
                 val queue = _queue.value
                 _queue.value = if (place == null) queue.addFirst(request) else queue.putBack(request, place, paidPriority())
                 askToLookAgain()
@@ -522,6 +520,13 @@ class PlaybackController(
     /** Caller holds [stateMutex]. */
     private fun isKnown(id: String): Boolean =
         _queue.value.items.any { it.hasId(id) } || _handedOver.value?.hasId(id) == true || playing?.hasId(id) == true
+
+    /**
+     * [request] waits in the queue or with Spotify, also under the id it came in under or another one it was put back under
+     * ([Request.origin]): however often it is asked for, it waits once. Caller holds [stateMutex].
+     */
+    private fun waits(request: Request): Boolean =
+        (_queue.value.items + listOfNotNull(_handedOver.value)).any { it.origin == request.origin }
 
     /** Takes the queued request with [id] out for [removal]. Caller holds [stateMutex]. */
     private fun removeQueued(id: String, removal: Removal) {
