@@ -43,7 +43,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import nl.diments.requestify.core.intake.RejectedEntry
 import nl.diments.requestify.core.model.Payment
+import nl.diments.requestify.core.model.RejectReason
 import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.Requester
@@ -99,6 +101,7 @@ class QueuePaneTest {
         onUndo: (Undo) -> Unit = {},
         onUndoClose: (Undo) -> Unit = {},
         onUndoHeld: (Boolean) -> Unit = {},
+        onDismiss: (String) -> Unit = {},
         onMove: (String, Int) -> Unit = { _, _ -> },
     ) {
         RequestifyTheme(BrandSeed, dark = true) {
@@ -114,7 +117,7 @@ class QueuePaneTest {
                 onRemove = onRemove,
                 onBlock = onBlock,
                 onAddAnyway = {},
-                onDismiss = {},
+                onDismiss = onDismiss,
                 onMove = onMove,
             )
         }
@@ -497,6 +500,19 @@ class QueuePaneTest {
 
     private val snackbar = hasTestTag(UNDO_SNACKBAR_TAG)
 
+    /** A click right after the snackbar came in does nothing: it may be the second one of a double-click. */
+    private fun ComposeUiTest.passFirstHalfSecond() {
+        mainClock.advanceTimeBy(500)
+        waitForIdle()
+    }
+
+    /** Moves the pointer to [position] in two steps: a real mouse never gets there in one. */
+    private fun ComposeUiTest.pointAt(position: Offset) {
+        onRoot().performMouseInput { moveTo(position - Offset(2f, 0f)) }
+        onRoot().performMouseInput { moveTo(position) }
+        waitForIdle()
+    }
+
     @Test
     fun aRemovalCanBeUndoneFromTheBottomOfTheQueue() = runDesktopComposeUiTest(width = 800, height = 600) {
         val undone = mutableListOf<Undo>()
@@ -516,6 +532,7 @@ class QueuePaneTest {
         val pane = onRoot().getBoundsInRoot()
         val bar = onNode(snackbar).getBoundsInRoot()
         assertEquals(16.dp, pane.bottom - bar.bottom, "above the bottom edge")
+        passFirstHalfSecond()
         onNodeWithText("Undo").performClick()
         assertEquals(listOf(first), undone)
 
@@ -523,6 +540,7 @@ class QueuePaneTest {
         state = state.copy(undo = second) // removed next: it takes the place of the first
         waitForIdle()
         onNodeWithText("Removed: Blinding Lights").assertDoesNotExist()
+        passFirstHalfSecond()
         onNodeWithContentDescription("Close").performClick()
         assertEquals(listOf(second), closed)
         assertEquals(listOf("Removed: Blinding Lights", "Removed: Song 1"), said, "a screen reader says each once")
@@ -542,17 +560,93 @@ class QueuePaneTest {
         waitForIdle()
         assertEquals(false, held.last())
         val center = onNode(snackbar).fetchSemanticsNode().boundsInRoot.center
-        onRoot().performMouseInput { moveTo(center) }
-        waitForIdle()
+        pointAt(center)
         assertEquals(true, held.last())
-        onRoot().performMouseInput { moveTo(Offset(5f, 5f)) }
-        waitForIdle()
+        pointAt(Offset(5f, 5f))
         assertEquals(false, held.last())
-        onRoot().performMouseInput { moveTo(center) }
-        waitForIdle()
+        pointAt(center)
+        assertEquals(true, held.last())
         state = state.copy(undo = null)
         waitForIdle()
         assertEquals(false, held.last(), "it is gone: nothing is held")
+    }
+
+    /** The pane in the smallest window, on Rejected with one row, whose dismiss button is where the snackbar comes in. */
+    private fun inTheSmallestWindow(
+        events: MutableList<String>,
+        held: MutableList<Boolean> = mutableListOf(),
+        test: ComposeUiTest.(dismiss: Offset) -> Unit,
+    ) = runDesktopComposeUiTest(width = 576, height = 264) {
+        val entry = RejectedEntry("r1", r1, "x", r1.requester, r1.source, r1.payment, RejectReason.Duplicate, 1L, refunded = false)
+        var state by mutableStateOf(stateWith(emptyList()).copy(rejected = listOf(entry, entry.copy(id = "r2")), rejectedBadge = 2))
+        setContent {
+            Pane(
+                state,
+                onDismiss = { id ->
+                    events += "dismiss $id"
+                    state = state.copy(rejected = state.rejected.filter { it.id != id }, undo = Undo("Blinding Lights") {})
+                },
+                onUndo = { events += "undo" },
+                onUndoClose = { events += "close" },
+                onUndoHeld = { held += it },
+            )
+        }
+        onNodeWithText("Rejected", substring = true).performClick()
+        waitForIdle()
+        val dismiss = onAllNodesWithContentDescription("Dismiss")[0].fetchSemanticsNode().boundsInRoot.center
+        test(dismiss)
+    }
+
+    @Test
+    fun aDoubleClickOnARowLeavesTheOfferToUndo() {
+        for (gapMs in listOf(16L, 100L, 200L, 400L)) {
+            val events = mutableListOf<String>()
+            inTheSmallestWindow(events) { dismiss ->
+                mainClock.autoAdvance = false
+                onRoot().performMouseInput { click(dismiss) }
+                mainClock.advanceTimeBy(gapMs)
+                onRoot().performMouseInput { click(dismiss) }
+                mainClock.advanceTimeBy(1_000)
+                mainClock.autoAdvance = true
+                waitForIdle()
+                assertEquals(listOf("dismiss r1"), events, "clicked again after $gapMs ms")
+                assertTrue(onNode(snackbar).fetchSemanticsNode().boundsInRoot.contains(dismiss), "it is under the pointer")
+                onNodeWithText("Undo").performClick()
+                assertEquals(listOf("dismiss r1", "undo"), events)
+            }
+        }
+    }
+
+    @Test
+    fun aPointerThatRestsWhereTheSnackbarComesInDoesNotHoldIt() {
+        val held = mutableListOf<Boolean>()
+        inTheSmallestWindow(mutableListOf(), held) { dismiss ->
+            onRoot().performMouseInput { click(dismiss) }
+            passFirstHalfSecond()
+            assertTrue(onNode(snackbar).fetchSemanticsNode().boundsInRoot.contains(dismiss), "it is under the pointer")
+            assertEquals(listOf(false), held.distinct(), "it goes after ten seconds, or it would cover the list")
+
+            pointAt(dismiss - Offset(5f, 0f))
+            assertEquals(true, held.last(), "now it is pointed at")
+        }
+    }
+
+    @Test
+    fun theOfferToUndoKeepsItsHeightWhenProblemsLeaveTheListNoRoom() {
+        fun ComposeUiTest.height() = onNode(snackbar).getBoundsInRoot().let { it.bottom - it.top }
+        val undone = mutableListOf<Undo>()
+        runDesktopComposeUiTest(width = 576, height = 264) {
+            var state by mutableStateOf(stateWith(listOf(r1)).copy(undo = Undo("Song") {}))
+            setContent { Pane(state, onUndo = { undone += it }) }
+            waitForIdle()
+            val height = height()
+            state = state.copy(blockFailing = true, loadFailing = true)
+            waitForIdle()
+            assertEquals(height, height())
+            passFirstHalfSecond()
+            onNodeWithText("Undo").performClick()
+        }
+        assertEquals(1, undone.size)
     }
 
     @Test
@@ -584,6 +678,7 @@ class QueuePaneTest {
         val undo = onNode(hasText("Undo") and hasClickAction())
         undo.assertIsFocused()
         assertEquals(true, held.last(), "it waits for a keyboard user")
+        passFirstHalfSecond()
         undo.performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals(1, undone.size)

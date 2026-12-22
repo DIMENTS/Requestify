@@ -142,6 +142,7 @@ class HomeScreenTest {
             assertTrue(snackbar.top > onNodeWithTag(NOW_PLAYING_PANE_TAG).getBoundsInRoot().bottom, "$snackbar")
             assertTrue(snackbar.top > onNode(hasSetTextAction()).getBoundsInRoot().bottom, "the add field stays free too: $snackbar")
             assertTrue(snackbar.bottom < height.dp, "$snackbar")
+            mainClock.advanceTimeBy(500) // right away a click does nothing
             onNodeWithText("Undo").performClick()
             waitUntil(timeoutMillis = 5_000) { vm.state.value.queue.size == 2 }
         }
