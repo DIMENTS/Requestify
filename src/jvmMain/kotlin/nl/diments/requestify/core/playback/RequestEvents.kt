@@ -25,6 +25,9 @@ data class PlaybackSnapshot(
     /** Spotify does not list [handedOver] ([PlaybackController.handedOverOutOfSight]). */
     val handedOverOutOfSight: Boolean = false,
 ) {
+    /** Whether [request], which waits, played before: then it is there because the streamer plays it again. */
+    fun playsAgain(request: Request): Boolean = history.any { it.request.origin == request.origin }
+
     /**
      * About how long, at [nowMs], until the queued request at [index] plays: the rest of the track Spotify plays now,
      * then the handed-over request and the queued ones before it. Null when that cannot be told: nothing goes to

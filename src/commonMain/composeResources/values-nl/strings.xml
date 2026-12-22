@@ -470,6 +470,7 @@
     <string name="chat_queue_empty">De wachtrij is leeg.</string>
     <string name="chat_wrongsong_removed">Verwijderd: %1$s – %2$s</string>
     <string name="chat_wrongsong_none">Je hebt geen nummer in de wachtrij.</string>
+    <string name="chat_wrongsong_stays">De streamer heeft je nummer teruggezet in de wachtrij, dus dat blijft staan.</string>
     <string name="chat_skipped">Overgeslagen: %1$s – %2$s</string>
     <string name="chat_skipped_no_name">Overgeslagen.</string>
     <string name="chat_skip_failed">Kon dat nummer nu niet overslaan.</string>

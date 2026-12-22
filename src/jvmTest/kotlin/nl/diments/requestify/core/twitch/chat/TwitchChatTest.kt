@@ -651,7 +651,35 @@ class TwitchChatTest {
         assertEquals("Removed: Bravo – Artist Bravo", h.twitch.sends.last().message)
         h.message("w2", "!wrongsong", viewer = "u1")
         awaitUntil("nothing of their own left") { h.twitch.sends.size == 3 }
-        assertEquals("You have no song in the queue.", h.twitch.sends.last().message)
+        assertEquals("The streamer put your song back in the queue, so it stays there.", h.twitch.sends.last().message)
         assertEquals(listOf("Alpha"), h.queued.map { it.track.name })
+    }
+
+    /** The viewer did not ask for it again and cannot take it out, so nothing may tell them that it is in their way. */
+    @Test
+    fun aSongThatTheStreamerPlaysAgainLeavesTheViewerRoomForTheirOwn() = runTest {
+        val alpha = Request("old", track(idA, "Alpha"), Requester("Name u1", "login_u1", "u1"), RequestSource.CHAT, null, 0)
+        QueueStore(JsonFileStore(dir.resolve("queue.json"), PersistedPlayback.serializer()) { PersistedPlayback() })
+            .save(PersistedPlayback(history = listOf(PlayedEntry(alpha, 0))))
+        val h = harness()
+        h.settings.setForTest { it.copy(rules = it.rules.copy(maxPerViewer = 1)) }
+        h.intake.playAgain(alpha)
+        awaitUntil("waits") { h.queued.size == 1 }
+
+        val messages = listOf("!queue", "!wrongsong", "!sr ${link(idB)}", "!sr ${link(idC)}", "!wrongsong")
+        messages.forEachIndexed { i, text ->
+            h.message("m$i", text, viewer = "u1")
+            awaitUntil(text) { h.twitch.sends.size == i + 1 }
+        }
+        assertEquals(
+            listOf(
+                "1. Alpha – Artist Alpha; You are at #1",
+                "The streamer put your song back in the queue, so it stays there.",
+                "Added: Bravo – Artist Bravo at #2",
+                "You already have 1 request waiting.",
+                "Removed: Bravo – Artist Bravo",
+            ),
+            h.twitch.sends.map { it.message },
+        )
     }
 }

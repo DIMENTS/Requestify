@@ -231,17 +231,21 @@ class TwitchChat(
 
     /**
      * Removes the asker's newest queued request (never one handed over: the controller offers only queued ones). One that
-     * played already is there because the streamer plays it again, so that is not theirs to take out.
+     * played already is there because the streamer plays it again, so that is not theirs to take out: when they have no
+     * other, the reply says so.
      */
     private suspend fun wrongSong(message: EventSubEvent.ChatMessage) {
         val removed = controller.removeMatching(RemoveReason.WrongSong) { queue ->
-            val played = controller.snapshot().history.mapTo(HashSet()) { it.request.origin }
+            val state = controller.snapshot()
             val newest = queue.withIndex()
-                .filter { it.value.requester.twitchUserId == message.chatterId && it.value.origin !in played }
+                .filter { it.value.requester.twitchUserId == message.chatterId && !state.playsAgain(it.value) }
                 .maxWithOrNull(compareBy({ it.value.createdAtEpochMs }, { it.index }))
             listOfNotNull(newest?.value)
-        }
-        reply(message, replies.wrongSong(removed.firstOrNull(), null))
+        }.firstOrNull()
+        val state = controller.snapshot()
+        val stays = removed == null &&
+            state.queue.any { it.requester.twitchUserId == message.chatterId && state.playsAgain(it) }
+        reply(message, if (stays) replies.wrongSongStays(null) else replies.wrongSong(removed, null))
     }
 
     private fun isModerator(message: EventSubEvent.ChatMessage) = roleOf(message.badges) >= ChatRole.Moderator

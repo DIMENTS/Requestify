@@ -67,6 +67,7 @@ class ChatRepliesTest {
             add(replies.queue(snapshot.copy(handedOver = null), null, 0, null))
             add(replies.wrongSong(request, null))
             add(replies.wrongSong(null, null))
+            add(replies.wrongSongStays(null))
             add(replies.song(nothing.copy(namelessPlays = true), 0, null))
             add(replies.skipped(track, null))
             add(replies.skipped(null, null))

@@ -83,6 +83,7 @@ import nl.diments.requestify.resources.chat_vote_first
 import nl.diments.requestify.resources.chat_voted_away
 import nl.diments.requestify.resources.chat_wrongsong_none
 import nl.diments.requestify.resources.chat_wrongsong_removed
+import nl.diments.requestify.resources.chat_wrongsong_stays
 import nl.diments.requestify.resources.spotify_kind_album
 import nl.diments.requestify.resources.spotify_kind_artist
 import nl.diments.requestify.resources.spotify_kind_episode
@@ -216,6 +217,9 @@ class ChatReplies(private val lastRound: () -> Boolean = { false }) {
             getString(Res.string.chat_wrongsong_removed, removed.track.name, artistsOf(removed.track))
         },
     )
+
+    /** A `!wrongsong` of a viewer who only has a song waiting that the streamer plays again. */
+    suspend fun wrongSongStays(mention: String?): String = mentioned(mention, getString(Res.string.chat_wrongsong_stays))
 
     /** A moderator's `!skip`: the song that was playing, or null when its name is not known ([ChatSkip.Skipped]). */
     suspend fun skipped(track: Track?, mention: String?): String = mentioned(

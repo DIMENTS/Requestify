@@ -125,6 +125,21 @@ class RuleEngineTest {
         assertNull(RuleEngine.decide(request(), ctx(snapshot = snapshot(queue = listOf(mine1), playing = mine2))))
     }
 
+    /** The streamer put it back to play again: the viewer did not ask for that. One added anyway is their own request. */
+    @Test
+    fun viewerLimitLeavesOutWhatPlaysAgain() {
+        val rules = Rules(maxPerViewer = 1)
+        val played = listOf(PlayedEntry(request("m1", track("m1")), now - 60_000))
+        val again = request("new", track("m1")).copy(originId = "m1", rulesWaived = true)
+        assertNull(RuleEngine.decide(request(), ctx(rules, snapshot = snapshot(queue = listOf(again), history = played))))
+        assertNull(RuleEngine.decide(request(), ctx(rules, snapshot = snapshot(handedOver = again, history = played))))
+        val anyway = request("m2", track("m2")).copy(rulesWaived = true)
+        assertEquals(
+            RejectReason.ViewerLimit(1),
+            RuleEngine.decide(request(), ctx(rules, snapshot = snapshot(queue = listOf(again, anyway), history = played))),
+        )
+    }
+
     @Test
     fun cooldownReportsRemaining() {
         val rules = Rules(cooldownMinutes = 5)

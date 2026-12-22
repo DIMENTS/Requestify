@@ -470,6 +470,7 @@
     <string name="chat_queue_empty">The queue is empty.</string>
     <string name="chat_wrongsong_removed">Removed: %1$s – %2$s</string>
     <string name="chat_wrongsong_none">You have no song in the queue.</string>
+    <string name="chat_wrongsong_stays">The streamer put your song back in the queue, so it stays there.</string>
     <string name="chat_skipped">Skipped: %1$s – %2$s</string>
     <string name="chat_skipped_no_name">Skipped.</string>
     <string name="chat_skip_failed">Couldn’t skip that song right now.</string>

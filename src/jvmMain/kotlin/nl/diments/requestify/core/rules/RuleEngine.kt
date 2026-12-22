@@ -44,7 +44,10 @@ object RuleEngine {
     fun decideWithoutSong(requester: Requester, ctx: RuleContext): RejectReason? =
         if (ctx.blacklist.blocksViewer(requester)) RejectReason.ViewerBlocked else noPlaceFor(requester, ctx)
 
-    /** Closed, full, or too many or too soon for this viewer. */
+    /**
+     * Closed, full, or too many or too soon for this viewer. A song of theirs that the streamer plays again does not count:
+     * they did not ask for it, and cannot take it out.
+     */
     private fun noPlaceFor(requester: Requester, ctx: RuleContext): RejectReason? {
         val rules = ctx.rules
         val snap = ctx.snapshot
@@ -53,7 +56,8 @@ object RuleEngine {
 
         val viewerId = requester.twitchUserId
         if (viewerId != null) {
-            val waiting = (snap.queue + listOfNotNull(snap.handedOver)).count { it.requester.twitchUserId == viewerId }
+            val waiting = (snap.queue + listOfNotNull(snap.handedOver))
+                .count { it.requester.twitchUserId == viewerId && !snap.playsAgain(it) }
             if (waiting >= rules.maxPerViewer) return RejectReason.ViewerLimit(rules.maxPerViewer)
         }
 
