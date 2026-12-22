@@ -294,6 +294,7 @@
     <string name="twitch_bot_login_expired">The bot needs to log in again</string>
     <string name="twitch_bot_login_again">Log in again</string>
     <string name="twitch_permission_label">Who may request</string>
+    <string name="twitch_permission_label_value">%1$s: %2$s</string>
     <string name="twitch_permission_everyone">Everyone</string>
     <string name="twitch_permission_followers">Followers</string>
     <string name="twitch_permission_subscribers">Subscribers</string>
@@ -303,6 +304,8 @@
     <string name="twitch_bits_hint">Minimum bits</string>
     <string name="twitch_bits_not_affiliate">Bits are only available to Twitch Affiliates and Partners.</string>
     <string name="twitch_commands_title">Commands</string>
+    <string name="twitch_commands_expanded">%1$s, expanded: %2$s</string>
+    <string name="twitch_commands_collapsed">%1$s, collapsed: %2$s</string>
     <string name="twitch_command_request">Request</string>
     <string name="twitch_command_song">Current song</string>
     <string name="twitch_command_queue">Queue</string>

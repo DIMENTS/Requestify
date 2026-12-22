@@ -180,6 +180,19 @@ class TwitchCardTest {
         assertEquals(ChatPermission.Moderators, p.settings.settings.value.twitch.chatPermission)
     }
 
+    /** A screen reader reads the content description and leaves the text inside out, so the value has to be in it. */
+    @Test
+    fun aScreenReaderHearsWhoMayRequestAndWhetherTheCommandsAreOpen() = runDesktopComposeUiTest(width = 900, height = 1400) {
+        val p = parts(loggedIn = true, account = affiliate)
+        show(p)
+        onNode(hasContentDescription("Who may request: Everyone") and hasClickAction()).assertIsDisplayed()
+        p.vm.onChatPermission(ChatPermission.Moderators)
+        onNode(hasContentDescription("Who may request: Moderators") and hasClickAction()).assertIsDisplayed()
+
+        onNode(hasContentDescription("Commands, collapsed: !sr", substring = true) and hasClickAction()).performClick()
+        onNode(hasContentDescription("Commands, expanded: !sr", substring = true) and hasClickAction()).assertIsDisplayed()
+    }
+
     @Test
     fun theCommandsExpandAndADuplicateShowsAnError() = runDesktopComposeUiTest(width = 900, height = 1400) {
         val p = parts(loggedIn = true, account = affiliate)

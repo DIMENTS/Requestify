@@ -187,6 +187,7 @@ fun SettingsScreen(
 private fun StartupCard(settings: SettingsStore, autostart: Autostart) {
     val scope = rememberCoroutineScope()
     var state by remember(autostart) { mutableStateOf<AutostartState?>(null) }
+    val switchName = stringResource(Res.string.settings_start_with_windows)
     LaunchedEffect(autostart) { state = withContext(Dispatchers.IO) { autostart.state() } }
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
@@ -215,7 +216,7 @@ private fun StartupCard(settings: SettingsStore, autostart: Autostart) {
                             }
                         }
                     },
-                    modifier = Modifier.testTag(START_WITH_WINDOWS_TAG),
+                    modifier = Modifier.testTag(START_WITH_WINDOWS_TAG).semantics { contentDescription = switchName },
                 )
             }
         }

@@ -294,6 +294,7 @@
     <string name="twitch_bot_login_expired">De bot moet opnieuw inloggen</string>
     <string name="twitch_bot_login_again">Opnieuw inloggen</string>
     <string name="twitch_permission_label">Wie mag aanvragen</string>
+    <string name="twitch_permission_label_value">%1$s: %2$s</string>
     <string name="twitch_permission_everyone">Iedereen</string>
     <string name="twitch_permission_followers">Volgers</string>
     <string name="twitch_permission_subscribers">Abonnees</string>
@@ -303,6 +304,8 @@
     <string name="twitch_bits_hint">Minimum aantal bits</string>
     <string name="twitch_bits_not_affiliate">Bits zijn alleen beschikbaar voor Twitch Affiliates en Partners.</string>
     <string name="twitch_commands_title">Commando’s</string>
+    <string name="twitch_commands_expanded">%1$s, uitgeklapt: %2$s</string>
+    <string name="twitch_commands_collapsed">%1$s, ingeklapt: %2$s</string>
     <string name="twitch_command_request">Aanvragen</string>
     <string name="twitch_command_song">Huidig nummer</string>
     <string name="twitch_command_queue">Wachtrij</string>

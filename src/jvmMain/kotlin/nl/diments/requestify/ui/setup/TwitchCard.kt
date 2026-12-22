@@ -84,6 +84,8 @@ import nl.diments.requestify.resources.twitch_command_request
 import nl.diments.requestify.resources.twitch_command_skip
 import nl.diments.requestify.resources.twitch_command_song
 import nl.diments.requestify.resources.twitch_command_wrong_song
+import nl.diments.requestify.resources.twitch_commands_collapsed
+import nl.diments.requestify.resources.twitch_commands_expanded
 import nl.diments.requestify.resources.twitch_commands_title
 import nl.diments.requestify.resources.twitch_intro
 import nl.diments.requestify.resources.twitch_login
@@ -96,6 +98,7 @@ import nl.diments.requestify.resources.twitch_open_browser
 import nl.diments.requestify.resources.twitch_permission_everyone
 import nl.diments.requestify.resources.twitch_permission_followers
 import nl.diments.requestify.resources.twitch_permission_label
+import nl.diments.requestify.resources.twitch_permission_label_value
 import nl.diments.requestify.resources.twitch_permission_moderators
 import nl.diments.requestify.resources.twitch_permission_subscribers
 import nl.diments.requestify.resources.twitch_permission_vips
@@ -544,24 +547,28 @@ internal fun SourceRow(
     }
 }
 
-/** Who may use the chat command: a pill with the current choice that opens an Expressive menu. */
+/**
+ * Who may use the chat command: a pill with the current choice that opens an Expressive menu. The choice is part of its
+ * description too: a screen reader reads only that, not the text inside.
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PermissionMenu(selected: ChatPermission, onPick: (ChatPermission) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    val label = stringResource(Res.string.twitch_permission_label)
+    val choice = stringResource(selected.label())
+    val description = stringResource(Res.string.twitch_permission_label_value, stringResource(Res.string.twitch_permission_label), choice)
     Box {
         Surface(
             onClick = { expanded = true },
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.semantics { contentDescription = label },
+            modifier = Modifier.semantics { contentDescription = description },
         ) {
             Row(
                 modifier = Modifier.heightIn(min = ButtonDefaults.MinHeight).padding(start = Spacing.l, end = Spacing.s),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(stringResource(selected.label()), style = MaterialTheme.typography.labelLarge)
+                Text(choice, style = MaterialTheme.typography.labelLarge)
                 Icon(AppIcons.ArrowDropDown, contentDescription = null)
             }
         }
@@ -622,22 +629,25 @@ private fun CommandsRow(vm: TwitchSetupViewModel) {
     val errors by vm.commandErrors.collectAsState()
     var expanded by rememberSaveable { mutableStateOf(false) }
     val motion = MaterialTheme.motionScheme
-    val saved = settings.twitch.commands
+    val title = stringResource(Res.string.twitch_commands_title)
+    val names = CommandField.entries.joinToString(" · ") { "!${it.get(settings.twitch.commands)}" }
+    val description = stringResource(
+        if (expanded) Res.string.twitch_commands_expanded else Res.string.twitch_commands_collapsed,
+        title,
+        names,
+    )
     Column {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = RowMinHeight)
                 .clickable(role = Role.Button) { expanded = !expanded }
+                .semantics { contentDescription = description }
                 .padding(horizontal = Spacing.xl, vertical = Spacing.s),
             horizontalArrangement = Arrangement.spacedBy(Spacing.m),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RuleText(
-                stringResource(Res.string.twitch_commands_title),
-                CommandField.entries.joinToString(" · ") { "!${it.get(saved)}" },
-                Modifier.weight(1f),
-            )
+            RuleText(title, names, Modifier.weight(1f))
             val turn by animateFloatAsState(if (expanded) 180f else 0f, motion.defaultSpatialSpec())
             Icon(AppIcons.ExpandMore, contentDescription = null, modifier = Modifier.rotate(turn))
         }
