@@ -426,7 +426,7 @@ private fun LoggedInContent(
         RowDivider()
 
         SectionHeader(stringResource(Res.string.twitch_section_bits), AppIcons.Diamond)
-        val bitsTitle = stringResource(Res.string.twitch_bits_title)
+        val bitsTitle = stringResource(Res.string.twitch_bits_title, twitch.commands.request)
         SourceRow(
             title = bitsTitle,
             hint = stringResource(if (eligibleForBits) Res.string.twitch_bits_hint else Res.string.twitch_bits_not_affiliate),

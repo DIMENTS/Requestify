@@ -47,6 +47,7 @@ import nl.diments.requestify.resources.reject_explicit
 import nl.diments.requestify.resources.reject_held_back
 import nl.diments.requestify.resources.reject_no_match
 import nl.diments.requestify.resources.reject_not_a_track
+import nl.diments.requestify.resources.reject_other_link
 import nl.diments.requestify.resources.reject_queue_full
 import nl.diments.requestify.resources.reject_short_link
 import nl.diments.requestify.resources.reject_below_minimum_amount
@@ -79,7 +80,8 @@ internal const val REJECTED_ROW_TAG = "rejected-row"
 /** The text for why a request was not let in, for instance "Longer than 7:00". */
 @Composable
 internal fun RejectReason.text(): String = when (this) {
-    is RejectReason.NotATrack -> stringResource(Res.string.reject_not_a_track)
+    is RejectReason.NotATrack ->
+        stringResource(if (kind == RejectReason.NotATrack.OTHER_LINK) Res.string.reject_other_link else Res.string.reject_not_a_track)
     RejectReason.NoMatch -> stringResource(Res.string.reject_no_match)
     RejectReason.Unplayable -> stringResource(Res.string.reject_unplayable)
     RejectReason.SpotifyUnavailable -> stringResource(Res.string.reject_spotify_unavailable)

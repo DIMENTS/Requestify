@@ -78,9 +78,11 @@ class EventSubParserTest {
         assertTrue(chat.isCheer)
         assertEquals("!sr Darude - Sandstorm Cheer100", chat.text)
         assertEquals("!sr Darude - Sandstorm ", chat.textWithoutCheermotes)
+        assertEquals(100, chat.cheeredBits)
 
         val plain = assertIs<EventSubEvent.ChatMessage>(notification("chat-message.json").event)
         assertFalse(plain.isCheer)
+        assertEquals(0, plain.cheeredBits)
         assertEquals(plain.text, plain.textWithoutCheermotes)
         assertNull(plain.rewardId)
     }

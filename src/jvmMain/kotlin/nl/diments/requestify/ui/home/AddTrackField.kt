@@ -39,6 +39,7 @@ import nl.diments.requestify.resources.add_clear
 import nl.diments.requestify.resources.add_no_results
 import nl.diments.requestify.resources.add_not_a_track
 import nl.diments.requestify.resources.add_not_a_track_generic
+import nl.diments.requestify.resources.add_other_link
 import nl.diments.requestify.resources.add_placeholder
 import nl.diments.requestify.resources.add_spotify_unavailable
 import nl.diments.requestify.resources.reject_unplayable
@@ -175,6 +176,7 @@ private fun messageText(message: AddMessage): String = when (message) {
     AddMessage.NoResults -> stringResource(Res.string.add_no_results)
     AddMessage.SpotifyUnavailable -> stringResource(Res.string.add_spotify_unavailable)
     AddMessage.Unplayable -> stringResource(Res.string.reject_unplayable)
+    AddMessage.OtherLink -> stringResource(Res.string.add_other_link)
     is AddMessage.NotATrack -> when (val kind = kindName(message.kind)) {
         null -> stringResource(Res.string.add_not_a_track_generic)
         else -> stringResource(Res.string.add_not_a_track, stringResource(kind))

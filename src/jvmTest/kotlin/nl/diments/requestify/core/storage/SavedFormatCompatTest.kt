@@ -432,6 +432,7 @@ class SavedFormatCompatTest {
     fun everyRejectReasonKeepsItsSavedName() {
         val saved = listOf(
             RejectReason.NotATrack("album") to """{"type":"not_a_track","kind":"album"}""",
+            RejectReason.NotATrack(RejectReason.NotATrack.OTHER_LINK) to """{"type":"not_a_track","kind":"other_link"}""",
             RejectReason.NoMatch to """{"type":"no_match"}""",
             RejectReason.Unplayable to """{"type":"unplayable"}""",
             RejectReason.SpotifyUnavailable to """{"type":"spotify_unavailable"}""",
@@ -457,7 +458,7 @@ class SavedFormatCompatTest {
         }
         assertEquals(
             (0 until subclasses.elementsCount).map(subclasses::getElementName).sorted(),
-            checkedNames.sorted(),
+            checkedNames.distinct().sorted(), // NotATrack twice: its kinds are saved too
             "every reason is checked here",
         )
         for ((reason, json) in saved) {

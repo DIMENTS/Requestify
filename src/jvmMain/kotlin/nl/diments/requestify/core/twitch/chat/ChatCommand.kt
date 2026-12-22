@@ -76,6 +76,17 @@ fun parseChatCommand(text: String, names: ChatCommandNames): ChatCommand? {
     }
 }
 
+/**
+ * What follows the request command (`!sr`, or what the streamer called it) on its line, wherever in [text] that is: who pays
+ * often writes a greeting first. Null without the command as a word of its own, or with nothing behind it.
+ */
+fun textBehindRequest(text: String, names: ChatCommandNames): String? {
+    val name = names.request.trim().removePrefix("!").ifBlank { return null }
+    val command = Regex("(?<!\\S)!${Regex.escape(name)}(?!\\S)", RegexOption.IGNORE_CASE).find(text) ?: return null
+    val rest = text.substring(command.range.last + 1).replace(REPEAT_MARK, "").trim()
+    return rest.lineSequence().first().trim().ifEmpty { null }
+}
+
 private fun requestsWord(rest: String): RequestsWord? = when (rest.takeWhile { !it.isWhitespace() }.lowercase()) {
     "" -> null
     "open" -> RequestsWord.Choose(RequestsMode.Open)

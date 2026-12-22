@@ -172,6 +172,17 @@ class RequestIntakeTest {
     }
 
     @Test
+    fun aLinkToAnotherServiceIsRejectedWithoutASearch() = runTest {
+        val p = parts()
+        val out = p.intake.submit(incoming("r1", input = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+
+        val reason = RejectReason.NotATrack(RejectReason.NotATrack.OTHER_LINK)
+        assertEquals(IntakeOutcome.Rejected(reason, null, listed = true), out)
+        assertEquals(reason, p.rejected.entries.value.single().reason)
+        assertTrue(catalog.calls.isEmpty())
+    }
+
+    @Test
     fun bitsWithoutLinkIsIgnored() = runTest {
         val p = parts()
         val bits = incoming("r1", input = "cheer100 nice song", linkOnly = true, payment = Payment.Bits(100), source = RequestSource.BITS)
@@ -668,7 +679,8 @@ class RequestIntakeTest {
         val bits = Payment.Bits(10)
         assertTrue(entry("Cheer10 ${link(idA)}", RejectReason.BelowMinimum(100), bits).canAddAnyway)
         assertFalse(entry("https://open.spotify.com/album/$idA", RejectReason.BelowMinimum(100), bits).canAddAnyway)
-        assertFalse(entry("Cheer10 a song", RejectReason.BelowMinimum(100), bits).canAddAnyway, "paid requests are links only")
+        assertTrue(entry("a song", RejectReason.BelowMinimum(100), bits).canAddAnyway, "asked for with the request command")
+        assertFalse(entry("https://youtu.be/dQw4w9WgXcQ", RejectReason.BelowMinimum(100), bits).canAddAnyway)
     }
 
     @Test

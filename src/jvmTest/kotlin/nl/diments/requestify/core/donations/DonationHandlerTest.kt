@@ -140,6 +140,54 @@ class DonationHandlerTest {
     }
 
     @Test
+    fun aDonationWithTheRequestCommandIsQueuedByName() = runTest {
+        val h = harness()
+        h.rig.catalog.searchResult = SpotifyResult.Ok(listOf(h.rig.track(idA, "Alpha")))
+        assertIs<IntakeOutcome.Accepted>(handled(h, donation(message = "Leuke stream!\n!sr alpha centauri\nGroetjes, Jan")))
+
+        assertEquals(listOf("search:alpha centauri:5"), h.rig.catalog.calls)
+        assertEquals(Payment.Money(300, "EUR"), h.rig.queued.single().payment)
+        awaitUntil("the reply") { h.sends.isNotEmpty() }
+        assertTrue(h.sends.single().message.startsWith("Donation request from Jan: Added: Alpha"), h.sends.single().message)
+    }
+
+    @Test
+    fun aDonationGoesByTheNameTheStreamerGaveTheCommand() = runTest {
+        val h = harness()
+        h.rig.catalog.searchResult = SpotifyResult.Ok(listOf(h.rig.track(idA, "Alpha")))
+        h.rig.settings.tryUpdate { it.copy(twitch = it.twitch.copy(chatEnabled = false, commands = it.twitch.commands.copy(request = "plaat"))) }
+        assertEquals(IntakeOutcome.Ignored, handled(h, donation(id = "dl-1", message = "!sr alpha")))
+        assertIs<IntakeOutcome.Accepted>(handled(h, donation(id = "dl-2", message = "!plaat alpha")))
+    }
+
+    @Test
+    fun aDonationByNameBelowTheMinimumCanBeAddedAnyway() = runTest {
+        val h = harness()
+        h.rig.settings.tryUpdate { it.copy(donations = it.donations.copy(donoLinkMinimumCents = 500)) }
+        h.rig.catalog.failure = SpotifyResult.Failed("down")
+        val out = handled(h, donation(cents = 300, message = "!sr alpha"))
+        assertEquals(RejectReason.BelowMinimumAmount(500, "EUR"), assertIs<IntakeOutcome.Rejected>(out).reason)
+        assertNull(h.rig.rejectedEntries.single().request, "Spotify gave no answer yet")
+
+        h.rig.catalog.failure = null
+        h.rig.catalog.searchResult = SpotifyResult.Ok(listOf(h.rig.track(idA, "Alpha")))
+        h.rig.intake.addAnyway("dl-1")
+        awaitUntil("added anyway") { h.rig.queued.isNotEmpty() }
+        assertEquals(Payment.Money(300, "EUR"), h.rig.queued.single().payment)
+    }
+
+    @Test
+    fun aVideoInADonationIsOnlyARequestWithTheCommand() = runTest {
+        val h = harness()
+        val video = "https://youtu.be/dQw4w9WgXcQ"
+        assertEquals(IntakeOutcome.Ignored, handled(h, donation(id = "dl-1", message = "kijk dit eens $video")))
+        val out = handled(h, donation(id = "dl-2", message = "!sr $video"))
+        assertEquals(RejectReason.NotATrack(RejectReason.NotATrack.OTHER_LINK), assertIs<IntakeOutcome.Rejected>(out).reason)
+        assertEquals(listOf("dl-2"), h.rig.rejectedEntries.map { it.id })
+        assertTrue(h.rig.catalog.calls.isEmpty())
+    }
+
+    @Test
     fun handleReturnsOnlyAfterTheRejectionIsOnDisk() = runTest {
         val h = harness()
         h.rig.settings.tryUpdate { it.copy(donations = it.donations.copy(donoLinkMinimumCents = 500)) }

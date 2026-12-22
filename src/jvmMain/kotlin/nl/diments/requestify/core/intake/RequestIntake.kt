@@ -67,7 +67,7 @@ sealed interface IntakeOutcome {
         val notSaved: Boolean = false,
     ) : IntakeOutcome
 
-    /** Link-only input without any Spotify link: not a request. */
+    /** A donation or cheer that asks for no song: not a request. */
     data object Ignored : IntakeOutcome
 
     /** Paid, Spotify unreachable: waits in pending.json. */
@@ -83,7 +83,7 @@ sealed interface AddAnywayLookup {
 }
 
 /** What the intake did with [incoming], reported on [RequestIntake.records] once the outcome is kept. */
-/** [ignoredReason]: why an [IntakeOutcome.Ignored] donation was no request (null: it had no Spotify link). */
+/** [ignoredReason]: why an [IntakeOutcome.Ignored] donation was no request (null: it asked for no song). */
 data class IntakeRecord(
     val incoming: IncomingRequest,
     val outcome: IntakeOutcome,
@@ -505,7 +505,7 @@ class RequestIntake(
         val before = _addAnywayLookups.getAndUpdate { it + (entry.id to AddAnywayLookup.LookingUp) }
         if (before[entry.id] == AddAnywayLookup.LookingUp) return
         val incoming = IncomingRequest(
-            id = entry.id, input = entry.input, linkOnly = entry.payment != null, requester = entry.requester,
+            id = entry.id, input = entry.input, linkOnly = false, requester = entry.requester,
             source = entry.source, payment = entry.payment, receivedAtEpochMs = entry.atEpochMs,
         )
         scope.launch {
@@ -764,7 +764,7 @@ class RequestIntake(
     private fun needsLookup(incoming: IncomingRequest): Boolean = when (classifySpotifyInput(incoming.input)) {
         is SpotifyInput.TrackId, is SpotifyInput.ShortLink -> true
         is SpotifyInput.SearchText -> !incoming.linkOnly
-        is SpotifyInput.ArtistId, is SpotifyInput.NotATrack, SpotifyInput.Empty -> false
+        is SpotifyInput.ArtistId, is SpotifyInput.NotATrack, SpotifyInput.OtherLink, SpotifyInput.Empty -> false
     }
 
     private suspend fun resolve(incoming: IncomingRequest): Resolved =
@@ -791,6 +791,8 @@ class RequestIntake(
             ShortLinkTarget.Unreachable -> Resolved.Unavailable
         }
         is SpotifyInput.SearchText -> if (incoming.linkOnly) Resolved.Ignore else search(input.query)
+        SpotifyInput.OtherLink ->
+            if (incoming.linkOnly) Resolved.Ignore else Resolved.Fail(RejectReason.NotATrack(RejectReason.NotATrack.OTHER_LINK))
         SpotifyInput.Empty -> if (incoming.linkOnly) Resolved.Ignore else Resolved.Fail(RejectReason.NoMatch)
     }
 

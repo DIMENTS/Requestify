@@ -49,6 +49,7 @@ import nl.diments.requestify.resources.chat_rejected_last_round
 import nl.diments.requestify.resources.chat_rejected_no_match
 import nl.diments.requestify.resources.chat_rejected_not_a_track
 import nl.diments.requestify.resources.chat_rejected_not_a_track_generic
+import nl.diments.requestify.resources.chat_rejected_other_link
 import nl.diments.requestify.resources.chat_rejected_queue_full
 import nl.diments.requestify.resources.chat_rejected_short_link
 import nl.diments.requestify.resources.chat_donation_reply
@@ -324,9 +325,13 @@ class ChatReplies(private val lastRound: () -> Boolean = { false }) {
     private fun minutes(waitMs: Long): Int = ceil(waitMs / 60_000.0).toInt()
 
     private suspend fun reason(reason: RejectReason): String = when (reason) {
-        is RejectReason.NotATrack -> kindName(reason.kind)
-            ?.let { getString(Res.string.chat_rejected_not_a_track, it) }
-            ?: getString(Res.string.chat_rejected_not_a_track_generic)
+        is RejectReason.NotATrack ->
+            if (reason.kind == RejectReason.NotATrack.OTHER_LINK) {
+                getString(Res.string.chat_rejected_other_link)
+            } else {
+                kindName(reason.kind)?.let { getString(Res.string.chat_rejected_not_a_track, it) }
+                    ?: getString(Res.string.chat_rejected_not_a_track_generic)
+            }
         RejectReason.NoMatch -> getString(Res.string.chat_rejected_no_match)
         RejectReason.Unplayable -> getString(Res.string.chat_rejected_unplayable)
         RejectReason.SpotifyUnavailable -> getString(Res.string.chat_rejected_spotify_unavailable)

@@ -10,7 +10,8 @@ blacklist en een logboek van alles wat er binnenkwam. Gratis en open source (MIT
 
 ![Requestify tijdens een stream: de wachtrij met verzoeken uit de chat, Bits, Kanaalpunten en donaties, en rechts wat er nu speelt](docs/images/nl/home.png)
 
-- **Verzoeken van overal:** de Twitch-chat (`!sr`), Kanaalpunten, Bits en donaties via StreamElements of DonoLink.
+- **Verzoeken van overal:** de Twitch-chat (`!sr`), Kanaalpunten, Bits en donaties via StreamElements of DonoLink. Met
+  een Spotify-link of gewoon de naam van een nummer; bij een donatie of Bits zet je `!sr` voor die naam.
 - **Jouw regels:** een maximum in de wachtrij en per kijker, een wachttijd, lengte, geen dubbele of expliciete nummers.
   Betaalde verzoeken kunnen voorgaan en slaan de limieten over.
 - **Een blacklist** voor nummers, artiesten en kijkers.
@@ -21,7 +22,8 @@ blacklist en een logboek van alles wat er binnenkwam. Gratis en open source (MIT
   kijkers een nummer weg met `!voteskip` en krijgen ze een bericht als hun nummer begint.
 - **Foutje? Zo hersteld:** haal je een verzoek per ongeluk weg, dan zet je het terug. Een nummer dat al speelde kan
   opnieuw in de wachtrij, en elk verzoek kun je vooraan zetten.
-- **Een overlay voor OBS:** het nummer dat speelt en wie het heeft aangevraagd, in de kleuren van het album.
+- **Een overlay voor OBS:** het nummer dat speelt en wie het heeft aangevraagd, in de kleuren van het album. Klein of
+  groot, met of zonder wat hierna komt.
 - **Een logboek** van 30 dagen: wat goed of fout ging, en waarom.
 
 ### Installeren
@@ -59,8 +61,15 @@ feestje bij elke koppeling.
   <img src="docs/images/nl/log.png" alt="Het Logboek met de verzoeken, verbindingen en de stream van vandaag" width="49%">
 </p>
 
-*Koppelingen* legt elke stap uit, en het *Logboek* laat zien wat er met elk verzoek gebeurde. De kijkers en
-albumhoesjes in deze screenshots zijn verzonnen.
+*Koppelingen* legt elke stap uit, en het *Logboek* laat zien wat er met elk verzoek gebeurde.
+
+<p align="center">
+  <img src="docs/images/nl/overlay-compact.png" alt="De kleine overlay: nummer, artiest en wie het heeft aangevraagd" width="49%" align="top">
+  <img src="docs/images/nl/overlay-large.png" alt="De grote overlay: wat er nu speelt, met daaronder de volgende drie verzoeken" width="44%" align="top">
+</p>
+
+De overlay voor OBS is er in twee maten; de achtergrond is doorzichtig. De kijkers en albumhoesjes in deze screenshots
+zijn verzonnen.
 
 ## English
 
@@ -71,7 +80,7 @@ blacklist and a log of everything that came in. Free and open source (MIT).
 ![Requestify during a stream: the queue with requests from chat, Bits, Channel Points and donations, and what's playing now on the right](docs/images/en/home.png)
 
 - **Requests from everywhere:** Twitch chat (`!sr`), Channel Points, Bits and donations through StreamElements or
-  DonoLink.
+  DonoLink. With a Spotify link or just the name of a song; in a donation or cheer, put `!sr` before that name.
 - **Your rules:** a maximum in the queue and per viewer, a cooldown, length, no duplicate or explicit songs. Paid
   requests can go first and skip the limits.
 - **A blacklist** for songs, artists and viewers.
@@ -82,7 +91,8 @@ blacklist and a log of everything that came in. Free and open source (MIT).
   with `!voteskip` and get a message when their song starts.
 - **Easy to undo:** put back a request you removed by mistake. A song that already played can go in the queue again, and
   any request can go to the front.
-- **An overlay for OBS:** the song that's playing and who requested it, in the album's colours.
+- **An overlay for OBS:** the song that's playing and who requested it, in the album's colours. Small or large, with or
+  without what comes next.
 - **A log** of 30 days: what went right or wrong, and why.
 
 ### Installing
@@ -120,8 +130,15 @@ a little party for every connection.
   <img src="docs/images/en/log.png" alt="The Log with today's requests, connections and stream" width="49%">
 </p>
 
-*Connections* explains every step, and the *Log* shows what happened to each request. The viewers and album covers in
-these screenshots are made up.
+*Connections* explains every step, and the *Log* shows what happened to each request.
+
+<p align="center">
+  <img src="docs/images/en/overlay-compact.png" alt="The small overlay: song, artist and who requested it" width="49%" align="top">
+  <img src="docs/images/en/overlay-large.png" alt="The large overlay: what's playing now, with the next three requests below it" width="44%" align="top">
+</p>
+
+The overlay for OBS comes in two sizes; its background is transparent. The viewers and album covers in these screenshots
+are made up.
 
 ---
 

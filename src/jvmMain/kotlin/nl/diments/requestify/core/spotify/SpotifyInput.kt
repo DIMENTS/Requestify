@@ -11,6 +11,9 @@ sealed interface SpotifyInput {
      */
     data class ShortLink(val url: String) : SpotifyInput
     data class SearchText(val query: String) : SpotifyInput
+
+    /** Only a link, and to something else than Spotify, such as a YouTube video: there is no name to search for. */
+    data object OtherLink : SpotifyInput
     data object Empty : SpotifyInput
 }
 
@@ -23,12 +26,25 @@ private val uriLink = Regex("spotify:($KINDS):$ID")
 /** A short link's host and code; not part of a longer host name. */
 private val shortLink = Regex("""(?<![A-Za-z0-9.-])(spotify\.link|spotify\.app\.link)/([A-Za-z0-9_-]+)""")
 
-/** The first Spotify link anywhere in [input] wins, whether URL, `spotify:` URI or short link form. */
+/**
+ * A link to something else than Spotify: any http(s) address, and without one only an address on a well-known music or
+ * video site, as a song or artist can look like an address too ("will.i.am", "www.memory").
+ */
+private val otherLink = Regex(
+    """https?://(?!(?:[a-z0-9-]+\.)*spotify\.)\S+|""" +
+        """(?<![a-z0-9.-])(?:[a-z0-9-]+\.)*(?:youtube\.com|youtu\.be|music\.apple\.com|soundcloud\.com|deezer\.com|tidal\.com)/\S+""",
+    RegexOption.IGNORE_CASE,
+)
+
+/**
+ * The first Spotify link anywhere in [input] wins, whether URL, `spotify:` URI or short link form. Without one it is text
+ * to search for, less the links to something else in it.
+ */
 fun classifySpotifyInput(input: String): SpotifyInput {
     val text = input.trim()
     if (text.isEmpty()) return SpotifyInput.Empty
     val link = listOfNotNull(urlLink.find(text), uriLink.find(text), shortLink.find(text)).minByOrNull { it.range.first }
-        ?: return SpotifyInput.SearchText(text)
+        ?: return withoutOtherLinks(text)
     val (kind, id) = link.destructured
     return when (kind) {
         "track" -> SpotifyInput.TrackId(id)
@@ -36,4 +52,10 @@ fun classifySpotifyInput(input: String): SpotifyInput {
         "spotify.link", "spotify.app.link" -> SpotifyInput.ShortLink("https://$kind/$id")
         else -> SpotifyInput.NotATrack(kind)
     }
+}
+
+private fun withoutOtherLinks(text: String): SpotifyInput {
+    if (!otherLink.containsMatchIn(text)) return SpotifyInput.SearchText(text)
+    val name = text.replace(otherLink, " ").trim().replace(Regex("\\s+"), " ")
+    return if (name.any { it.isLetterOrDigit() }) SpotifyInput.SearchText(name) else SpotifyInput.OtherLink
 }

@@ -141,6 +141,18 @@ class BlacklistViewModelTest {
     }
 
     @Test
+    fun aLinkToAnotherServiceFitsNowhere() = runTest {
+        val s = setup()
+        for (tab in listOf(BlacklistTab.Songs, BlacklistTab.Artists)) {
+            s.vm.onTab(tab)
+            s.vm.onInput("https://youtu.be/dQw4w9WgXcQ")
+            advanceTimeBy(1_000)
+            assertEquals(BlacklistMessage.WrongLink("other_link"), s.vm.state.value.message)
+        }
+        assertTrue(s.catalog.trackSearches.isEmpty())
+    }
+
+    @Test
     fun songSearchAddsAndSweeps() = runTest {
         val s = setup()
         val blocked = track("t1")

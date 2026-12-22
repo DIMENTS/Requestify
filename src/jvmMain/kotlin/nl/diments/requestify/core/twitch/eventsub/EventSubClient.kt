@@ -49,6 +49,7 @@ sealed interface EventSubEvent {
         val sourceBroadcasterId: String?,
         val isCheer: Boolean = false,
         val textWithoutCheermotes: String = text,
+        val cheeredBits: Int = 0,
         val rewardId: String? = null,
     ) : EventSubEvent
 

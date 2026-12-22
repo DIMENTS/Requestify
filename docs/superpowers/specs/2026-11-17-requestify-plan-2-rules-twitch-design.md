@@ -249,7 +249,8 @@ The verified details (endpoints, fields, error shapes, doc links) are in
 ### Resolving the track (*builder's calls*)
 
 - `!sr` and Channel Points take a link or search text. Search takes Spotify's best track match
-  (limit 1–5, first playable result). Bits are **link-only**; a cheer without a Spotify link is not a
+  (limit 1–5, first playable result). Bits are **link-only** (until
+  [0.4.1](../plans/2026-12-22-requestify-0.4.1.md)); a cheer without a Spotify link is not a
   request and is ignored. A cheer with a non-track Spotify link (album, playlist) is a rejected paid
   request.
 - **Spotify unreachable while resolving:**

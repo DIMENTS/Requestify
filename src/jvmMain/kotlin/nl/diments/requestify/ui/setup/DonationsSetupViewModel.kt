@@ -24,6 +24,7 @@ import nl.diments.requestify.core.donations.streamelements.StreamElementsApi
 import nl.diments.requestify.core.donations.streamelements.refreshCurrency
 import nl.diments.requestify.core.secrets.SecretKeys
 import nl.diments.requestify.core.secrets.SecretStore
+import nl.diments.requestify.core.settings.ChatCommandNames
 import nl.diments.requestify.core.settings.DonationSourceKind
 import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.SettingsStore
@@ -64,6 +65,8 @@ data class DonationsCardState(
     val keyDaysLeft: Int?,
     /** False for StreamElements while its channel's currency is unknown: the minimum is then compared in each tip's currency. */
     val currencyKnown: Boolean = true,
+    /** The name of the request command (`!sr`), without the `!`: with it a donation can ask for a song by name. */
+    val requestCommand: String = ChatCommandNames().request,
 )
 
 /**
@@ -117,6 +120,7 @@ class DonationsSetupViewModel(
             health = if (h.kind == kind) h else DonationHealth(kind, canCatchUp = kind != DonationSourceKind.StreamElements),
             keyDaysLeft = expires?.let { ((it - clock()) / DAY_MS).toInt().coerceAtLeast(0) },
             currencyKnown = kind != DonationSourceKind.StreamElements || s.donations.streamElementsCurrency != null,
+            requestCommand = s.twitch.commands.request,
         )
     }
 

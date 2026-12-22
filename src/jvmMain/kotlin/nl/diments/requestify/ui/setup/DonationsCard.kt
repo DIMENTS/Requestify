@@ -128,7 +128,7 @@ fun DonationsCard(vm: DonationsSetupViewModel) {
 internal fun DonationsSetupContent(state: DonationsCardState, vm: DonationsSetupViewModel, onChoseNone: (() -> Unit)? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.l)) {
         Text(
-            stringResource(Res.string.donations_intro),
+            stringResource(Res.string.donations_intro, state.requestCommand),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import nl.diments.requestify.core.intake.IncomingRequest
+import nl.diments.requestify.core.intake.paidAskOf
 import nl.diments.requestify.core.model.RejectReason
 import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.Requester
@@ -27,7 +28,6 @@ import nl.diments.requestify.core.settings.TwitchSettings
 import nl.diments.requestify.core.intake.RequestIntake
 import nl.diments.requestify.core.twitch.TwitchApi
 import nl.diments.requestify.core.twitch.TwitchResult
-import nl.diments.requestify.core.twitch.bits.isBitsRequest
 import nl.diments.requestify.core.stream.RequestsGate
 import nl.diments.requestify.core.twitch.eventsub.EventSubClient
 import nl.diments.requestify.core.twitch.eventsub.EventSubEvent
@@ -155,10 +155,14 @@ class TwitchChat(
         }
     }
 
-    /** Whether Bits or Channel Points make a request of [message]: a cheer with a link, or the text of the reward. */
+    /**
+     * Whether Bits or Channel Points make a request of [message]: a cheer that asks for a song, or the text of the reward.
+     * A song's name with fewer Bits than the minimum is a free request like any other (`BitsSource` leaves it alone).
+     */
     private fun isRequestedElsewhere(message: EventSubEvent.ChatMessage, twitch: TwitchSettings): Boolean {
         val points = twitch.channelPoints
-        return (message.isCheer && twitch.bitsEnabled && isBitsRequest(message.text)) ||
+        val ask = if (message.isCheer && twitch.bitsEnabled) paidAskOf(message.text, twitch.commands, message.textWithoutCheermotes) else null
+        return (ask != null && (ask.linkOnly || message.cheeredBits >= twitch.bitsMinimum)) ||
             (points.enabled && points.rewardId != null && message.rewardId == points.rewardId)
     }
 

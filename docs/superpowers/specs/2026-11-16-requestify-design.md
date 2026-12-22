@@ -160,7 +160,8 @@ already knows the stack from CastIRL.
 - Search text uses Spotify search and takes the best track match. A viewer who got the wrong song
   removes it themselves with `!wrongsong`.
 - *builder's call:* **Bits are link-only**, like donations. Paid requests cannot be refunded, so a
-  wrong search match costs the viewer money. Links eliminate that.
+  wrong search match costs the viewer money. Links eliminate that. *Changed in 0.4.1:* the request command and a song's
+  name count too, see [the 0.4.1 plan](../plans/2026-12-22-requestify-0.4.1.md).
 - Link parsing accepts `open.spotify.com/track/<id>` (with or without `intl-xx/` and query
   string) and `spotify:track:<id>`. Non-track links (album, playlist, episode) are rejected with a
   reason.

@@ -28,6 +28,7 @@
     <string name="add_no_results">Geen nummers gevonden</string>
     <string name="add_not_a_track">Alleen nummers kunnen worden toegevoegd, geen %1$s</string>
     <string name="add_not_a_track_generic">Alleen nummers kunnen worden toegevoegd</string>
+    <string name="add_other_link">Dat is geen Spotify-link. Plak er een, of zoek op naam.</string>
     <string name="add_spotify_unavailable">Spotify reageert niet. Probeer het zo opnieuw.</string>
     <string name="spotify_kind_album">albums</string>
     <string name="spotify_kind_playlist">afspeellijsten</string>
@@ -213,6 +214,7 @@
     <string name="rejected_dismiss">Weg</string>
     <string name="rejected_refunded">%1$s · punten terug</string>
     <string name="reject_not_a_track">Alleen nummers kunnen worden aangevraagd</string>
+    <string name="reject_other_link">Geen Spotify-link</string>
     <string name="reject_no_match">Geen nummer gevonden</string>
     <string name="reject_unplayable">Spotify kan dit bij jou niet afspelen</string>
     <string name="reject_spotify_unavailable">Spotify was niet bereikbaar</string>
@@ -324,7 +326,7 @@
     <string name="twitch_permission_subscribers">Abonnees</string>
     <string name="twitch_permission_vips">VIP’s</string>
     <string name="twitch_permission_moderators">Moderators</string>
-    <string name="twitch_bits_title">Cheer met Spotify-link</string>
+    <string name="twitch_bits_title">Cheer met Spotify-link of !%1$s</string>
     <string name="twitch_bits_hint">Minimum aantal bits</string>
     <string name="twitch_bits_not_affiliate">Bits zijn alleen beschikbaar voor Twitch Affiliates en Partners.</string>
     <string name="twitch_commands_title">Commando’s</string>
@@ -423,6 +425,7 @@
     <string name="chat_refunded">Je punten zijn teruggegeven.</string>
     <string name="chat_rejected_not_a_track">Alleen nummers kunnen worden aangevraagd, geen %1$s.</string>
     <string name="chat_rejected_not_a_track_generic">Alleen nummers kunnen worden aangevraagd.</string>
+    <string name="chat_rejected_other_link">Dat is geen Spotify-link. Gebruik een Spotify-link of de naam van het nummer.</string>
     <string name="chat_rejected_no_match">Dat nummer kon ik niet vinden.</string>
     <string name="chat_rejected_unplayable">Dat nummer kan hier niet worden afgespeeld.</string>
     <string name="chat_rejected_spotify_unavailable">Spotify is nu niet bereikbaar. Probeer het zo nog eens.</string>
@@ -521,7 +524,7 @@
     <string name="log_conn_messages_dropped">Berichten tegengehouden: %1$s</string>
     <string name="log_step_rejected">Geweigerd: %1$s</string>
     <string name="log_step_pending">Wacht op Spotify</string>
-    <string name="log_step_ignored">Genegeerd: geen Spotify-link</string>
+    <string name="log_step_ignored">Genegeerd: geen Spotify-link of verzoekcommando</string>
     <string name="log_step_handed_over">Aan Spotify gegeven</string>
     <string name="log_step_played">Gespeeld</string>
     <string name="log_step_removed_streamer">Door jou verwijderd</string>
@@ -620,7 +623,7 @@
     <string name="connection_donolink_key_expiring_hours">DonoLink-sleutel verloopt binnen 24 uur</string>
     <string name="donations_title">Donaties</string>
     <string name="donations_none">Geen</string>
-    <string name="donations_intro">Een donatie met een Spotify-link in het bericht wordt een betaald verzoek. Je gebruikt één donatieplatform.</string>
+    <string name="donations_intro">Een donatie met een Spotify-link in het bericht, of met !%1$s en de naam van een nummer, wordt een betaald verzoek. Je gebruikt één donatieplatform.</string>
     <string name="donations_donolink_help">Maak in je DonoLink-dashboard een API-sleutel met het recht activity:read en plak die hier.</string>
     <string name="donations_streamelements_help">Kopieer je JWT-token uit het StreamElements-dashboard (je kanaal, Geheimen tonen) en plak die hier.</string>
     <string name="donations_open_dashboard">Open het dashboard</string>

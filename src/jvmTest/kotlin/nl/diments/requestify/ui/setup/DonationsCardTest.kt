@@ -90,6 +90,12 @@ class DonationsCardTest {
     )
 
     @Test
+    fun saysHowToAskForASong() = runComposeUiTest {
+        setContent { RequestifyTheme(BrandSeed, dark = true) { DonationsCard(vm(expiry = null)) } }
+        onNodeWithText("or !sr and the name of a song, becomes a paid request", substring = true).assertIsDisplayed()
+    }
+
+    @Test
     fun showsOwnerAndExpiry() = runComposeUiTest {
         val vm = vm(expiry = now + 30 * day)
         vm.choose(DonationSourceKind.DonoLink)

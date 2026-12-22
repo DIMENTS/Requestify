@@ -47,9 +47,8 @@ val RejectedEntry.canAddAnyway: Boolean
     get() = request != null || when (reason) {
         is RejectReason.NotATrack, RejectReason.NoMatch, RejectReason.Unplayable, RejectReason.ShortLinkUnresolved -> false
         else -> when (classifySpotifyInput(input)) {
-            is SpotifyInput.TrackId, is SpotifyInput.ShortLink -> true
-            is SpotifyInput.SearchText -> payment == null // paid requests are links only
-            is SpotifyInput.ArtistId, is SpotifyInput.NotATrack, SpotifyInput.Empty -> false
+            is SpotifyInput.TrackId, is SpotifyInput.ShortLink, is SpotifyInput.SearchText -> true
+            is SpotifyInput.ArtistId, is SpotifyInput.NotATrack, SpotifyInput.OtherLink, SpotifyInput.Empty -> false
         }
     }
 
