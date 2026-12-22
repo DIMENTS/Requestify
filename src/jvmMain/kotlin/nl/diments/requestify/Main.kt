@@ -241,7 +241,7 @@ fun main(args: Array<String>) {
             val exe = launcherExe ?: return@collect
             val hidden = !shell.visible
             if (!UpdateLauncher().launch(pending, graph.updateStore, exe, hidden)) {
-                graph.updates.installRequestFailed() // "Nu bijwerken" may be asked again
+                graph.updates.installRequestFailed() // fetched again, or said on the card; "Nu bijwerken" may be asked again
                 return@collect
             }
             // Not marked as quitting: a start during this update's shutdown steps aside; the helper starts Requestify again.

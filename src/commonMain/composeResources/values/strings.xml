@@ -587,6 +587,7 @@
     <string name="about_update_now">Update now</string>
     <string name="about_update_when_offline">You can update while you're offline and requests are closed</string>
     <string name="about_whats_new">What's new</string>
+    <string name="about_install_not_started">The update couldn't start. Try again, or download it yourself under What's new.</string>
     <string name="about_install_failed">Update failed</string>
     <string name="about_download_yourself">Download it yourself</string>
     <string name="about_licence">Licence</string>

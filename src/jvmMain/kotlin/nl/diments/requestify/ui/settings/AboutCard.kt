@@ -32,6 +32,7 @@ import nl.diments.requestify.resources.about_checking
 import nl.diments.requestify.resources.about_credits
 import nl.diments.requestify.resources.about_download_yourself
 import nl.diments.requestify.resources.about_install_failed
+import nl.diments.requestify.resources.about_install_not_started
 import nl.diments.requestify.resources.about_licence
 import nl.diments.requestify.resources.about_open_wizard
 import nl.diments.requestify.resources.about_ready
@@ -79,6 +80,7 @@ class AboutViewModel(
     val state: StateFlow<UpdateState> get() = updates.state
     val canInstallNow: StateFlow<Boolean> get() = updates.canInstallNow
     val checkFailedNote: StateFlow<Boolean> get() = updates.checkFailedNote
+    val installNotStarted: StateFlow<Boolean> get() = updates.installNotStarted
     val hasWizard: Boolean get() = openWizard != null
 
     val actions = AboutActions(
@@ -104,7 +106,8 @@ internal fun AboutSection(vm: AboutViewModel) {
     val state by vm.state.collectAsState()
     val canInstallNow by vm.canInstallNow.collectAsState()
     val checkFailedNote by vm.checkFailedNote.collectAsState()
-    AboutCard(vm.version, state, canInstallNow, vm.hasWizard, vm.actions, checkFailedNote)
+    val installNotStarted by vm.installNotStarted.collectAsState()
+    AboutCard(vm.version, state, canInstallNow, vm.hasWizard, vm.actions, checkFailedNote, installNotStarted)
 }
 
 /**
@@ -120,6 +123,7 @@ fun AboutCard(
     hasWizard: Boolean,
     actions: AboutActions,
     checkFailedNote: Boolean = false,
+    installNotStarted: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(shape = MaterialTheme.shapes.extraLarge, color = scheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
@@ -150,6 +154,9 @@ fun AboutCard(
                     }
                     if (!canInstallNow && !state.restartPending) {
                         Text(stringResource(Res.string.about_update_when_offline), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                    }
+                    if (installNotStarted) {
+                        Text(stringResource(Res.string.about_install_not_started), style = MaterialTheme.typography.bodySmall, color = scheme.error)
                     }
                 }
                 is UpdateState.InstallFailed -> Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s), verticalAlignment = Alignment.CenterVertically) {

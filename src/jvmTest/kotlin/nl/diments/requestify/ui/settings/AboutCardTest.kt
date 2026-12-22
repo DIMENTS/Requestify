@@ -130,6 +130,17 @@ class AboutCardTest {
     }
 
     @Test
+    fun anInstallThatCouldNotStartIsSaid() = runDesktopComposeUiTest(width = 900, height = 900) {
+        setContent {
+            RequestifyTheme(BrandSeed, dark = true) {
+                AboutCard("0.3.0", UpdateState.Ready(AppVersion(0, 3, 1), "notes", page), canInstallNow = true, hasWizard = false, actions = AboutActions(), installNotStarted = true)
+            }
+        }
+        onNodeWithText("Update now").assertIsEnabled()
+        onNodeWithText("The update couldn't start. Try again, or download it yourself under What's new.").assertIsDisplayed()
+    }
+
+    @Test
     fun theRunningReleasePageIsItsTag() {
         assertEquals("https://github.com/DIMENTS/Requestify/releases/tag/v0.3.0", runningReleasePage("0.3.0"))
         assertEquals("https://github.com/DIMENTS/Requestify/releases", runningReleasePage("dev"))

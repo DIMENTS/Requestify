@@ -276,6 +276,85 @@ class UpdateServiceTest {
     }
 
     @Test
+    fun aVanishedInstallerIsFetchedAgain() = runTest {
+        store.savePending(pendingOf(release("0.2.1")))
+        answer = ReleaseCheck.Found(release("0.2.1"))
+        val service = service()
+        val requests = mutableListOf<PendingUpdate>()
+        backgroundScope.launch { service.installRequests.collect { requests += it } }
+        runCurrent()
+        service.installNow()
+        runCurrent()
+        store.clearPending() // the launcher found the MSI gone (a virus scanner took it) or changed
+        service.installRequestFailed()
+        runCurrent()
+        assertEquals(1, downloads, "not a button that does nothing until the next automatic check")
+        assertIs<UpdateState.Ready>(service.state.value)
+        assertEquals(false, service.installNotStarted.value)
+
+        service.installNow()
+        runCurrent()
+        assertEquals(2, requests.size, "and then it installs")
+    }
+
+    @Test
+    fun anUpdateNoLongerOnDiskIsFetchedOnTheFirstClick() = runTest {
+        store.savePending(pendingOf(release("0.2.1")))
+        answer = ReleaseCheck.Found(release("0.2.1"))
+        val service = service()
+        store.clearPending() // the start wanted to install it and found the MSI gone
+        service.installNow()
+        runCurrent()
+        assertEquals(1, downloads)
+        assertIs<UpdateState.Ready>(service.state.value)
+    }
+
+    @Test
+    fun aHelperThatCannotStartIsSaid() = runTest {
+        store.savePending(pendingOf(release("0.2.1")))
+        val service = service()
+        service.installNow()
+        service.installRequestFailed() // PowerShell is blocked on this PC, say
+        runCurrent()
+        assertEquals(true, service.installNotStarted.value, "a click never does nothing")
+        assertIs<UpdateState.Ready>(service.state.value, "it can be tried again")
+        assertEquals(1, store.pending()?.attempts, "the attempt stays counted: after two, a start offers the download by hand")
+        assertEquals(0, checks)
+
+        service.installNow()
+        assertEquals(false, service.installNotStarted.value, "a new try clears it")
+    }
+
+    @Test
+    fun anUpdateWhoseInstallerIsGoneDoesNotStayReady() = runTest {
+        store.savePending(pendingOf(release("0.2.1")))
+        val service = service()
+        store.clearPending() // a newer download replaced it, and then failed itself
+        answer = ReleaseCheck.Found(release("0.2.2"))
+        downloadFails = "the file is held by another program"
+        service.checkNow()
+        runCurrent()
+        assertEquals(UpdateState.CheckFailed(manual = true), service.state.value, "nothing waits: no \"Nu bijwerken\"")
+    }
+
+    @Test
+    fun anUpdateWhoseInstallerIsGoneIsFetchedAfterTheStream() = runTest {
+        store.savePending(pendingOf(release("0.2.1")))
+        val service = service()
+        store.clearPending() // the start wanted to install it and found the MSI gone
+        answer = ReleaseCheck.Found(release("0.2.1"))
+        gate.value = gate.value.copy(live = true)
+        service.start()
+        advanceTimeBy(120_001)
+        assertEquals(UpdateState.WaitingForOffline(AppVersion(0, 2, 1)), service.state.value)
+
+        gate.value = gate.value.copy(live = false)
+        runCurrent()
+        assertEquals(1, downloads, "not only at the next automatic check")
+        assertIs<UpdateState.Ready>(service.state.value)
+    }
+
+    @Test
     fun aNewerVersionInstalledByHandShowsNoCard() = runTest {
         store.savePending(pendingOf(release("0.2.1"), attempts = 1, from = "0.2.0"))
         val service = service(running = AppVersion(0, 2, 2))

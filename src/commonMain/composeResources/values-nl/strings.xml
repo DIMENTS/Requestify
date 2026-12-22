@@ -587,6 +587,7 @@
     <string name="about_update_now">Nu bijwerken</string>
     <string name="about_update_when_offline">Bijwerken kan als je offline bent en de verzoeken dicht zijn</string>
     <string name="about_whats_new">Wat is er nieuw</string>
+    <string name="about_install_not_started">De update kon niet starten. Probeer het nog eens, of download hem zelf via Wat is er nieuw.</string>
     <string name="about_install_failed">Bijwerken mislukt</string>
     <string name="about_download_yourself">Download hem zelf</string>
     <string name="about_licence">Licentie</string>
