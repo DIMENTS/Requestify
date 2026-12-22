@@ -654,6 +654,33 @@ class PlaybackControllerTest {
         assertEquals(2, player.callsTo("skipNext").size)
     }
 
+    /** The last poll decides then, but not for longer than its song lasts: after that another one plays. */
+    @Test
+    fun skipIfPlayingWithoutAnAnswerSkipsOnlyUntilTheEndOfTheSong() = runTest {
+        val player = fakePlayer()
+        val controller = startAt60s(player) // of its 200 s
+        player.currentlyPlayingResult = SpotifyResult.RateLimited(4 * 3_600_000, quota = true)
+        advance(139_999)
+        assertTrue(controller.skipIfPlaying(trackA.id))
+        advance(4_000)
+        assertFalse(controller.skipIfPlaying(trackA.id))
+        advance(3_600_000)
+        assertFalse(controller.skipIfPlaying(trackA.id), "the card still shows it an hour later")
+        assertEquals(1, player.callsTo("skipNext").size)
+    }
+
+    @Test
+    fun skipIfPlayingWithoutAnAnswerSkipsAPausedSong() = runTest {
+        val player = fakePlayer()
+        player.plays(trackA, progressMs = 60_000, isPlaying = false)
+        val controller = controller(player)
+        controller.start()
+        runCurrent()
+        player.currentlyPlayingResult = SpotifyResult.Failed("timeout")
+        advance(3_600_000)
+        assertTrue(controller.skipIfPlaying(trackA.id), "paused, it does not end")
+    }
+
     @Test
     fun aSecondSkipBeforeAPollSkipsTheRequestThatStartedAndStartsTheNext() = runTest {
         val player = fakePlayer()

@@ -222,6 +222,19 @@ class TwitchChatModTest {
         assertEquals(1, h.rig.player.callsTo("skipNext").size)
     }
 
+    /** Spotify gives no answer, but Alpha must be over: what plays now is another song, which somebody may have paid for. */
+    @Test
+    fun aBlacklistOfASongThatJustEndedNeverSkipsTheNextOne() = runTest {
+        val h = harness(playing = true)
+        h.rig.player.currentlyPlayingResult = SpotifyResult.RateLimited(4 * 3_600_000, quota = true)
+        testScheduler.advanceTimeBy(230_000) // it had 190 s to go
+        h.mod("b1", "!blacklist")
+        awaitUntil("blocked") { h.sends.size == 1 }
+        assertEquals("Blocked: Alpha – Artist Alpha", h.sends.single().message)
+        assertEquals(idA, h.rig.blacklist.blacklist.value.tracks.single().track.id)
+        assertTrue(h.rig.player.callsTo("skipNext").isEmpty())
+    }
+
     @Test
     fun aSkipWhenTheMusicJustStoppedSaysNothingPlays() = runTest {
         val h = harness(playing = true)

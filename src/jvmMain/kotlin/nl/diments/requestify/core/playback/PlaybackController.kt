@@ -84,6 +84,9 @@ data class NowPlaying(
         return (progressMs + sinceSampleMs).coerceIn(0, track.durationMs.coerceAtLeast(0))
     }
 
+    /** True when it must have ended by [nowEpochMs], unless somebody paused it or went back in it since. */
+    fun isOver(nowEpochMs: Long): Boolean = isPlaying && positionAt(nowEpochMs) >= track.durationMs
+
     /**
      * True when it must have ended [SONG_GRACE_MS] or longer before [nowEpochMs], and nothing was heard from Spotify since:
      * something else plays by then.
@@ -654,8 +657,9 @@ class PlaybackController(
 
     /**
      * [skip], but only while [trackId] is still the track playing: a block that took a moment never skips the song after
-     * it. The last poll can be a while ago, so Spotify is asked (when it does not answer, that poll decides); right after
-     * a skip it can still report the song from before it, so that one is not skipped again. True when Spotify skipped it.
+     * it. The last poll can be a while ago, so Spotify is asked (when it does not answer, that poll decides, until the song
+     * must be over); right after a skip it can still report the song from before it, so that one is not skipped again. True
+     * when Spotify skipped it.
      *
      * [byVotes] it takes more, as votes never cut off another song, which somebody may have paid for: without Spotify's
      * own answer nothing is skipped, nor when the song ends in a moment anyway. A paused song is left alone as well: a
@@ -672,7 +676,7 @@ class PlaybackController(
                 return@withLock false
             }
             if (byVotes && (plays.durationMs ?: 0) - plays.progressMs < VOTED_SKIP_MIN_LEFT_MS) return@withLock false
-        } else if (byVotes) {
+        } else if (byVotes || _nowPlaying.value?.isOver(clock()) == true) {
             return@withLock false
         }
         skipLocked(trackId)
