@@ -229,11 +229,15 @@ class TwitchChat(
         else -> null
     }
 
-    /** Removes the asker's newest queued request (never one handed over: the controller offers only queued ones). */
+    /**
+     * Removes the asker's newest queued request (never one handed over: the controller offers only queued ones). One that
+     * played already is there because the streamer plays it again, so that is not theirs to take out.
+     */
     private suspend fun wrongSong(message: EventSubEvent.ChatMessage) {
         val removed = controller.removeMatching(RemoveReason.WrongSong) { queue ->
+            val played = controller.snapshot().history.mapTo(HashSet()) { it.request.origin }
             val newest = queue.withIndex()
-                .filter { it.value.requester.twitchUserId == message.chatterId }
+                .filter { it.value.requester.twitchUserId == message.chatterId && it.value.origin !in played }
                 .maxWithOrNull(compareBy({ it.value.createdAtEpochMs }, { it.index }))
             listOfNotNull(newest?.value)
         }

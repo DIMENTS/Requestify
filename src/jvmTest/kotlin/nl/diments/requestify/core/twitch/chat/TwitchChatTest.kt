@@ -36,11 +36,14 @@ import nl.diments.requestify.core.intake.RejectedEntry
 import nl.diments.requestify.core.intake.RejectedStore
 import nl.diments.requestify.core.intake.RequestIntake
 import nl.diments.requestify.core.model.RejectReason
+import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.RequestSource
+import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.playback.FakeSpotifyPlayer
 import nl.diments.requestify.core.playback.PlaybackController
 import nl.diments.requestify.core.queue.PersistedPlayback
+import nl.diments.requestify.core.queue.PlayedEntry
 import nl.diments.requestify.core.queue.QueueStore
 import nl.diments.requestify.core.settings.ChannelPointsSettings
 import nl.diments.requestify.core.settings.ChatPermission
@@ -628,5 +631,27 @@ class TwitchChatTest {
         awaitUntil("none") { h.twitch.sends.size == 5 }
         assertEquals(listOf("Alpha", "Charlie"), h.queued.map { it.track.name })
         assertFalse("Alpha" in h.twitch.sends.last().message || "Charlie" in h.twitch.sends.last().message)
+    }
+
+    /** The streamer plays an earlier song again, which keeps its viewer as the requester: that is not what they ask to undo. */
+    @Test
+    fun wrongSongLeavesASongThatTheStreamerPlaysAgain() = runTest {
+        val alpha = Request("old", track(idA, "Alpha"), Requester("Name u1", "login_u1", "u1"), RequestSource.CHAT, null, 0)
+        QueueStore(JsonFileStore(dir.resolve("queue.json"), PersistedPlayback.serializer()) { PersistedPlayback() })
+            .save(PersistedPlayback(history = listOf(PlayedEntry(alpha, 0))))
+        val h = harness()
+        h.message("r1", "!sr ${link(idB)}", viewer = "u1")
+        awaitUntil("added") { h.twitch.sends.size == 1 }
+        advanceTimeBy(1_000)
+        h.intake.playAgain(alpha)
+        awaitUntil("both wait") { h.queued.map { it.track.name } == listOf("Alpha", "Bravo") }
+
+        h.message("w1", "!wrongsong", viewer = "u1")
+        awaitUntil("removed") { h.twitch.sends.size == 2 }
+        assertEquals("Removed: Bravo – Artist Bravo", h.twitch.sends.last().message)
+        h.message("w2", "!wrongsong", viewer = "u1")
+        awaitUntil("nothing of their own left") { h.twitch.sends.size == 3 }
+        assertEquals("You have no song in the queue.", h.twitch.sends.last().message)
+        assertEquals(listOf("Alpha"), h.queued.map { it.track.name })
     }
 }
