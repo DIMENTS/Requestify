@@ -147,7 +147,7 @@ class TwitchCardTest {
         onNode(hasText("Log out") and hasClickAction()).assertIsDisplayed()
         onNodeWithText("!sr in chat").assertIsDisplayed()
         onNodeWithText("Everyone").assertIsDisplayed()
-        onNodeWithText("Cheer with a Spotify link").assertIsDisplayed()
+        onNodeWithText("Cheer with a Spotify link or !sr").assertIsDisplayed()
         onNodeWithText("Log in with Twitch").assertDoesNotExist()
     }
 
@@ -161,7 +161,7 @@ class TwitchCardTest {
     fun bitsNeedAnAffiliateOrPartner() = runDesktopComposeUiTest(width = 900, height = 900) {
         show(parts(loggedIn = true, account = affiliate.copy(broadcasterType = "")))
         onNodeWithText("Bits are only available to Twitch Affiliates and Partners.").assertIsDisplayed()
-        onNode(hasContentDescription("Increase Cheer with a Spotify link")).assertIsNotEnabled()
+        onNode(hasContentDescription("Increase Cheer with a Spotify link or !sr")).assertIsNotEnabled()
         onNodeWithText("Affiliate").assertDoesNotExist()
     }
 
@@ -170,14 +170,14 @@ class TwitchCardTest {
         val p = parts(loggedIn = true, account = affiliate)
         show(p)
         onNodeWithText("100").assertIsDisplayed()
-        onNode(hasContentDescription("Increase Cheer with a Spotify link")).assertIsEnabled().performClick()
+        onNode(hasContentDescription("Increase Cheer with a Spotify link or !sr")).assertIsEnabled().performClick()
         waitForIdle()
         assertEquals(150, p.settings.settings.value.twitch.bitsMinimum)
-        onNode(hasContentDescription("Decrease Cheer with a Spotify link")).performClick()
+        onNode(hasContentDescription("Decrease Cheer with a Spotify link or !sr")).performClick()
         waitForIdle()
-        onNode(hasContentDescription("Decrease Cheer with a Spotify link")).performClick() // 100, 50, then 1
+        onNode(hasContentDescription("Decrease Cheer with a Spotify link or !sr")).performClick() // 100, 50, then 1
         waitForIdle()
-        onNode(hasContentDescription("Decrease Cheer with a Spotify link")).performClick()
+        onNode(hasContentDescription("Decrease Cheer with a Spotify link or !sr")).performClick()
         waitForIdle()
         assertEquals(1, p.settings.settings.value.twitch.bitsMinimum)
     }

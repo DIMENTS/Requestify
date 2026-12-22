@@ -132,7 +132,7 @@ internal object EventSubParser {
         val message: ChatTextDto,
         val badges: List<BadgeDto>? = null,
         @SerialName("source_broadcaster_user_id") val sourceBroadcasterUserId: String? = null,
-        val cheer: JsonObject? = null,
+        val cheer: ChatCheerDto? = null,
         @SerialName("channel_points_custom_reward_id") val rewardId: String? = null,
     ) {
         fun toEvent() = EventSubEvent.ChatMessage(
@@ -145,9 +145,13 @@ internal object EventSubParser {
             sourceBroadcasterId = sourceBroadcasterUserId,
             isCheer = cheer != null,
             textWithoutCheermotes = if (cheer != null) message.withoutCheermotes() else message.text.orEmpty(),
+            cheeredBits = cheer?.bits ?: 0,
             rewardId = rewardId,
         )
     }
+
+    @Serializable
+    private class ChatCheerDto(val bits: Int = 0)
 
     @Serializable
     private class ChatTextDto(val text: String? = null, val fragments: List<FragmentDto>? = null) {

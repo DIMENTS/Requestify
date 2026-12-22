@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import nl.diments.requestify.core.blacklist.Blacklist
 import nl.diments.requestify.core.blacklist.BlacklistStore
 import nl.diments.requestify.core.intake.RequestIntake
+import nl.diments.requestify.core.model.RejectReason.NotATrack.Companion.OTHER_LINK
 import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.spotify.ArtistRef
 import nl.diments.requestify.core.spotify.ShortLinkTarget
@@ -155,6 +156,7 @@ class BlacklistViewModel(
             SpotifyInput.Empty -> add.value = AddState()
             is SpotifyInput.NotATrack -> wrongLink(text, input.kind)
             is SpotifyInput.ArtistId -> wrongLink(text, "artist")
+            SpotifyInput.OtherLink -> wrongLink(text, OTHER_LINK)
             is SpotifyInput.TrackId -> lookUp(text, BlacklistMessage.SpotifyUnavailable) {
                 catalog.track(input.id).found()?.map(BlockCandidate::Song)
             }
@@ -173,6 +175,7 @@ class BlacklistViewModel(
             SpotifyInput.Empty -> add.value = AddState()
             is SpotifyInput.NotATrack -> wrongLink(text, input.kind)
             is SpotifyInput.TrackId -> wrongLink(text, "track")
+            SpotifyInput.OtherLink -> wrongLink(text, OTHER_LINK)
             is SpotifyInput.ArtistId -> lookUp(text, BlacklistMessage.SpotifyUnavailable) {
                 catalog.artist(input.id).found()?.map(BlockCandidate::Artist)
             }

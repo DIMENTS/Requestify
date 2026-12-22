@@ -28,6 +28,7 @@
     <string name="add_no_results">No tracks found</string>
     <string name="add_not_a_track">Only tracks can be added, not %1$s</string>
     <string name="add_not_a_track_generic">Only tracks can be added</string>
+    <string name="add_other_link">That’s not a Spotify link. Paste one, or search by name.</string>
     <string name="add_spotify_unavailable">Couldn’t reach Spotify. Try again in a moment.</string>
     <string name="spotify_kind_album">albums</string>
     <string name="spotify_kind_playlist">playlists</string>
@@ -213,6 +214,7 @@
     <string name="rejected_dismiss">Dismiss</string>
     <string name="rejected_refunded">%1$s · points refunded</string>
     <string name="reject_not_a_track">Only tracks can be requested</string>
+    <string name="reject_other_link">Not a Spotify link</string>
     <string name="reject_no_match">No track found</string>
     <string name="reject_unplayable">Spotify can’t play this for you</string>
     <string name="reject_spotify_unavailable">Spotify couldn’t be reached</string>
@@ -324,7 +326,7 @@
     <string name="twitch_permission_subscribers">Subscribers</string>
     <string name="twitch_permission_vips">VIPs</string>
     <string name="twitch_permission_moderators">Moderators</string>
-    <string name="twitch_bits_title">Cheer with a Spotify link</string>
+    <string name="twitch_bits_title">Cheer with a Spotify link or !%1$s</string>
     <string name="twitch_bits_hint">Minimum bits</string>
     <string name="twitch_bits_not_affiliate">Bits are only available to Twitch Affiliates and Partners.</string>
     <string name="twitch_commands_title">Commands</string>
@@ -423,6 +425,7 @@
     <string name="chat_refunded">Your points were refunded.</string>
     <string name="chat_rejected_not_a_track">Only tracks can be requested, not %1$s.</string>
     <string name="chat_rejected_not_a_track_generic">Only tracks can be requested.</string>
+    <string name="chat_rejected_other_link">That’s not a Spotify link. Use a Spotify link or the name of the song.</string>
     <string name="chat_rejected_no_match">I couldn’t find that song.</string>
     <string name="chat_rejected_unplayable">That song can’t be played here.</string>
     <string name="chat_rejected_spotify_unavailable">Spotify can’t be reached right now. Try again in a moment.</string>
@@ -521,7 +524,7 @@
     <string name="log_conn_messages_dropped">Messages held back: %1$s</string>
     <string name="log_step_rejected">Rejected: %1$s</string>
     <string name="log_step_pending">Waiting for Spotify</string>
-    <string name="log_step_ignored">Ignored: no Spotify link</string>
+    <string name="log_step_ignored">Ignored: no Spotify link or request command</string>
     <string name="log_step_handed_over">Handed to Spotify</string>
     <string name="log_step_played">Played</string>
     <string name="log_step_removed_streamer">Removed by you</string>
@@ -620,7 +623,7 @@
     <string name="connection_donolink_key_expiring_hours">DonoLink key expires within 24 hours</string>
     <string name="donations_title">Donations</string>
     <string name="donations_none">None</string>
-    <string name="donations_intro">A donation with a Spotify link in its message becomes a paid request. You use one donation platform.</string>
+    <string name="donations_intro">A donation with a Spotify link in its message, or !%1$s and the name of a song, becomes a paid request. You use one donation platform.</string>
     <string name="donations_donolink_help">Create an API key with the right activity:read in your DonoLink dashboard, and paste it here.</string>
     <string name="donations_streamelements_help">Copy your JWT token from the StreamElements dashboard (your channel, Show secrets), and paste it here.</string>
     <string name="donations_open_dashboard">Open the dashboard</string>

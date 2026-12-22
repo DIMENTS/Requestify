@@ -8,17 +8,17 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import nl.diments.requestify.core.model.IgnoredReason
 import nl.diments.requestify.core.intake.IncomingRequest
 import nl.diments.requestify.core.intake.IntakeOutcome
+import nl.diments.requestify.core.intake.PaidAsk
 import nl.diments.requestify.core.intake.RequestIntake
+import nl.diments.requestify.core.intake.paidAskOf
+import nl.diments.requestify.core.model.IgnoredReason
 import nl.diments.requestify.core.model.Payment
 import nl.diments.requestify.core.model.RejectReason
 import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.settings.SettingsStore
-import nl.diments.requestify.core.spotify.SpotifyInput
-import nl.diments.requestify.core.spotify.classifySpotifyInput
 import nl.diments.requestify.core.twitch.chat.ChatReplies
 import nl.diments.requestify.core.twitch.chat.ChatReplySender
 import nl.diments.requestify.resources.Res
@@ -26,9 +26,10 @@ import nl.diments.requestify.resources.donation_anonymous
 import org.jetbrains.compose.resources.getString
 
 /**
- * Turns a [Donation] from either platform into a paid, link-only request, the same way for both:
+ * Turns a [Donation] from either platform into a paid request, for its Spotify link or for the name behind the request
+ * command ([paidAskOf]), the same way for both:
  * - one already here ([RequestIntake.isKnown]: a catch-up seeing it again) changes nothing;
- * - no Spotify link: not a request, ignored (the intake reports it for the Log), nothing said;
+ * - neither of those: not a request, ignored (the intake reports it for the Log), nothing said;
  * - a currency the minimum cannot be compared with, or an amount below the minimum: listed in Rejected with its track,
  *   so the streamer can still "Add anyway" (paid, never lost);
  * - otherwise queued with paid priority.
@@ -83,11 +84,11 @@ class DonationHandler(
     /**
      * For a source that hears of a donation once and handles them one at a time: what [d] is gets decided now, by the
      * settings of this moment, and it is kept before this returns: a request in pending.json, one that is refused in the
-     * Rejected list. One that is here already or has no link is not kept. The source calls [decide] when it is the turn
+     * Rejected list. One that is here already or asks for no song is not kept. The source calls [decide] when it is the turn
      * of [d], or [keepForLater] when it stops first. Waits for nothing, not even the queue.
      */
     fun arrive(d: Donation) {
-        if (!hasLink(d) || intake.isKnownNow(d.id)) return
+        if (askOf(d) == null || intake.isKnownNow(d.id)) return
         val incoming = incomingOf(d, anonymousName)
         val refusal = refusalOf(d)
         if (refusal == null) intake.keepUntilSubmitted(incoming)
@@ -110,7 +111,7 @@ class DonationHandler(
         if (kept == null) {
             if (intake.isKnown(d.id)) return null
             val incoming = incomingOf(d)
-            if (!hasLink(d)) return intake.submit(incoming)
+            if (askOf(d) == null) return intake.submit(incoming)
             val refusal = refusalOf(d)
             return replied(incoming, if (refusal != null) intake.rejectBeforeRules(incoming, refusal) else intake.submit(incoming))
         }
@@ -142,17 +143,14 @@ class DonationHandler(
             val refusal = if (kept == null) refusalOf(d) else null
             when {
                 kept?.refused != null -> intake.recordRefused(incoming, kept.refused)
-                !hasLink(d) -> intake.submit(incoming)
+                askOf(d) == null -> intake.submit(incoming)
                 refusal != null -> intake.listRefused(incoming, refusal)
                 else -> intake.keepForLater(incoming)
             }
         }
     }
 
-    private fun hasLink(d: Donation): Boolean {
-        val input = classifySpotifyInput(d.message)
-        return input !is SpotifyInput.SearchText && input !is SpotifyInput.Empty
-    }
+    private fun askOf(d: Donation): PaidAsk? = paidAskOf(d.message, settings.settings.value.twitch.commands)
 
     /** Why [d] does not get to the rules; null when it does. */
     private fun refusalOf(d: Donation): RejectReason? {
@@ -172,16 +170,19 @@ class DonationHandler(
 
     private suspend fun incomingOf(d: Donation) = incomingOf(d, getString(Res.string.donation_anonymous))
 
-    private fun incomingOf(d: Donation, anonymous: String) = IncomingRequest(
-        id = d.id,
-        input = d.message,
-        linkOnly = true,
-        requester = Requester(cleanName(d.donorName) ?: anonymous),
-        source = d.source,
-        payment = Payment.Money(d.amountCents, d.currency.uppercase()),
-        receivedAtEpochMs = clock(),
-        occurredAtEpochMs = d.occurredAtEpochMs,
-    )
+    private fun incomingOf(d: Donation, anonymous: String): IncomingRequest {
+        val ask = askOf(d)
+        return IncomingRequest(
+            id = d.id,
+            input = ask?.input ?: d.message,
+            linkOnly = ask?.linkOnly ?: true,
+            requester = Requester(cleanName(d.donorName) ?: anonymous),
+            source = d.source,
+            payment = Payment.Money(d.amountCents, d.currency.uppercase()),
+            receivedAtEpochMs = clock(),
+            occurredAtEpochMs = d.occurredAtEpochMs,
+        )
+    }
 
     /** The minimum in cents and its currency: DonoLink is euros, StreamElements the channel's currency. */
     private fun minimumFor(source: RequestSource, currency: String): Pair<Long, String> {

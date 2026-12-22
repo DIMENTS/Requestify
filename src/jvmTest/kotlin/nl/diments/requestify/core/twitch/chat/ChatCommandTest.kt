@@ -22,6 +22,22 @@ class ChatCommandTest {
         assertNull(parseChatCommand("!sr x", names.copy(request = "play")))
     }
 
+    @Test
+    fun findsWhatFollowsTheRequestCommandAnywhereInAMessage() {
+        assertEquals("never gonna", textBehindRequest("!sr never gonna", names))
+        assertEquals("never gonna", textBehindRequest("love the stream! !SR   never gonna ", names))
+        assertEquals("never gonna", textBehindRequest("hi\n!sr\nnever gonna\nthank you!", names), "one line: the rest is a message")
+        assertEquals("never gonna", textBehindRequest("!sr never gonna \uDB40\uDC00", names))
+        assertEquals("x", textBehindRequest("please !play x", names.copy(request = "play")))
+        assertNull(textBehindRequest("!sr", names))
+        assertNull(textBehindRequest("!sr \uDB40\uDC00", names))
+        assertNull(textBehindRequest("!srnever gonna", names))
+        assertNull(textBehindRequest("what!sr never gonna", names))
+        assertNull(textBehindRequest("sr never gonna", names))
+        assertNull(textBehindRequest("!sr x", names.copy(request = "play")))
+        assertNull(textBehindRequest("! x", names.copy(request = " ")))
+    }
+
     /** Whoever called their !skip "voteskip" before there was a !voteskip keeps it. */
     @Test
     fun voteSkipNeverTakesANameTheStreamerGaveToAnotherCommand() {

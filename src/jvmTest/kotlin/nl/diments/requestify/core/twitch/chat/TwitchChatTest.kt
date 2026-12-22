@@ -100,13 +100,15 @@ class TwitchChatTest {
             badges: Set<String> = emptySet(),
             source: String? = null,
             cheermote: String? = null,
+            bits: Int = 100,
             reward: String? = null,
         ) {
             val withoutCheermotes = cheermote?.let { text.replace(it, "") } ?: text
             events.tryEmit(
                 EventSubEvent.ChatMessage(
                     id, viewer, "login_$viewer", "Name $viewer", text, badges, source,
-                    isCheer = cheermote != null, textWithoutCheermotes = withoutCheermotes, rewardId = reward,
+                    isCheer = cheermote != null, textWithoutCheermotes = withoutCheermotes, cheeredBits = if (cheermote != null) bits else 0,
+                    rewardId = reward,
                 ),
             )
         }
@@ -439,14 +441,47 @@ class TwitchChatTest {
         assertEquals(RequestSource.CHAT, h.queued.single().source)
     }
 
-    /** Bits are link-only, so chat takes it: with the name alone. */
     @Test
-    fun aCheerWithASongNameSearchesWithoutTheCheermote() = runTest {
+    fun aCheerWithASongNameIsLeftToBits() = runTest {
         val h = harness()
         h.message("m1", "!sr mr brightside Cheer100", cheermote = "Cheer100")
+        h.message("probe", "!song", viewer = "u2")
 
+        awaitUntil("probe reply") { h.twitch.sends.isNotEmpty() }
+        settle()
+        assertEquals(listOf("probe"), h.twitch.sends.map { it.replyTo })
+        assertTrue(h.catalog.calls.isEmpty())
+    }
+
+    /** Too little for a paid request, or Bits are off: then it is a `!sr` like any other, for the name alone. */
+    @Test
+    fun aSmallCheerWithASongNameSearchesWithoutTheCheermote() = runTest {
+        val h = harness()
+        h.message("m1", "!sr mr brightside Cheer10", cheermote = "Cheer10", bits = 10)
         awaitUntil("reply") { h.twitch.sends.isNotEmpty() }
         assertEquals(listOf("search:mr brightside:5"), h.catalog.calls)
+
+        h.settings.setForTest { it.copy(twitch = it.twitch.copy(bitsEnabled = false)) }
+        h.message("m2", "!sr dreams Cheer100", viewer = "u2", cheermote = "Cheer100")
+        awaitUntil("second reply") { h.twitch.sends.size == 2 }
+        assertEquals("search:dreams:5", h.catalog.calls.last())
+    }
+
+    @Test
+    fun aCheerWithTheCommandAloneHearsHowItWorks() = runTest {
+        val h = harness()
+        h.message("m1", "!sr Cheer100", cheermote = "Cheer100")
+        awaitUntil("reply") { h.twitch.sends.isNotEmpty() }
+        assertEquals("Type !sr followed by a song name or a Spotify link.", h.twitch.sends.single().message)
+    }
+
+    @Test
+    fun aVideoIsNotSearchedForAndTheViewerHearsWhy() = runTest {
+        val h = harness()
+        h.message("m1", "!sr https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        awaitUntil("reply") { h.twitch.sends.isNotEmpty() }
+        assertEquals("That’s not a Spotify link. Use a Spotify link or the name of the song.", h.twitch.sends.single().message)
+        assertTrue(h.catalog.calls.isEmpty())
     }
 
     @Test

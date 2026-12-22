@@ -2,6 +2,7 @@ package nl.diments.requestify.core.spotify
 
 import nl.diments.requestify.core.spotify.SpotifyInput.Empty
 import nl.diments.requestify.core.spotify.SpotifyInput.NotATrack
+import nl.diments.requestify.core.spotify.SpotifyInput.OtherLink
 import nl.diments.requestify.core.spotify.SpotifyInput.SearchText
 import nl.diments.requestify.core.spotify.SpotifyInput.TrackId
 import kotlin.test.Test
@@ -32,6 +33,24 @@ class SpotifyInputTest {
     @Test fun appShortLink() =
         assertEquals(SpotifyInput.ShortLink("https://spotify.app.link/hRkBrwub9xb"), classify("http://spotify.app.link/hRkBrwub9xb?_p=c2"))
     @Test fun shortLinkHostMustBeSpotifys() = assertEquals(SearchText("notspotify.link/abc"), classify("notspotify.link/abc"))
+    @Test fun aLinkToAnotherServiceIsNoSearchText() {
+        for (link in listOf(
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "youtube.com/watch?v=dQw4w9WgXcQ", "HTTPS://YOUTU.BE/dQw4w9WgXcQ",
+            "https://music.youtube.com/watch?v=dQw4w9WgXcQ&si=x", "https://music.apple.com/nl/album/x/1?i=2",
+            "https://soundcloud.com/artist/song", "https://example.com/song.mp3", "> https://youtu.be/dQw4w9WgXcQ !",
+        )) assertEquals(OtherLink, classify(link), link)
+    }
+    @Test fun aNameBesideAnotherLinkIsSearchedWithoutTheLink() {
+        assertEquals(SearchText("never gonna give you up"), classify("never gonna give you up https://youtu.be/dQw4w9WgXcQ"))
+        assertEquals(SearchText("Rick Astley - Together Forever"), classify("Rick Astley - youtu.be/yPYZpwSpKmA Together Forever"))
+    }
+    @Test fun aSpotifyLinkWinsFromAnotherLink() =
+        assertEquals(TrackId(ID), classify("https://youtu.be/dQw4w9WgXcQ or https://open.spotify.com/track/$ID"))
+    @Test fun aNameThatLooksLikeAnAddressIsSearched() {
+        for (name in listOf("will.i.am", "www.memory", "youtube.com", "Mr.Brightside/live", "AC/DC", "notyoutube.com/abc")) {
+            assertEquals(SearchText(name), classify(name), name)
+        }
+    }
     @Test fun earliestLinkWinsWithShortLinks() = assertEquals(
         SpotifyInput.ShortLink("https://spotify.link/first"),
         classify("spotify.link/first or https://open.spotify.com/track/$ID"),

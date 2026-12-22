@@ -40,6 +40,9 @@ import nl.diments.requestify.core.spotify.found
 sealed interface AddMessage {
     data object NoResults : AddMessage
     data class NotATrack(val kind: String) : AddMessage
+
+    /** A link to something else than Spotify. */
+    data object OtherLink : AddMessage
     data object SpotifyUnavailable : AddMessage
 
     /** Spotify knows it, but cannot play it in the streamer's country. */
@@ -162,6 +165,7 @@ class HomeViewModel(
             SpotifyInput.Empty -> add.value = AddState()
             is SpotifyInput.NotATrack -> add.value = AddState(text, message = AddMessage.NotATrack(input.kind))
             is SpotifyInput.ArtistId -> add.value = AddState(text, message = AddMessage.NotATrack("artist"))
+            SpotifyInput.OtherLink -> add.value = AddState(text, message = AddMessage.OtherLink)
             is SpotifyInput.TrackId -> lookUp(text) { catalog.track(input.id).found() }
             // A short link is followed first; one to an album or artist says so, like a full link does.
             is SpotifyInput.ShortLink -> {

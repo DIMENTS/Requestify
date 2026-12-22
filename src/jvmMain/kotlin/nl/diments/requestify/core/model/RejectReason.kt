@@ -9,10 +9,18 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 sealed interface RejectReason {
-    /** A Spotify link to something other than a track; [kind] is e.g. "album", "playlist" or "artist". */
+    /**
+     * A link to something other than a track; [kind] is e.g. "album", "playlist" or "artist", or [OTHER_LINK]. That one is
+     * a kind and no reason of its own, as an older version could not read rejected.json with a reason it does not know.
+     */
     @Serializable
     @SerialName("not_a_track")
-    data class NotATrack(val kind: String) : RejectReason
+    data class NotATrack(val kind: String) : RejectReason {
+        companion object {
+            /** The [kind] of a link that is not Spotify's, such as a YouTube video. */
+            const val OTHER_LINK = "other_link"
+        }
+    }
 
     /** The search found nothing, or the linked track does not exist. */
     @Serializable

@@ -254,6 +254,15 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun aLinkToAnotherServiceSaysSo() = runTest {
+        val home = home()
+        home.vm.onAddInput("https://youtu.be/dQw4w9WgXcQ")
+        settle()
+        assertEquals(AddMessage.OtherLink, home.vm.state.value.addMessage)
+        assertTrue(home.catalog.lookups.isEmpty() && home.catalog.searches.isEmpty())
+    }
+
+    @Test
     fun notATrackShowsMessage() = runTest {
         val home = home()
         home.vm.onAddInput("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M")

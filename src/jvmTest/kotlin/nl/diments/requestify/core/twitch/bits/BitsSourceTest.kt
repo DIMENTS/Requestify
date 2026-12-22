@@ -27,6 +27,8 @@ import nl.diments.requestify.core.model.Payment
 import nl.diments.requestify.core.model.RejectReason
 import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.spotify.SpotifyResult
+import nl.diments.requestify.core.twitch.chat.RecordingTwitchApi
+import nl.diments.requestify.core.twitch.chat.TwitchChat
 import nl.diments.requestify.core.twitch.chat.TwitchTestRig
 import nl.diments.requestify.core.twitch.chat.awaitUntil
 import nl.diments.requestify.core.twitch.chat.settle
@@ -123,6 +125,131 @@ class BitsSourceTest {
         assertTrue(h.rig.queued.isEmpty())
         assertTrue(h.rig.rejectedEntries.isEmpty())
         assertTrue(h.rig.catalog.calls.isEmpty())
+    }
+
+    @Test
+    fun aCheerWithTheRequestCommandIsAPaidRequestByName() = runTest {
+        val h = harness()
+        h.rig.catalog.searchResult = SpotifyResult.Ok(listOf(h.rig.track(idA, "Alpha")))
+        h.cheer("c1", "love it! Cheer100 !SR alpha centauri", bits = 100)
+        h.cheer("c2", "!sr Blink182 Cheer100", bits = 100, viewer = "u2")
+
+        awaitUntil("replies") { h.sends.size == 2 }
+        assertEquals(listOf("search:alpha centauri:5", "search:Blink182:5"), h.rig.catalog.calls)
+        val added = h.rig.queued.first()
+        assertEquals("c1", added.id)
+        assertEquals(RequestSource.BITS, added.source)
+        assertEquals(Payment.Bits(100), added.payment)
+        assertTrue(h.sends.first().message.startsWith("@Name u1 "), h.sends.first().message)
+    }
+
+    @Test
+    fun aCheerByNameWaitsForSpotifyLikeOneWithALink() = runTest {
+        val h = harness()
+        h.rig.catalog.failure = SpotifyResult.Failed("boom")
+        h.cheer("c1", "!sr alpha Cheer100")
+        awaitUntil("waiting for Spotify") { h.rig.catalog.calls.isNotEmpty() }
+        settle()
+        assertEquals(listOf("alpha"), TwitchTestRig(this, dir).pending.pending.value.map { it.input }, "on disk")
+
+        h.rig.catalog.failure = null
+        h.rig.catalog.searchResult = SpotifyResult.Ok(listOf(h.rig.track(idA, "Alpha")))
+        advanceTimeBy(5_001)
+        awaitUntil("queued after all") { h.rig.queued.isNotEmpty() }
+        assertEquals(Payment.Bits(100), h.rig.queued.single().payment)
+    }
+
+    @Test
+    fun aCheerByNameThatSpotifyDoesNotKnowIsListedAsPaid() = runTest {
+        val h = harness()
+        h.cheer("c1", "!sr qwertyuiop Cheer100")
+        awaitUntil("reply") { h.sends.isNotEmpty() }
+        val entry = h.rig.rejectedEntries.single()
+        assertEquals(RejectReason.NoMatch, entry.reason)
+        assertEquals(Payment.Bits(100), entry.payment)
+        assertEquals("qwertyuiop", entry.input)
+    }
+
+    @Test
+    fun aCheerForAVideoHearsThatItIsNoSpotifyLink() = runTest {
+        val h = harness()
+        h.cheer("c1", "Cheer100 !sr https://youtu.be/dQw4w9WgXcQ")
+        h.cheer("c2", "Cheer100 look at this https://youtu.be/dQw4w9WgXcQ", viewer = "u2")
+
+        awaitUntil("reply") { h.sends.isNotEmpty() }
+        settle()
+        assertEquals("@Name u1 That’s not a Spotify link. Use a Spotify link or the name of the song.", h.sends.single().message)
+        assertEquals("c1", h.rig.rejectedEntries.single().id, "a video without the command is only a message")
+        assertTrue(h.rig.catalog.calls.isEmpty())
+    }
+
+    /** Twitch sends a cheer to both; whatever it says, exactly one of them makes a request of it, or none does. */
+    @Test
+    fun chatAndBitsNeverBothTakeOneCheer() = runTest {
+        val h = harness()
+        h.rig.catalog.searchResult = SpotifyResult.Ok(listOf(h.rig.track(idB, "Bravo")))
+        h.rig.settings.setForTest { it.copy(rules = it.rules.copy(noDuplicates = false, maxPerViewer = 100)) }
+        TwitchChat(
+            events = h.rig.events, intake = h.rig.intake, controller = h.rig.controller, api = h.rig.twitch.api, settings = h.rig.settings,
+            replies = h.rig.replies, sender = h.rig.sender, broadcasterId = { RecordingTwitchApi.BROADCASTER_ID }, scope = backgroundScope,
+            clock = { testScheduler.currentTime },
+        ).start()
+        runCurrent()
+        val nobody = null
+        val cheers = listOf(
+            Triple("!sr bravo Cheer100", 100, RequestSource.BITS),
+            Triple("Cheer100 !sr bravo", 100, RequestSource.BITS),
+            Triple("!sr ${link(idA)} Cheer100", 100, RequestSource.BITS),
+            Triple("!sr bravo Cheer10", 10, RequestSource.CHAT), // too few: a !sr like any other
+            Triple("Cheer10 !sr bravo", 10, nobody), // refused as Bits
+            Triple("!sr ${link(idA)} Cheer10", 10, nobody), // refused as Bits
+            Triple("!sr Cheer100", 100, nobody), // chat says how it works
+            Triple("nice song Cheer100", 100, nobody),
+        )
+        cheers.forEachIndexed { i, (text, bits, source) ->
+            val before = h.rig.queued.size
+            val refused = h.rig.rejectedEntries.size
+            val sends = h.sends.size
+            val mote = "Cheer$bits"
+            h.rig.events.tryEmit(
+                EventSubEvent.ChatMessage(
+                    "m$i", "u1", "login_u1", "Name u1", text, emptySet(), null,
+                    isCheer = true, textWithoutCheermotes = text.replace(mote, ""), cheeredBits = bits,
+                ),
+            )
+            h.cheer("c$i", text, bits)
+            if (text != "nice song Cheer100") awaitUntil("an answer to $text") { h.sends.size > sends }
+            settle()
+            val added = h.rig.queued.filter { it.id == "m$i" || it.id == "c$i" }
+            assertEquals(listOfNotNull(source), added.map { it.source }, text)
+            assertEquals(before + added.size, h.rig.queued.size, text)
+            assertEquals(if (i == 4 || i == 5) refused + 1 else refused, h.rig.rejectedEntries.size, text)
+            assertTrue(h.sends.size <= sends + 1, "one answer to $text")
+        }
+    }
+
+    @Test
+    fun withChatOffACheerByNameWithTooFewBitsIsRefused() = runTest {
+        val h = harness()
+        h.rig.catalog.searchResult = SpotifyResult.Ok(listOf(h.rig.track(idA, "Alpha")))
+        h.rig.settings.setForTest { it.copy(twitch = it.twitch.copy(chatEnabled = false)) }
+        h.cheer("c1", "!sr alpha Cheer10", bits = 10)
+
+        awaitUntil("reply") { h.sends.isNotEmpty() }
+        val entry = h.rig.rejectedEntries.single()
+        assertEquals(RejectReason.BelowMinimum(100), entry.reason)
+        assertEquals("Alpha", entry.request?.track?.name, "for Add anyway")
+    }
+
+    @Test
+    fun cheermotesAreTheWordsThatAddUpToTheBits() {
+        assertEquals("!sr alpha", withoutCheermotes("!sr alpha Cheer100", 100))
+        assertEquals("!sr alpha", withoutCheermotes("Cheer50 Kappa30 !sr alpha 4Head20", 100))
+        assertEquals("!sr Blink182", withoutCheermotes("Cheer50 !sr Blink182 cheer50", 100))
+        assertEquals("!sr Maroon5 Sugar", withoutCheermotes("streamer300 !sr Maroon5 Sugar", 300), "a channel's own")
+        assertEquals("!sr Blink182", withoutCheermotes("!sr Blink182 Cheer182", 182))
+        assertEquals("!sr U2 One", withoutCheermotes("!sr U2 One", 100), "nothing adds up")
+        assertEquals("", withoutCheermotes("Cheer1", 1))
     }
 
     @Test

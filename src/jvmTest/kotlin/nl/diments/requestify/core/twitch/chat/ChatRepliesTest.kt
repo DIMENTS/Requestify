@@ -33,7 +33,8 @@ class ChatRepliesTest {
     private val request = Request("r1", track, Requester("!blacklist", "viewer", "u1"), RequestSource.CHAT, null, 0)
 
     private val reasons = listOf(
-        RejectReason.NotATrack("album"), RejectReason.NotATrack("unknown"), RejectReason.NoMatch, RejectReason.Unplayable,
+        RejectReason.NotATrack("album"), RejectReason.NotATrack("unknown"), RejectReason.NotATrack(RejectReason.NotATrack.OTHER_LINK),
+        RejectReason.NoMatch, RejectReason.Unplayable,
         RejectReason.SpotifyUnavailable, RejectReason.TrackBlocked, RejectReason.ArtistBlocked, RejectReason.Explicit,
         RejectReason.TooShort(30_000), RejectReason.TooLong(420_000), RejectReason.Closed, RejectReason.QueueFull(25),
         RejectReason.ViewerLimit(2), RejectReason.Cooldown(95_000), RejectReason.Duplicate, RejectReason.BelowMinimum(100),

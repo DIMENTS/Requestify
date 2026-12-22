@@ -180,6 +180,7 @@ class RejectedListTest {
     fun everyReasonHasAText() = runComposeUiTest {
         val reasons = listOf(
             RejectReason.NotATrack("album") to "Only tracks can be requested",
+            RejectReason.NotATrack(RejectReason.NotATrack.OTHER_LINK) to "Not a Spotify link",
             RejectReason.NoMatch to "No track found",
             RejectReason.Unplayable to "Spotify can’t play this for you",
             RejectReason.SpotifyUnavailable to "Spotify couldn’t be reached",
