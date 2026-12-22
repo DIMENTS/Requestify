@@ -84,6 +84,5 @@ staat.
 
 ## H. Voor de release
 
-19. **De screenshots in de README** laten de knop met het pijltje nog niet zien. Maak ze op Windows opnieuw, dan klopt ook
-    het lettertype; het commando staat in `docs/development.md`.
-    - [ ] De nieuwe afbeeldingen staan in `docs/images/nl` en `docs/images/en`.
+19. **De screenshots in de README** zijn voor 0.4.1 opnieuw gemaakt op Windows, met de knop met het pijltje en de overlay.
+    - [x] De nieuwe afbeeldingen staan in `docs/images/nl` en `docs/images/en`.
