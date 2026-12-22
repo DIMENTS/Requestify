@@ -106,6 +106,15 @@ class LogScreenTest {
         onNodeWithText("Requests closed by hand").assertIsDisplayed()
     }
 
+    /** Back from a drop, or confirmed after a restart: then requests can just as well be closed, or in the last round. */
+    @Test
+    fun goingLiveDoesNotSayThatRequestsOpened() = runComposeUiTest {
+        val rows = foldRows(listOf(LogRecord.StreamChanged("s1", at, LogStreamChange.Live)))
+        val vm = LogViewModel(MutableStateFlow(rows), MutableStateFlow(null), scope, ZoneOffset.UTC, Dispatchers.Unconfined)
+        setContent { RequestifyTheme(BrandSeed, dark = true) { LogScreen(vm) } }
+        onNodeWithText("You’re live").assertIsDisplayed()
+    }
+
     @Test
     fun clickingARowShowsItsTimeline() = runComposeUiTest {
         val vm = vm()

@@ -554,7 +554,7 @@
     <string name="tray_open">Open</string>
     <string name="tray_quit">Quit</string>
     <string name="crash_fatal">Requestify stopped after an error. Start it again.</string>
-    <string name="log_stream_live">Live · requests open</string>
+    <string name="log_stream_live">You’re live</string>
     <string name="log_stream_offline">Offline · requests closed</string>
     <string name="log_stream_opened">Requests opened by hand</string>
     <string name="log_stream_opened_by">Requests opened by %1$s</string>
