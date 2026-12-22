@@ -1,5 +1,12 @@
 package nl.diments.requestify.ui.setup
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -19,6 +26,8 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import java.nio.file.Path
 import java.util.Locale
 import kotlin.io.path.ExperimentalPathApi
@@ -28,6 +37,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -262,6 +272,27 @@ class TwitchCardTest {
         waitForIdle()
         onAllNodesWithText("Another command already uses this name").fetchSemanticsNodes().let { assertEquals(2, it.size) }
         assertEquals("skip", p.settings.settings.value.twitch.commands.skip)
+    }
+
+    @Test
+    fun theCommandNamesWrapBetweenCommands() = runDesktopComposeUiTest(width = 900, height = 1400) {
+        val p = parts(loggedIn = true, account = affiliate)
+        var width by mutableStateOf(600.dp)
+        setContent { RequestifyTheme(BrandSeed, dark = true) { Box(Modifier.width(width)) { TwitchCard(p.vm, p.botVm) } } }
+        var wrapped = 0
+        for (each in 300..600 step 20) {
+            width = each.dp
+            waitForIdle()
+            val line = onNode(hasText("wrongsong", substring = true), useUnmergedTree = true).fetchSemanticsNode()
+            val layout = buildList<TextLayoutResult> { line.config[SemanticsActions.GetTextLayoutResult].action?.invoke(this) }.single()
+            val text = layout.layoutInput.text.text
+            for (i in 1 until layout.lineCount) {
+                wrapped++
+                val start = layout.getLineStart(i)
+                assertTrue(text.startsWith("!", start) || text.startsWith("·", start), "$each dp: a line starts with \"${text.substring(start)}\"")
+            }
+        }
+        assertTrue(wrapped > 0, "the names never wrapped")
     }
 
     @Test

@@ -654,7 +654,8 @@ private fun CommandsRow(vm: TwitchSetupViewModel) {
             horizontalArrangement = Arrangement.spacedBy(Spacing.m),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RuleText(title, names, Modifier.weight(1f))
+            // A word joiner after each "!", or a line could end there, with the name on the next one.
+            RuleText(title, names.replace("!", "!\u2060"), Modifier.weight(1f))
             val turn by animateFloatAsState(if (expanded) 180f else 0f, motion.defaultSpatialSpec())
             Icon(AppIcons.ExpandMore, contentDescription = null, modifier = Modifier.rotate(turn))
         }
