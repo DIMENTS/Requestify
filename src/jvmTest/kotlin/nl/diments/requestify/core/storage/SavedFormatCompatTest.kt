@@ -482,11 +482,23 @@ class SavedFormatCompatTest {
     @Test
     fun theLaterChatSettingsArePinned() {
         val serializer = nl.diments.requestify.core.settings.TwitchSettings.serializer()
-        val json = """{"songStartPing":true}"""
+        val json = """{"commands":{"voteSkip":"weg"},"songStartPing":true,"voteSkipEnabled":true,"voteSkipVotes":8}"""
         val read = AppJson.instance.decodeFromString(serializer, json)
-        assertEquals(nl.diments.requestify.core.settings.TwitchSettings(songStartPing = true), read)
-        assertTrue(""""songStartPing":true""" in AppJson.instance.encodeToString(serializer, read))
-        assertEquals(false, AppJson.instance.decodeFromString(Settings.serializer(), "{}").twitch.songStartPing)
+        assertEquals(
+            nl.diments.requestify.core.settings.TwitchSettings(
+                commands = nl.diments.requestify.core.settings.ChatCommandNames(voteSkip = "weg"),
+                songStartPing = true,
+                voteSkipEnabled = true,
+                voteSkipVotes = 8,
+            ),
+            read,
+        )
+        val written = AppJson.instance.encodeToString(serializer, read)
+        for (field in listOf(""""voteSkip":"weg"""", """"songStartPing":true""", """"voteSkipEnabled":true""", """"voteSkipVotes":8""")) {
+            assertTrue(field in written, written)
+        }
+        val old = AppJson.instance.decodeFromString(Settings.serializer(), """{"twitch":{"commands":{"skip":"next"}}}""").twitch
+        assertEquals(listOf<Any>(false, false, 5, "voteskip"), listOf(old.songStartPing, old.voteSkipEnabled, old.voteSkipVotes, old.commands.voteSkip))
     }
 
     /** Whose channel each linked reward is (settings.json): refunds find their way back with it after a login change. */

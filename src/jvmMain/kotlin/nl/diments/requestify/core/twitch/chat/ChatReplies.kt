@@ -70,6 +70,8 @@ import nl.diments.requestify.resources.chat_usage
 import nl.diments.requestify.resources.chat_viewer_blacklist_failed
 import nl.diments.requestify.resources.chat_viewer_blacklisted
 import nl.diments.requestify.resources.chat_viewer_not_found
+import nl.diments.requestify.resources.chat_vote_first
+import nl.diments.requestify.resources.chat_voted_away
 import nl.diments.requestify.resources.chat_wrongsong_none
 import nl.diments.requestify.resources.chat_wrongsong_removed
 import nl.diments.requestify.resources.spotify_kind_album
@@ -195,6 +197,14 @@ class ChatReplies(private val lastRound: () -> Boolean = { false }) {
     /** A moderator's `!skip`: the song that was playing. */
     suspend fun skipped(track: Track, mention: String?): String =
         mentioned(mention, getString(Res.string.chat_skipped, track.name, artistsOf(track)))
+
+    /** The first of the [needed] votes to skip [track], and how to join in: with [commandName]. */
+    suspend fun firstSkipVote(track: Track, needed: Int, commandName: String, mention: String?): String =
+        mentioned(mention, getString(Res.string.chat_vote_first, needed, track.name, artistsOf(track), "!$commandName"))
+
+    /** Enough votes: the song that was skipped. */
+    suspend fun votedAway(track: Track, mention: String?): String =
+        mentioned(mention, getString(Res.string.chat_voted_away, track.name, artistsOf(track)))
 
     /** A moderator's `!blacklist`: the song that was blocked and skipped. */
     suspend fun blacklisted(track: Track, mention: String?): String =

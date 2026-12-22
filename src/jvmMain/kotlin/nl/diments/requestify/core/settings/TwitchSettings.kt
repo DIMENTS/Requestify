@@ -25,6 +25,7 @@ data class ChatCommandNames(
     val remove: String = "remove",
     val blacklist: String = "blacklist",
     val requests: String = "requests",
+    val voteSkip: String = "voteskip",
 )
 
 @Serializable
@@ -53,4 +54,12 @@ data class TwitchSettings(
     val bot: TwitchAccount? = null,
     /** Chat tells a viewer who waited a while that their song starts. */
     val songStartPing: Boolean = false,
-)
+    /** Viewers can vote the song that plays away; it takes [voteSkipVotes] of them. */
+    val voteSkipEnabled: Boolean = false,
+    val voteSkipVotes: Int = 5,
+) {
+    companion object {
+        const val MIN_SKIP_VOTES = 2
+        const val MAX_SKIP_VOTES = 50
+    }
+}

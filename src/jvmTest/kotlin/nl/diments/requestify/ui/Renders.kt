@@ -452,7 +452,7 @@ class Renders {
         }
     }
 
-    /** The bot section of the Twitch card in each of its states; Dutch, dark. */
+    /** The bot section of the Twitch card in each of its states, and the chat extras switched on; Dutch, dark. */
     @Test
     fun botSection() {
         if (out == null) return
@@ -495,6 +495,10 @@ class Renders {
         }
         dutch {
             shot("not-connected", null)
+            shot("chat-extras-on", null) {
+                it.vm.onSongStartPing(true)
+                it.vm.onVoteSkipEnabled(true)
+            }
             shot("code", null, ready = { it.botVm.login.value is nl.diments.requestify.ui.setup.TwitchLoginState.ShowingCode }) {
                 it.twitch.pendingPolls = Int.MAX_VALUE
                 it.botVm.onConnect()

@@ -77,6 +77,7 @@ import nl.diments.requestify.resources.twitch_code_title
 import nl.diments.requestify.resources.twitch_command_blacklist
 import nl.diments.requestify.resources.twitch_command_blank
 import nl.diments.requestify.resources.twitch_command_duplicate
+import nl.diments.requestify.resources.twitch_command_gives_way
 import nl.diments.requestify.resources.twitch_command_whitespace
 import nl.diments.requestify.resources.twitch_command_queue
 import nl.diments.requestify.resources.twitch_command_remove
@@ -84,6 +85,7 @@ import nl.diments.requestify.resources.twitch_command_requests
 import nl.diments.requestify.resources.twitch_command_request
 import nl.diments.requestify.resources.twitch_command_skip
 import nl.diments.requestify.resources.twitch_command_song
+import nl.diments.requestify.resources.twitch_command_vote_skip
 import nl.diments.requestify.resources.twitch_command_wrong_song
 import nl.diments.requestify.resources.twitch_commands_collapsed
 import nl.diments.requestify.resources.twitch_commands_expanded
@@ -622,6 +624,7 @@ private fun CommandField.label(): StringResource = when (this) {
     CommandField.Remove -> Res.string.twitch_command_remove
     CommandField.Blacklist -> Res.string.twitch_command_blacklist
     CommandField.Requests -> Res.string.twitch_command_requests
+    CommandField.VoteSkip -> Res.string.twitch_command_vote_skip
 }
 
 /** The command names, folded away: the row shows them in one line, and opens to a field for each. */
@@ -704,6 +707,7 @@ private fun CommandFieldInput(
                     CommandError.Blank -> Res.string.twitch_command_blank
                     CommandError.Duplicate -> Res.string.twitch_command_duplicate
                     CommandError.Whitespace -> Res.string.twitch_command_whitespace
+                    CommandError.GivesWay -> Res.string.twitch_command_gives_way
                 }
                 Text(stringResource(text))
             }

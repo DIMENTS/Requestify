@@ -22,6 +22,8 @@ sealed interface ChatCommand {
 
     /** `!requests <word>`; [word] is what they are set to, null without one: how do they stand? */
     data class Requests(val word: RequestsWord?) : ChatCommand
+
+    data object VoteSkip : ChatCommand
 }
 
 /** What `!blacklist` is about. */
@@ -49,8 +51,8 @@ sealed interface RequestsWord {
 
 /**
  * The command a chat message starts with: `!` and a configured name, case-insensitive, as a whole first word. Text
- * that only contains a command further on is not a command. When two commands have the same name the first of these is
- * meant: `!requests` came later, so its name never takes one the streamer had given to another command.
+ * that only contains a command further on is not a command. A name used twice is the older command's: `!requests` and
+ * `!voteskip` came later, so they never take a name the streamer had given already.
  */
 fun parseChatCommand(text: String, names: ChatCommandNames): ChatCommand? {
     val trimmed = text.trimStart()
@@ -69,6 +71,7 @@ fun parseChatCommand(text: String, names: ChatCommandNames): ChatCommand? {
             ChatCommand.Remove(rest.takeWhile { !it.isWhitespace() }.removePrefix("#").toIntOrNull())
         named(names.blacklist) -> ChatCommand.Blacklist(blacklistTarget(rest))
         named(names.requests) -> ChatCommand.Requests(requestsWord(rest))
+        named(names.voteSkip) -> ChatCommand.VoteSkip
         else -> null
     }
 }

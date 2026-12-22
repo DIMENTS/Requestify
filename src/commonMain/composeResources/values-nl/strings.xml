@@ -296,6 +296,9 @@
     <string name="twitch_chat_hint">Link of zoektekst</string>
     <string name="twitch_ping_title">Kijkers een seintje geven als hun nummer begint</string>
     <string name="twitch_ping_hint">In de chat, als ze er vijf minuten of langer op wachtten</string>
+    <string name="twitch_vote_title">Nummers wegstemmen met !%1$s</string>
+    <string name="twitch_vote_hint">Alleen gratis verzoeken. Is een nummer begonnen, dan kan Twitch Kanaalpunten niet meer teruggeven.</string>
+    <string name="twitch_vote_needed">Stemmen nodig</string>
     <string name="twitch_bot_title">Bot-account (optioneel)</string>
     <string name="twitch_bot_intro">Laat een apart Twitch-account, je bot, de antwoorden in de chat sturen.</string>
     <string name="twitch_bot_intro_compact">Optioneel: laat je bot de antwoorden sturen.</string>
@@ -333,8 +336,10 @@
     <string name="twitch_command_remove">Verwijderen</string>
     <string name="twitch_command_blacklist">Blacklist</string>
     <string name="twitch_command_requests">Verzoeken open of dicht</string>
+    <string name="twitch_command_vote_skip">Wegstemmen</string>
     <string name="twitch_command_blank">Vul een naam in</string>
     <string name="twitch_command_duplicate">Een ander commando gebruikt deze naam al</string>
+    <string name="twitch_command_gives_way">Een ander commando heeft deze naam al. Kies hier een andere.</string>
     <string name="twitch_command_whitespace">Eén woord, zonder spaties</string>
     <string name="twitch_section_points">Kanaalpunten</string>
     <string name="twitch_points_title">Kanaalpunten-beloning</string>
@@ -461,6 +466,8 @@
     <string name="chat_wrongsong_removed">Verwijderd: %1$s – %2$s</string>
     <string name="chat_wrongsong_none">Je hebt geen nummer in de wachtrij.</string>
     <string name="chat_skipped">Overgeslagen: %1$s – %2$s</string>
+    <string name="chat_vote_first">1 van de %1$d stemmen om %2$s – %3$s over te slaan. Stem mee met %4$s.</string>
+    <string name="chat_voted_away">Weggestemd: %1$s – %2$s</string>
     <string name="chat_blacklisted">Geblokkeerd en overgeslagen: %1$s – %2$s</string>
     <string name="chat_blocked_not_skipped">Geblokkeerd: %1$s – %2$s</string>
     <string name="chat_blacklist_failed">Kon dat nummer nu niet blokkeren.</string>

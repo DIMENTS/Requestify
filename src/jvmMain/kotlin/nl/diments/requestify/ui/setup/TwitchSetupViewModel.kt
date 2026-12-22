@@ -20,6 +20,7 @@ import nl.diments.requestify.core.settings.ChatPermission
 import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.SettingsStore
 import nl.diments.requestify.core.settings.TwitchAccount
+import nl.diments.requestify.core.settings.TwitchSettings
 import nl.diments.requestify.core.twitch.Reward
 import nl.diments.requestify.core.twitch.TwitchApi
 import nl.diments.requestify.core.twitch.TwitchResult
@@ -62,8 +63,15 @@ sealed interface TwitchLoginState {
     data class OtherAccount(val login: String, val expected: String) : TwitchLoginState
 }
 
-/** The chat commands, in the order the card shows them. */
-enum class CommandField(val get: (ChatCommandNames) -> String, val set: (ChatCommandNames, String) -> ChatCommandNames) {
+/**
+ * The chat commands, in the order the card shows them. One that is [addedLater] came when streamers had names of their
+ * own already: its default name gives way to those.
+ */
+enum class CommandField(
+    val get: (ChatCommandNames) -> String,
+    val set: (ChatCommandNames, String) -> ChatCommandNames,
+    val addedLater: Boolean = false,
+) {
     Request({ it.request }, { n, v -> n.copy(request = v) }),
     Song({ it.song }, { n, v -> n.copy(song = v) }),
     Queue({ it.queue }, { n, v -> n.copy(queue = v) }),
@@ -71,25 +79,37 @@ enum class CommandField(val get: (ChatCommandNames) -> String, val set: (ChatCom
     Skip({ it.skip }, { n, v -> n.copy(skip = v) }),
     Remove({ it.remove }, { n, v -> n.copy(remove = v) }),
     Blacklist({ it.blacklist }, { n, v -> n.copy(blacklist = v) }),
-    Requests({ it.requests }, { n, v -> n.copy(requests = v) }),
+    Requests({ it.requests }, { n, v -> n.copy(requests = v) }, addedLater = true),
+    VoteSkip({ it.voteSkip }, { n, v -> n.copy(voteSkip = v) }, addedLater = true),
 }
 
-enum class CommandError { Blank, Duplicate, Whitespace }
+/** What is wrong with a command name. The names are not saved until it is fixed, except with [GivesWay]. */
+enum class CommandError {
+    Blank,
+    Duplicate,
+    Whitespace,
+
+    /** Another command has the default name of this [CommandField.addedLater] one, which does nothing until it gets its own. */
+    GivesWay,
+}
 
 /** A command name as it is stored: without the `!`, trimmed and lower-case. */
 fun normalizeCommandName(raw: String): String = raw.trim().trimStart('!').trim().lowercase()
 
 /**
  * What is wrong with [names] (as typed): blank names, names with a space inside (a command is the first word of a
- * message, so those could never match), and every name another command uses too. Empty when fine.
+ * message, so those could never match), and every name another command uses too. The default name of a command that came
+ * later counts as no name: when the streamer uses it for another command, only the later one is wrong. Empty when fine.
  */
 fun commandNameErrors(names: ChatCommandNames): Map<CommandField, CommandError> {
     val normalized = CommandField.entries.associateWith { normalizeCommandName(it.get(names)) }
-    val counts = normalized.values.groupingBy { it }.eachCount()
+    val giveWay = normalized.keys.filter { it.addedLater && normalized[it] == it.get(ChatCommandNames()) }.toSet()
+    val counts = (normalized - giveWay).values.groupingBy { it }.eachCount()
     return normalized.mapNotNull { (field, name) ->
         when {
             name.isEmpty() -> field to CommandError.Blank
             name.any { it.isWhitespace() } -> field to CommandError.Whitespace
+            field in giveWay -> if (name in counts) field to CommandError.GivesWay else null
             counts.getValue(name) > 1 -> field to CommandError.Duplicate
             else -> null
         }
@@ -169,10 +189,7 @@ class TwitchSetupViewModel(
     /** The command names as typed (the fields show these), which can be ahead of what is saved while one is refused. */
     val commands: StateFlow<ChatCommandNames> = _commands.asStateFlow()
 
-    /**
-     * Why the typed command names are not saved, per field; empty when they are. A saved name can have one too: that of a
-     * command which came with an update may be in use already.
-     */
+    /** What is wrong with the typed command names, per field; until it is fixed they are not saved ([CommandError]). */
     val commandErrors: StateFlow<Map<CommandField, CommandError>> = _commandErrors.asStateFlow()
 
     /** The last change could not be saved (e.g. another program holds the file); nothing changed. */
@@ -322,6 +339,12 @@ class TwitchSetupViewModel(
     fun onChatPermission(p: ChatPermission) = save { it.copy(twitch = it.twitch.copy(chatPermission = p)) }
 
     fun onSongStartPing(on: Boolean) = save { it.copy(twitch = it.twitch.copy(songStartPing = on)) }
+
+    fun onVoteSkipEnabled(on: Boolean) = save { it.copy(twitch = it.twitch.copy(voteSkipEnabled = on)) }
+
+    fun onVoteSkipVotes(value: Int) = save {
+        it.copy(twitch = it.twitch.copy(voteSkipVotes = value.coerceIn(TwitchSettings.MIN_SKIP_VOTES, TwitchSettings.MAX_SKIP_VOTES)))
+    }
 
     fun onBitsEnabled(on: Boolean) = save { it.copy(twitch = it.twitch.copy(bitsEnabled = on)) }
 
@@ -490,14 +513,15 @@ class TwitchSetupViewModel(
 
     /**
      * Applies [edit] to the command names as typed. They are saved (normalised) only when none is blank and none is
-     * used twice; otherwise [commandErrors] says which, and what is saved stays as it was.
+     * used twice; otherwise [commandErrors] says which, and what is saved stays as it was. A name that only
+     * [gives way][CommandError.GivesWay] stops nothing.
      */
     fun onCommandName(edit: (ChatCommandNames) -> ChatCommandNames) {
         val typed = edit(_commands.value)
         _commands.value = typed
         val errors = commandNameErrors(typed)
         _commandErrors.value = errors
-        if (errors.isNotEmpty()) return
+        if (errors.values.any { it != CommandError.GivesWay }) return
         val normalized = CommandField.entries.fold(typed) { names, field -> field.set(names, normalizeCommandName(field.get(names))) }
         if (normalized != store.settings.value.twitch.commands) save { it.copy(twitch = it.twitch.copy(commands = normalized)) }
     }

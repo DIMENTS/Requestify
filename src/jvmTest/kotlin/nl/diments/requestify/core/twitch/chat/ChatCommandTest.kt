@@ -22,6 +22,14 @@ class ChatCommandTest {
         assertNull(parseChatCommand("!sr x", names.copy(request = "play")))
     }
 
+    /** Whoever called their !skip "voteskip" before there was a !voteskip keeps it. */
+    @Test
+    fun voteSkipNeverTakesANameTheStreamerGaveToAnotherCommand() {
+        assertEquals(ChatCommand.VoteSkip, parseChatCommand("!VoteSkip please", names))
+        assertEquals(ChatCommand.Skip, parseChatCommand("!voteskip", names.copy(skip = "voteskip")))
+        assertEquals(ChatCommand.VoteSkip, parseChatCommand("!weg", names.copy(skip = "voteskip", voteSkip = "weg")))
+    }
+
     @Test
     fun ignoresTextThatOnlyContainsTheCommandLater() {
         assertNull(parseChatCommand("hey !sr never gonna", names))

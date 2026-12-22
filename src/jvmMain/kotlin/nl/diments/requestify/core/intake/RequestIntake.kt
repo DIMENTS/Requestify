@@ -610,6 +610,9 @@ class RequestIntake(
         return true
     }
 
+    /** Whether [viewer] is on the blacklist. */
+    fun isBlocked(viewer: Requester): Boolean = blacklist.blacklist.value.blocksViewer(viewer)
+
     private suspend fun sweepBlockedTracks() =
         sweep(RejectReason.TrackBlocked) { r -> blacklist.blacklist.value.blocksTrack(r.track) }
 

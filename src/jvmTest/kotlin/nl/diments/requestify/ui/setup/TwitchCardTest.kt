@@ -207,6 +207,39 @@ class TwitchCardTest {
     }
 
     @Test
+    fun votingAwayShowsTheVotesNeededOnceItIsOn() = runDesktopComposeUiTest(width = 900, height = 1000) {
+        val p = parts(loggedIn = true, account = affiliate)
+        show(p)
+        onNodeWithText("Free requests only. Twitch can’t refund Channel Points once a song has started.").assertIsDisplayed()
+        onNodeWithText("Votes needed").assertDoesNotExist()
+        onNode(hasContentDescription("Vote songs away with !voteskip")).assertIsOff().performClick()
+        waitForIdle()
+        onNodeWithText("Votes needed").assertIsDisplayed()
+        onNode(hasContentDescription("Increase Votes needed")).performClick()
+        waitForIdle()
+        assertEquals(true, p.settings.settings.value.twitch.voteSkipEnabled)
+        assertEquals(6, p.settings.settings.value.twitch.voteSkipVotes)
+
+        onNode(hasContentDescription("!sr in chat")).performClick() // no chat commands, so no votes
+        waitForIdle()
+        onNode(hasContentDescription("Vote songs away with !voteskip")).assertIsNotEnabled().assertIsOff()
+        onNodeWithText("Votes needed").assertDoesNotExist()
+    }
+
+    @Test
+    fun aLaterCommandWhoseNameIsTakenSaysSoInItsOwnField() = runDesktopComposeUiTest(width = 900, height = 1600) {
+        val p = parts(loggedIn = true, account = affiliate)
+        show(p)
+        onNodeWithText("Commands").performClick()
+        onNodeWithText("Skip").performTextClearance()
+        onNodeWithText("Skip").performTextInput("voteskip")
+        waitForIdle()
+        onNodeWithText("Another command has this name. Pick a different one here.").assertIsDisplayed()
+        onNodeWithText("Another command already uses this name").assertDoesNotExist()
+        assertEquals("voteskip", p.settings.settings.value.twitch.commands.skip)
+    }
+
+    @Test
     fun theCommandsExpandAndADuplicateShowsAnError() = runDesktopComposeUiTest(width = 900, height = 1400) {
         val p = parts(loggedIn = true, account = affiliate)
         show(p)

@@ -15,6 +15,7 @@ import nl.diments.requestify.core.model.RejectReason
 import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.model.Track
+import nl.diments.requestify.core.model.isFreeViewerRequest
 import nl.diments.requestify.core.playback.ChatSkip
 import nl.diments.requestify.core.playback.NowPlayingKind
 import nl.diments.requestify.core.playback.PlaybackController
@@ -35,6 +36,7 @@ import nl.diments.requestify.core.twitch.eventsub.EventSubEvent
  * a reply to the viewer's message through [sender]. Moderators and the broadcaster also have `!skip`, `!remove n`
  * and `!blacklist` (the playing song, a position in the queue or a @viewer); anyone else using them is ignored. So it
  * is with `!requests`, which opens and closes requests, but a moderator can only use that during a stream.
+ * `!voteskip`, when it is on, is for the viewers who may use `!sr`.
  *
  * Ignored: everything while chat is switched off, messages from another channel in a shared chat (their
  * `sourceBroadcasterId` is not the broadcaster's), and the app's own replies. A `!sr` in a cheer or a redemption that
@@ -83,6 +85,7 @@ class TwitchChat(
     /** When the lookup last found a viewer not following: asked again after [NOT_FOLLOWING_FOR_MS], they may follow. */
     private val notFollowing = ConcurrentHashMap<String, Long>()
     private val followerCheck = Mutex()
+    private val skipVotes = SkipVotes()
 
     fun start() {
         synchronized(lock) {
@@ -144,6 +147,7 @@ class TwitchChat(
             is ChatCommand.Remove -> if (isModerator(message)) remove(message, command.position, twitch.commands.remove)
             is ChatCommand.Blacklist -> if (isModerator(message)) blacklist(message, command.target, twitch.commands.blacklist)
             is ChatCommand.Requests -> gate?.let { requests(message, command.word, it, twitch.commands.requests) }
+            ChatCommand.VoteSkip -> if (twitch.voteSkipEnabled) voteSkip(message, twitch)
         }
     }
 
@@ -332,6 +336,26 @@ class TwitchChat(
             else -> replies.viewerBlacklistFailed(null)
         }
         reply(message, text)
+    }
+
+    /**
+     * A vote against the song that plays, which counts for a free viewer request only: what was paid for, the
+     * streamer's own music and their own adds cannot be voted away. Right after a skip it was meant for the song that is
+     * over, like [skip]. Chat hears the first vote and the result; a vote that does not count gets no answer either, or
+     * chat would be full of them.
+     */
+    private suspend fun voteSkip(message: EventSubEvent.ChatMessage, twitch: TwitchSettings) {
+        if (controller.justSkipped()) return
+        val playing = controller.loadedSnapshot().playing?.takeIf { it.isFreeViewerRequest } ?: return
+        val voter = Requester(message.chatterName, message.chatterLogin, message.chatterId)
+        if (intake.isBlocked(voter) || mayRequest(message, twitch.chatPermission) != true) return
+        val needed = twitch.voteSkipVotes.coerceIn(TwitchSettings.MIN_SKIP_VOTES, TwitchSettings.MAX_SKIP_VOTES)
+        when (skipVotes.add(playing.id, message.chatterId, needed)) {
+            SkipVotes.Vote.First -> reply(message, replies.firstSkipVote(playing.track, needed, twitch.commands.voteSkip, null))
+            SkipVotes.Vote.Decisive ->
+                if (controller.skipIfPlaying(playing.track.id)) reply(message, replies.votedAway(playing.track, null))
+            SkipVotes.Vote.Counted, SkipVotes.Vote.Ignored -> Unit
+        }
     }
 
     private fun reply(message: EventSubEvent.ChatMessage, text: String) = sender.send(text, message.messageId)

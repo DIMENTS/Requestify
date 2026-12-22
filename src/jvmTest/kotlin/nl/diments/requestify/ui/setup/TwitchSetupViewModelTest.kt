@@ -206,6 +206,45 @@ class TwitchSetupViewModelTest {
         assertTrue(p.vm.commandErrors.value.isEmpty())
     }
 
+    /** A streamer who had a "voteskip" already is not stopped by a command that came later with that name. */
+    @Test
+    fun theDefaultNameOfALaterCommandGivesWayToTheStreamersOwn() = runTest {
+        val p = parts(loggedIn = true, account = account)
+        p.vm.onCommandName { it.copy(skip = "voteskip") }
+        assertEquals("voteskip", p.settings.settings.value.twitch.commands.skip, "saved")
+        assertEquals(mapOf(CommandField.VoteSkip to CommandError.GivesWay), p.vm.commandErrors.value)
+
+        p.vm.onCommandName { it.copy(song = "nu") }
+        assertEquals("nu", p.settings.settings.value.twitch.commands.song, "the other names can still be changed")
+
+        p.vm.onCommandName { it.copy(voteSkip = "nu") } // a name of its own that is taken
+        assertEquals("voteskip", p.settings.settings.value.twitch.commands.voteSkip, "not saved")
+        assertEquals(CommandError.Duplicate, p.vm.commandErrors.value[CommandField.VoteSkip])
+        assertEquals(CommandError.Duplicate, p.vm.commandErrors.value[CommandField.Song])
+
+        p.vm.onCommandName { it.copy(voteSkip = "weg") }
+        assertEquals("weg", p.settings.settings.value.twitch.commands.voteSkip)
+        assertTrue(p.vm.commandErrors.value.isEmpty())
+    }
+
+    @Test
+    fun aNameThatGivesWaySaysSoFromTheStart() = runTest {
+        val p = parts(loggedIn = true, account = account)
+        p.vm.onCommandName { it.copy(skip = "voteskip") }
+        val next = TwitchSetupParts(dir, backgroundScope, settings = p.settings).vm
+        assertEquals(mapOf(CommandField.VoteSkip to CommandError.GivesWay), next.commandErrors.value)
+    }
+
+    @Test
+    fun theVotesNeededStayBetweenTwoAndFifty() = runTest {
+        val p = parts(loggedIn = true, account = account)
+        assertEquals(5, p.settings.settings.value.twitch.voteSkipVotes)
+        p.vm.onVoteSkipVotes(1)
+        assertEquals(2, p.settings.settings.value.twitch.voteSkipVotes)
+        p.vm.onVoteSkipVotes(51)
+        assertEquals(50, p.settings.settings.value.twitch.voteSkipVotes)
+    }
+
     @Test
     fun commandNamesThatCouldNotBeReadAtStartAreNotReplacedByTheDefaults() = runTest {
         val file = dir.resolve("settings.json").createDirectory() // cannot be read, like a file another program holds
