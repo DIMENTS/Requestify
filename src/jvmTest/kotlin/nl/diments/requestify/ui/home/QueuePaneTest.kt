@@ -9,6 +9,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -73,7 +74,12 @@ class QueuePaneTest {
     }
 
     @Composable
-    private fun Pane(state: HomeUiState, onRemove: (String) -> Unit = {}, onMove: (String, Int) -> Unit = { _, _ -> }) {
+    private fun Pane(
+        state: HomeUiState,
+        onRemove: (String) -> Unit = {},
+        onBlock: (Request, BlockTarget) -> Unit = { _, _ -> },
+        onMove: (String, Int) -> Unit = { _, _ -> },
+    ) {
         RequestifyTheme(BrandSeed, dark = true) {
             QueuePane(
                 state = state,
@@ -81,7 +87,7 @@ class QueuePaneTest {
                 onAddSubmit = { false },
                 onAddTrack = {},
                 onRemove = onRemove,
-                onBlock = { _, _ -> },
+                onBlock = onBlock,
                 onAddAnyway = {},
                 onDismiss = {},
                 onMove = onMove,
@@ -454,6 +460,33 @@ class QueuePaneTest {
         waitForIdle()
         onNodeWithText("Move up").performClick()
         assertEquals(listOf("r3" to 1), moves)
+    }
+
+    @Test
+    fun aDoubleClickOnARowsMenuButtonDoesNothingToTheRequest() = runDesktopComposeUiTest(width = 800, height = 560) {
+        val done = mutableListOf<String>()
+        val queue = (1..12).map { n -> chatRequest(n).copy(requester = Requester("viewer$n", "viewer$n", "$n")) }
+        setContent {
+            Pane(
+                stateWith(queue),
+                onRemove = { done += "remove $it" },
+                onBlock = { request, target -> done += "block ${request.id} $target" },
+                onMove = { id, to -> done += "move $id to $to" },
+            )
+        }
+        // The rows that are in the window: their menus open below the button, above it and where neither has the room.
+        for (n in 1..5) {
+            val button = onNodeWithContentDescription("Actions for Song $n").assertIsDisplayed()
+            mainClock.autoAdvance = false
+            button.performMouseInput { click() }
+            mainClock.advanceTimeBy(100)
+            onNodeWithText("Block viewer").assertIsDisplayed()
+            button.performMouseInput { click() }
+            mainClock.autoAdvance = true
+            waitForIdle()
+            assertEquals(emptyList(), done, "after a double-click on row $n")
+            onNodeWithText("Block viewer").assertDoesNotExist()
+        }
     }
 
     private fun rejectedEntry(id: String, payment: Payment?, request: Request? = r1) = nl.diments.requestify.core.intake.RejectedEntry(

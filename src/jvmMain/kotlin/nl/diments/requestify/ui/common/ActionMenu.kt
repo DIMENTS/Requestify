@@ -3,25 +3,40 @@ package nl.diments.requestify.ui.common
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.DropdownMenuPopupPositionProvider
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MenuAnchorPosition
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 
 /** One entry of an [ActionMenu]. */
 class MenuAction(val label: String, val icon: ImageVector, val onClick: () -> Unit)
 
 /**
  * An Expressive menu: one group of connected items (rounded outside, tighter between them), each with its icon.
- * Place it inside the box of the button that opens it. Picking an item closes the menu, then runs its action.
+ * Place it inside the box of the button that opens it: it never covers that button. Picking an item closes the menu,
+ * then runs its action.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ActionMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuAction>) {
-    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss) {
+    val belowOrAbove = MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Below)
+    val beside = MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Left)
+    val position = remember(belowOrAbove, beside) { ActionMenuPosition(belowOrAbove, beside) }
+    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss, popupPositionProvider = position) {
         DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
             actions.forEachIndexed { index, action ->
                 DropdownMenuItem(
@@ -35,6 +50,33 @@ fun ActionMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuActio
                 )
             }
         }
+    }
+}
+
+/**
+ * Where an [ActionMenu] opens: [belowOrAbove] its button and, without the room for that, [beside] it. Never over the
+ * button, where the second click of a double-click would pick an item.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private class ActionMenuPosition(
+    private val belowOrAbove: DropdownMenuPopupPositionProvider,
+    private val beside: DropdownMenuPopupPositionProvider,
+) : DropdownMenuPopupPositionProvider {
+    private var used by mutableStateOf(belowOrAbove)
+
+    override val transformOrigin: TransformOrigin get() = used.transformOrigin
+
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        fun place(at: DropdownMenuPopupPositionProvider): IntRect {
+            used = at
+            return IntRect(at.calculatePosition(anchorBounds, windowSize, layoutDirection, popupContentSize), popupContentSize)
+        }
+        return (place(belowOrAbove).takeUnless { it.overlaps(anchorBounds) } ?: place(beside)).topLeft
     }
 }
 
