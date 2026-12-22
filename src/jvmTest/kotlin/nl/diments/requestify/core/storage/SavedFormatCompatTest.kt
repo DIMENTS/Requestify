@@ -219,6 +219,7 @@ class SavedFormatCompatTest {
             AppJson.instance.encodeToString(LogStreamChange.serializer(), LogStreamChange.OpenedByHand) to "\"opened_by_hand\"",
             AppJson.instance.encodeToString(LogStreamChange.serializer(), LogStreamChange.LastRound) to "\"last_round\"",
             AppJson.instance.encodeToString(RemoveReason.serializer(), RemoveReason.StreamEnded) to "\"stream_ended\"",
+            AppJson.instance.encodeToString(RemoveReason.serializer(), RemoveReason.NotPlayed) to "\"not_played\"",
         )
         for ((json, expected) in enums) assertEquals(expected, json)
     }

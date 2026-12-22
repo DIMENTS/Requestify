@@ -149,7 +149,7 @@ class RejectedListTest {
         val reasons = listOf(
             RejectReason.NotATrack("album") to "Only tracks can be requested",
             RejectReason.NoMatch to "No track found",
-            RejectReason.Unplayable to "Can’t be played in your country",
+            RejectReason.Unplayable to "Spotify can’t play this for you",
             RejectReason.SpotifyUnavailable to "Spotify couldn’t be reached",
             RejectReason.ViewerBlocked to "On the blacklist",
             RejectReason.TrackBlocked to "On the blacklist",

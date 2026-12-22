@@ -213,7 +213,7 @@
     <string name="rejected_refunded">%1$s · punten terug</string>
     <string name="reject_not_a_track">Alleen nummers kunnen worden aangevraagd</string>
     <string name="reject_no_match">Geen nummer gevonden</string>
-    <string name="reject_unplayable">Kan in jouw land niet worden afgespeeld</string>
+    <string name="reject_unplayable">Spotify kan dit bij jou niet afspelen</string>
     <string name="reject_spotify_unavailable">Spotify was niet bereikbaar</string>
     <string name="reject_blacklisted">Op de blacklist</string>
     <string name="reject_explicit">Expliciete nummers zijn geblokkeerd</string>
@@ -500,6 +500,7 @@
     <string name="log_step_removed_mod">Door een moderator verwijderd</string>
     <string name="log_step_removed_stream_ended">Gewist na de stream</string>
     <string name="log_step_removed_blacklisted">Verwijderd: op de blacklist</string>
+    <string name="log_step_removed_not_played">Verwijderd: Spotify nam het aan maar speelde het niet</string>
     <string name="log_step_refund_pending">Terugbetaling loopt</string>
     <string name="log_step_refunded">Punten terugbetaald</string>
     <string name="log_step_settled_elsewhere">Al afgehandeld op Twitch</string>

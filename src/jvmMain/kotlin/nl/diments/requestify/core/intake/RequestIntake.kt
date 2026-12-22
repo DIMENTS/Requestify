@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -116,7 +117,8 @@ class RequestIntake(
 
     /**
      * Every outcome, for the Log: each [submit] and [rejectBeforeRules], each pending request when it settles, each
-     * "Add anyway" and each request put back in the queue. It never drops or waits; it does not replay, so a listener subscribes before [start].
+     * "Add anyway" and each request put back in the queue. It never drops or waits; it does not replay, so a listener
+     * subscribes before [start].
      */
     val records: SharedFlow<IntakeRecord> = _records.asSharedFlow()
 
@@ -168,9 +170,14 @@ class RequestIntake(
 
     /**
      * Resumes the paid requests the last run did not settle, as soon as pending.json can be read. When blacklist.json
-     * could not be read, what it blocks and was let in meanwhile leaves the queue once it can.
+     * could not be read, what it blocks and was let in meanwhile leaves the queue once it can. From now on a request that
+     * Spotify takes but never plays gets out of the way of the others ([giveUp]).
      */
     fun start() {
+        scope.launch {
+            rejected.loadFailed.first { !it } // it lists what is given up
+            controller.stuck.filterNotNull().collect(::giveUp)
+        }
         if (blacklist.loadFailed.value) {
             scope.launch {
                 blacklist.loadFailed.first { !it }
@@ -607,6 +614,25 @@ class RequestIntake(
         } else if (listedToLeave(request, reason)) {
             leaveQueueOnceListed(setOf(id))
         }
+    }
+
+    /**
+     * Spotify took [request] but will not play it: it goes to the Rejected list, and once it is on disk there it makes way
+     * for the next one. It stays with Spotify when it shows up meanwhile (then its entry leaves again), and also when the
+     * streamer took its entry off or let it in ([addAnyway]) before that.
+     */
+    private suspend fun giveUp(request: Request) {
+        val listed = synchronized(addedAnyway) {
+            addedAnyway.remove(request.id)
+            listedOrNeedNot(request, RejectReason.Unplayable)
+        }
+        if (!listed) return
+        rejected.awaitSaved()
+        val gone = controller.giveUp(request.id) {
+            synchronized(addedAnyway) { request.id !in addedAnyway } &&
+                (isRejected(request.id) || !isListed(request.payment, request.requester))
+        }
+        if (!gone && controller.stuck.value?.id != request.id) rejected.remove(request.id)
     }
 
     /**

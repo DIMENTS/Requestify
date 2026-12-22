@@ -435,6 +435,81 @@ class PlaybackControllerTest {
         assertEquals(listOf("n1", "r3"), controller.queue.value.items.map { it.id }, "the first of the others again")
     }
 
+    /** [startWithR1BehindOwnSongs], ten songs on. */
+    private fun TestScope.startWithR1Stuck(player: FakeSpotifyPlayer): PlaybackController {
+        val controller = startWithR1BehindOwnSongs(player)
+        for (song in 2..10) {
+            ownSongPlays(player, song)
+            assertNull(controller.stuck.value, "during song $song")
+        }
+        ownSongPlays(player, 11)
+        assertEquals(r1, controller.stuck.value)
+        return controller
+    }
+
+    @Test
+    fun aRequestThatDoesNotShowUpForTenSongsCanBeGivenUp() = runTest {
+        val player = fakePlayer()
+        val controller = startWithR1Stuck(player)
+        val r2 = request("r2")
+        controller.enqueue(r2)
+        runCurrent()
+        val events = mutableListOf<RequestEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { controller.events.collect { events += it } }
+        assertFalse(controller.giveUp("r2") { true })
+        assertFalse(controller.giveUp(r1.id) { false })
+        assertEquals(r1, controller.handedOver.value)
+        assertEquals(emptyList(), events)
+
+        assertTrue(controller.giveUp(r1.id) { true })
+        assertFalse(controller.giveUp(r1.id) { true })
+        assertNull(controller.stuck.value)
+        runCurrent()
+        assertEquals(listOf(RequestEvent.Removed(r1, RemoveReason.NotPlayed), RequestEvent.HandedOver(r2)), events)
+        assertEquals(r2, store().load().handedOver)
+    }
+
+    @Test
+    fun aStuckRequestThatShowsUpIsNotGivenUp() = runTest {
+        val player = fakePlayer()
+        val controller = startWithR1Stuck(player)
+        ownSongPlays(player, 12, listed = ownSongs(from = 13).dropLast(1) + r1.track.id)
+        assertNull(controller.stuck.value)
+        assertFalse(controller.handedOverOutOfSight.value)
+        assertFalse(controller.giveUp(r1.id) { true })
+        assertEquals(r1, controller.handedOver.value)
+        assertEquals(2, player.callsTo("addToQueue").size)
+    }
+
+    @Test
+    fun onlySongsCountForGivingUp() = runTest {
+        val player = fakePlayer()
+        val controller = startWithR1BehindOwnSongs(player)
+        for (song in 2..8) {
+            ownSongPlays(player, song)
+            player.plays(null, progressMs = 1_000) // an ad, or nothing at all
+            advance(5_000)
+        }
+        assertNull(controller.stuck.value)
+        assertEquals(r1, controller.handedOver.value)
+    }
+
+    @Test
+    fun aRequestAskedForAgainAfterItWasGivenUpGetsItsTenSongsAnew() = runTest {
+        val player = fakePlayer()
+        val controller = startWithR1Stuck(player)
+        assertTrue(controller.giveUp(r1.id) { true })
+        controller.enqueue(r1) // "Add anyway"
+        runCurrent()
+        assertEquals(r1, controller.handedOver.value)
+        assertFalse(controller.handedOverOutOfSight.value)
+        for (song in 12..21) ownSongPlays(player, song)
+        assertNull(controller.stuck.value)
+        ownSongPlays(player, 22)
+        assertEquals(r1, controller.stuck.value)
+        assertEquals(4, player.callsTo("addToQueue").size)
+    }
+
     @Test
     fun aHandedOverRequestThatCameIntoSightStays() = runTest {
         val player = fakePlayer()

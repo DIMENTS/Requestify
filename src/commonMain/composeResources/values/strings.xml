@@ -213,7 +213,7 @@
     <string name="rejected_refunded">%1$s · points refunded</string>
     <string name="reject_not_a_track">Only tracks can be requested</string>
     <string name="reject_no_match">No track found</string>
-    <string name="reject_unplayable">Can’t be played in your country</string>
+    <string name="reject_unplayable">Spotify can’t play this for you</string>
     <string name="reject_spotify_unavailable">Spotify couldn’t be reached</string>
     <string name="reject_blacklisted">On the blacklist</string>
     <string name="reject_explicit">Explicit tracks are blocked</string>
@@ -500,6 +500,7 @@
     <string name="log_step_removed_mod">Removed by a moderator</string>
     <string name="log_step_removed_stream_ended">Cleared after the stream</string>
     <string name="log_step_removed_blacklisted">Removed: on the blacklist</string>
+    <string name="log_step_removed_not_played">Removed: Spotify took it but didn’t play it</string>
     <string name="log_step_refund_pending">Refund pending</string>
     <string name="log_step_refunded">Points refunded</string>
     <string name="log_step_settled_elsewhere">Already settled on Twitch</string>

@@ -19,7 +19,7 @@ sealed interface RejectReason {
     @SerialName("no_match")
     data object NoMatch : RejectReason
 
-    /** Spotify says the track cannot be played (e.g. not in the streamer's country). */
+    /** Spotify says the track cannot be played (e.g. not in the streamer's country), or takes it but never plays it. */
     @Serializable
     @SerialName("unplayable")
     data object Unplayable : RejectReason

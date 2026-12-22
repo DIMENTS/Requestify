@@ -117,6 +117,7 @@ import nl.diments.requestify.resources.log_step_refunded
 import nl.diments.requestify.resources.log_step_rejected
 import nl.diments.requestify.resources.log_step_removed_blacklisted
 import nl.diments.requestify.resources.log_step_removed_mod
+import nl.diments.requestify.resources.log_step_removed_not_played
 import nl.diments.requestify.resources.log_step_removed_stream_ended
 import nl.diments.requestify.resources.log_step_removed_streamer
 import nl.diments.requestify.resources.log_step_removed_wrong_song
@@ -399,6 +400,7 @@ private fun LogStep.text(): String = when (this) {
             RemoveReason.ModRemove -> Res.string.log_step_removed_mod
             RemoveReason.StreamEnded -> Res.string.log_step_removed_stream_ended
             RemoveReason.Blacklisted -> Res.string.log_step_removed_blacklisted
+            RemoveReason.NotPlayed -> Res.string.log_step_removed_not_played
         },
     )
     is LogStep.RefundPending -> stringResource(Res.string.log_step_refund_pending)

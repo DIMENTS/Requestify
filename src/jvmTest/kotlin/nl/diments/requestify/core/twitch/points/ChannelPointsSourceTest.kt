@@ -648,6 +648,27 @@ class ChannelPointsSourceTest {
     }
 
     @Test
+    fun aRedemptionThatSpotifyNeverPlaysIsRefunded() = runTest {
+        val h = harness()
+        h.rig.intake.start()
+        h.redeem("red1", link(idA))
+        awaitUntil("queued") { h.rig.queued.isNotEmpty() }
+        for (song in 0..11) {
+            val listed = (song + 1..song + 20).map { track("own-$it", "Own") }
+            h.rig.player.queueTracks = SpotifyResult.Ok(listed)
+            h.rig.player.userQueueResult = SpotifyResult.Ok(listed.map { it.id })
+            h.rig.player.plays(track("own-$song", "Own"), progressMs = 190_000)
+            if (song == 0) h.rig.controller.start()
+            advanceTimeBy(15_000)
+            runCurrent()
+        }
+        settle()
+        assertNull(h.rig.controller.handedOver.value)
+        assertEquals(listOf(OutboxEntry(REWARD, "red1", CANCELED)), h.outboxed)
+        assertEquals(listOf(true), h.rig.rejectedEntries.map { it.refunded })
+    }
+
+    @Test
     fun lifecycleRunsWhileTheSessionIsStopped() = runTest {
         saveQueue(PersistedPlayback(queue = RequestQueue(listOf(cp("redQ", "q".repeat(22), "v1")))))
         val h = harness(start = false)

@@ -100,6 +100,8 @@ class LogRowsTest {
         assertTrue(problem(LogStep.Queued(1), LogStep.Removed(RemoveReason.WrongSong), LogStep.RefundPending(1)), "refund pending")
         assertFalse(problem(LogStep.Queued(1), LogStep.Removed(RemoveReason.WrongSong), LogStep.RefundPending(1), LogStep.Refunded))
         assertTrue(problem(LogStep.Queued(1), LogStep.Removed(RemoveReason.WrongSong), LogStep.RefundGaveUp), "refund given up")
+        assertTrue(problem(LogStep.HandedOver, LogStep.Removed(RemoveReason.NotPlayed)), "it is in Rejected")
+        assertFalse(problem(LogStep.Queued(1), LogStep.Removed(RemoveReason.Streamer)))
         assertFalse(problem(LogStep.Ignored()), "a donation without a link is not a problem")
         assertFalse(problem(LogStep.Queued(1), LogStep.Played))
         assertTrue(

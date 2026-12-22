@@ -1321,6 +1321,95 @@ class RequestIntakeTest {
         assertEquals(listOf("cp:reward:red1", "cp:reward:red2"), records.map { it.incoming.sourceRef }, "the Log knows which it was")
     }
 
+    /** Own song [n] plays, near its end, and Spotify lists the 19 or 20 after it and then [shows]. */
+    private fun TestScope.ownSongPlays(p: Parts, n: Int, shows: Request? = null) {
+        val ids = (n + 1..n + 20).map { "own-$it" }.let { if (shows == null) it else it.dropLast(1) + shows.track.id }
+        p.player.queueTracks = SpotifyResult.Ok(ids.map(::track))
+        p.player.userQueueResult = SpotifyResult.Ok(ids)
+        p.player.plays(track("own-$n"), progressMs = 190_000)
+        pass(5_000)
+    }
+
+    /** Spotify took [first] twice and does not list it, with [behind] waiting; ten songs without it are over at song 11. */
+    private fun TestScope.partsWithAStuckRequest(first: Request, vararg behind: Request, upTo: Int = 11): Parts {
+        val p = parts()
+        p.intake.start()
+        ownSongPlays(p, 0)
+        listOf(first, *behind).forEach(p.controller::enqueue)
+        p.controller.start()
+        for (n in 0..upTo) ownSongPlays(p, n)
+        assertEquals(List(2) { first.track.uri }, p.player.callsTo("addToQueue").map { it.arg }.take(2))
+        return p
+    }
+
+    @Test
+    fun aRequestThatSpotifyNeverPlaysGoesToRejectedAndTheNextOneGoes() = runTest {
+        val p = partsWithAStuckRequest(paidRequest("p1"), paidRequest("p2"), upTo = 10)
+        assertEquals("p1", p.controller.handedOver.value?.id)
+        assertTrue(p.rejected.entries.value.isEmpty())
+        val events = mutableListOf<RequestEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { p.controller.events.collect { events += it } }
+
+        ownSongPlays(p, 11)
+        val entry = p.rejected.entries.value.single()
+        assertEquals(listOf<Any?>("p1", RejectReason.Unplayable, Payment.Bits(100), paidRequest("p1")), listOf(entry.id, entry.reason, entry.payment, entry.request))
+        assertEquals(listOf("p1"), rejectedOnDisk())
+        assertEquals("p2", p.controller.handedOver.value?.id)
+        assertEquals(listOf(RequestEvent.Removed(paidRequest("p1"), RemoveReason.NotPlayed), RequestEvent.HandedOver(paidRequest("p2"))), events)
+
+        p.intake.addAnyway("p1")
+        runCurrent()
+        assertEquals(listOf("p1"), p.queued().map { it.id })
+        assertTrue(p.rejected.entries.value.isEmpty())
+    }
+
+    @Test
+    fun theStreamersOwnSongThatNeverPlaysIsListedToo() = runTest {
+        val p = partsWithAStuckRequest(paidRequest("own", source = RequestSource.MANUAL))
+        assertNull(p.controller.handedOver.value)
+        assertEquals(listOf("own" to RejectReason.Unplayable), p.rejected.entries.value.map { it.id to it.reason })
+    }
+
+    @Test
+    fun aRequestThatNeverPlaysStaysUntilRejectedIsSaved() = runTest {
+        val p = partsWithAStuckRequest(paidRequest("p1"), upTo = 10)
+        breakWrites("rejected.json")
+        ownSongPlays(p, 11)
+        assertEquals("p1", p.controller.handedOver.value?.id, "else a crash now would lose it")
+        assertEquals("p1", queueOnDisk().handedOver?.id)
+
+        healWrites("rejected.json")
+        pass(30_000)
+        assertNull(p.controller.handedOver.value)
+        assertEquals(listOf("p1"), rejectedOnDisk())
+    }
+
+    @Test
+    fun aRequestThatShowsUpBeforeRejectedIsSavedStaysWithSpotify() = runTest {
+        val p = partsWithAStuckRequest(paidRequest("p1"), upTo = 10)
+        breakWrites("rejected.json")
+        ownSongPlays(p, 11)
+        ownSongPlays(p, 12, shows = paidRequest("p1"))
+        healWrites("rejected.json")
+        pass(30_000)
+        assertEquals("p1", p.controller.handedOver.value?.id)
+        assertTrue(p.rejected.entries.value.isEmpty(), "not in both")
+    }
+
+    @Test
+    fun addAnywayBeforeRejectedIsSavedKeepsTheRequestWithSpotify() = runTest {
+        val p = partsWithAStuckRequest(paidRequest("p1"), upTo = 10)
+        breakWrites("rejected.json")
+        ownSongPlays(p, 11)
+        p.intake.addAnyway("p1")
+        runCurrent()
+        healWrites("rejected.json")
+        pass(30_000)
+        assertEquals("p1", p.controller.handedOver.value?.id, "one of it, and not lost")
+        assertTrue(p.queued().isEmpty())
+        assertTrue(p.rejected.entries.value.isEmpty())
+    }
+
     /** [request] is being sent to Spotify, which does not answer until the gate opens. */
     private fun TestScope.partsWhileHandingOver(request: Request, answer: SpotifyResult<Unit>): Pair<Parts, CompletableDeferred<Unit>> {
         val p = parts()

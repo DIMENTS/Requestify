@@ -58,6 +58,9 @@ enum class RemoveReason {
 
     /** A blacklist sweep moved it to the Rejected list. */
     @SerialName("blacklisted") Blacklisted,
+
+    /** Spotify took it but never played it: it moved to the Rejected list. */
+    @SerialName("not_played") NotPlayed,
 }
 
 /**
