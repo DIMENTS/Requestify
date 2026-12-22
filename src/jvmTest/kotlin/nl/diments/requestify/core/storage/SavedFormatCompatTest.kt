@@ -137,6 +137,26 @@ class SavedFormatCompatTest {
     }
 
     @Test
+    fun aHandedOverRequestThatWasClearedIsPinned() {
+        val file = dir.resolve("queue.json")
+        fun saved(more: String) {
+            file.writeText(
+                """{"handedOver":{"id":"r1","track":{"id":"t1","uri":"spotify:track:t1","name":"S","artists":["A"],""" +
+                    """"durationMs":1000,"explicit":false,"albumArtUrl":null},"requester":{"displayName":"V","login":"v"},""" +
+                    """"source":"CHAT","payment":null,"createdAtEpochMs":5},"handedOverAtEpochMs":6$more}""",
+            )
+        }
+        val store = QueueStore(JsonFileStore(file, PersistedPlayback.serializer()) { PersistedPlayback() })
+        saved("")
+        assertEquals(false, store.load().handedOverCleared, "saved before it was kept")
+        saved(""","handedOverCleared":true""")
+        assertEquals(true, store.load().handedOverCleared)
+        val json = AppJson.instance.encodeToJsonElement(PersistedPlayback.serializer(), store.load()).jsonObject
+        assertEquals("true", json.getValue("handedOverCleared").jsonPrimitive.content)
+        assertNothingMovedAside()
+    }
+
+    @Test
     fun aRequestThatWasPutBackIsPinned() {
         val file = dir.resolve("queue.json")
         file.writeText(

@@ -23,7 +23,8 @@ data class LastPlayed(
 
 /**
  * [handedOverAtEpochMs] is when [handedOver] went to Spotify's queue (wall time); null without it, and in files
- * written before it was kept.
+ * written before it was kept. [handedOverCleared]: the end-of-stream clear came after that, so [handedOver] no longer goes
+ * back to [queue] when Spotify does not play it.
  */
 @Serializable
 data class PersistedPlayback(
@@ -33,6 +34,7 @@ data class PersistedPlayback(
     val history: List<PlayedEntry> = emptyList(),
     val lastPlayed: LastPlayed? = null,
     val handedOverAtEpochMs: Long? = null,
+    val handedOverCleared: Boolean = false,
 )
 
 class QueueStore(private val file: JsonFileStore<PersistedPlayback>) {

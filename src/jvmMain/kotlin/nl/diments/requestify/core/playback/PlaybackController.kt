@@ -32,6 +32,7 @@ import kotlinx.coroutines.withContext
 import nl.diments.requestify.core.model.RejectReason
 import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.Track
+import nl.diments.requestify.core.model.isFreeViewerRequest
 import nl.diments.requestify.core.queue.PersistedPlayback
 import nl.diments.requestify.core.queue.PlayedEntry
 import nl.diments.requestify.core.queue.QueuePlace
@@ -107,8 +108,8 @@ sealed interface SpotifyHealth {
  * A failed Spotify call never drops a request: it stays where it was and the next tick tries again.
  *
  * Nothing is handed over or saved before the saved state has been read. While it cannot be read ([loadError]),
- * edits wait in order and are applied on top of it once a later tick or edit reads it; [submit] and
- * [removeMatching] wait for it themselves, as they answer with what they did.
+ * edits wait in order and are applied on top of it once a later tick or edit reads it; [submit], [removeMatching] and
+ * [clearFreeRequests] wait for it themselves, as they answer with what they did.
  *
  * Spotify limits the calls an app may make, so it is polled no more than needed ([PollPace]), and least while nobody
  * needs to know what plays: not [engaged], and no request queued, handed over or playing. A change, a button,
@@ -239,6 +240,12 @@ class PlaybackController(
 
     /** When [handedOver] went to Spotify (wall time); set and cleared with it, and saved with it. */
     private var handedOverAt: Long? = null
+
+    /**
+     * [handedOver] was there when [clearFreeRequests] cleared: when Spotify does not play it after all, it leaves instead of
+     * going back to the queue ([leaveCleared]). Cleared and saved with it. Guarded by [stateMutex].
+     */
+    private var handedOverCleared = false
 
     /** The pause or resume Spotify has not confirmed yet. Guarded by [stateMutex]; never saved. */
     private var playIntent: PlayIntent? = null
@@ -472,6 +479,32 @@ class PlaybackController(
     }
 
     /**
+     * The end-of-stream clear: the free viewer requests leave for [RemoveReason.StreamEnded]. The one Spotify has leaves at
+     * once when Spotify does not list it ([handedOverOutOfSight]). Otherwise it may still play, so it stays, but it does not
+     * come back to the queue for the next stream: it leaves as soon as Spotify turns out not to have it. Waits until the
+     * saved state is loaded.
+     */
+    suspend fun clearFreeRequests() {
+        awaitLoaded()
+        withState {
+            handingOver?.let { it.cleared = it.request.isFreeViewerRequest }
+            val sent = _handedOver.value?.takeIf { it.isFreeViewerRequest }
+            if (sent != null) {
+                handedOverCleared = true
+                if (_handedOverOutOfSight.value) leaveCleared(sent)
+            }
+            takeOut(RemoveReason.StreamEnded) { queued -> queued.filter(Request::isFreeViewerRequest) }
+            wake.trySend(Unit) // under the lock, like [syncLocked]
+        }
+    }
+
+    /** [sent], the handed-over request, does not play and the stream it was for is over. Caller holds [stateMutex]. */
+    private fun leaveCleared(sent: Request) {
+        clearHandedOver()
+        unsentEvents += RequestEvent.Removed(sent, RemoveReason.StreamEnded)
+    }
+
+    /**
      * Takes the queued requests that [pick] chooses from the queue out of it in one step, and returns them in queue
      * order. Picks that are not queued (handed over, playing or unknown) are left alone, and the request being
      * handed over ([handingOver]) is not offered to [pick]: it counts as handed over. Each removed request gets a
@@ -480,17 +513,21 @@ class PlaybackController(
     suspend fun removeMatching(why: RemoveReason, pick: (List<Request>) -> List<Request>): List<Request> {
         awaitLoaded()
         return withState {
-            val offered = _queue.value.items.filter { it.id != handingOver?.request?.id }
-            val picked = pick(offered).mapTo(HashSet()) { it.id }
-            val removed = offered.filter { it.id in picked }
-            if (removed.isNotEmpty()) {
-                val removedIds = removed.mapTo(HashSet()) { it.id } // never the one being handed over
-                _queue.value = RequestQueue(_queue.value.items.filterNot { it.id in removedIds })
-                removed.forEach { unsentEvents += RequestEvent.Removed(it, why) }
-                wake.trySend(Unit) // under the lock, like [syncLocked]
-            }
-            removed
+            takeOut(why, pick).also { if (it.isNotEmpty()) wake.trySend(Unit) } // under the lock, like [syncLocked]
         }
+    }
+
+    /** What [removeMatching] does. Caller holds [stateMutex]. */
+    private fun takeOut(why: RemoveReason, pick: (List<Request>) -> List<Request>): List<Request> {
+        val offered = _queue.value.items.filter { it.id != handingOver?.request?.id }
+        val picked = pick(offered).mapTo(HashSet()) { it.id }
+        val removed = offered.filter { it.id in picked }
+        if (removed.isNotEmpty()) {
+            val removedIds = removed.mapTo(HashSet()) { it.id } // never the one being handed over
+            _queue.value = RequestQueue(_queue.value.items.filterNot { it.id in removedIds })
+            removed.forEach { unsentEvents += RequestEvent.Removed(it, why) }
+        }
+        return removed
     }
 
     /**
@@ -959,8 +996,12 @@ class PlaybackController(
         }
     }
 
-    /** What [queueEnd] knows of [sent], the request that is handed over. Caller holds [spotifyMutex] and [stateMutex]. */
+    /**
+     * What [queueEnd] knows of [sent], the request that is handed over. Out of sight after the clear, it leaves. Caller holds
+     * [spotifyMutex] and [stateMutex].
+     */
     private fun showWhetherInSight(sent: Request) {
+        if (handedOverCleared && queueEnd.outOfSight) return leaveCleared(sent)
         _handedOverOutOfSight.value = queueEnd.outOfSight
         _stuck.value = sent.takeIf { queueEnd.stuck }
     }
@@ -1026,8 +1067,8 @@ class PlaybackController(
      * is listed ([queueEnd]). Then, when it is in [playedSince] (Spotify's recently played since its hand-over), it
      * played while nobody watched, e.g. while the app was closed: it gets its [RequestEvent.Started] and goes to
      * history. Otherwise (also when that read failed, [playedSince] null) it goes back to the head: rather played twice
-     * than, paid for, never. A failed queue check never gets here, so [lastItemId] stays put and the next tick settles
-     * the change again.
+     * than, paid for, never. Only one that [clearFreeRequests] cleared leaves then. A failed queue check never gets here, so
+     * [lastItemId] stays put and the next tick settles the change again.
      */
     private fun settleTrackChange(trackId: String?, spotifyQueue: List<String>?, playedSince: List<RecentTrack>?) {
         playing?.let {
@@ -1048,6 +1089,8 @@ class PlaybackController(
                 clearHandedOver()
             } else if (queueEnd.stillHas(sent.track.id, spotifyQueue, song = trackId) || (queueEnd.stuck && nextWaits())) {
                 showWhetherInSight(sent) // one that is stuck does not go again first: the next one waited long enough
+            } else if (handedOverCleared) {
+                leaveCleared(sent)
             } else {
                 _queue.value = _queue.value.addFirst(sent)
                 clearHandedOver()
@@ -1080,6 +1123,7 @@ class PlaybackController(
         _handedOverOutOfSight.value = false
         _stuck.value = null
         handedOverAt = null
+        handedOverCleared = false
     }
 
     /**
@@ -1110,14 +1154,20 @@ class PlaybackController(
     }
 
     /**
-     * Ends [handingOver]: when [added], the request is handed over and a removal asked for meanwhile is dropped;
-     * otherwise it stays queued, unless a removal was asked for meanwhile: then it is removed now. Caller holds
-     * [stateMutex].
+     * Ends [handingOver]: when [added], the request is handed over and a removal asked for meanwhile is dropped (but a
+     * clear still counts, see [handedOverCleared]); otherwise it stays queued, unless a removal or the clear came
+     * meanwhile: then it is removed now. Caller holds [stateMutex].
      */
     private fun handOverAnswered(added: Boolean) {
         val sending = handingOver ?: return
         handingOver = null
-        if (added) markHandedOver(sending.request) else sending.removal?.let { removeQueued(sending.request.id, it) }
+        if (added) {
+            markHandedOver(sending.request)
+            handedOverCleared = sending.cleared
+        } else {
+            val removal = sending.removal ?: if (sending.cleared) Removal(RemoveReason.StreamEnded) {} else null
+            removal?.let { removeQueued(sending.request.id, it) }
+        }
     }
 
     /**
@@ -1184,6 +1234,7 @@ class PlaybackController(
         _queue.value = saved.queue
         _handedOver.value = saved.handedOver
         handedOverAt = saved.handedOverAtEpochMs
+        handedOverCleared = saved.handedOverCleared
         playing = saved.playing
         _history.value = saved.history
         lastPlayedBook.restore(saved)
@@ -1217,6 +1268,7 @@ class PlaybackController(
             _history.value,
             lastPlayedBook.lastPlayed,
             handedOverAtEpochMs = handedOverAt,
+            handedOverCleared = handedOverCleared,
         )
         if (snapshot == lastSaved) {
             _persistError.value = null // e.g. an unsaved edit was undone: nothing is left unsaved
@@ -1252,9 +1304,13 @@ class PlaybackController(
     /** A pause or resume Spotify has not confirmed yet: [shown] is what it showed, until [untilEpochMs]. */
     private class PlayIntent(val shown: NowPlaying, val untilEpochMs: Long)
 
-    /** [request] is being sent to Spotify's queue; [removal] is the first removal asked for meanwhile. */
+    /**
+     * [request] is being sent to Spotify's queue; [removal] is the first removal asked for meanwhile. [cleared]: the
+     * end-of-stream clear came meanwhile, and it is a free viewer request.
+     */
     private class HandingOver(val request: Request) {
         var removal: Removal? = null
+        var cleared = false
     }
 
     /** A removal that was asked for: [why], and who hears of it once the request is out. */

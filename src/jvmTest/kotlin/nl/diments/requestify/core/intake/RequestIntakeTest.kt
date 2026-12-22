@@ -1738,6 +1738,154 @@ class RequestIntakeTest {
         assertTrue(p.rejected.entries.value.isEmpty())
     }
 
+    /** A free request, paid with Channel Points. */
+    private fun points(id: String, artistId: String = "bad") =
+        paidRequest(id, artistId, RequestSource.CHANNEL_POINTS).copy(payment = null, sourceRef = "cp:reward:$id")
+
+    /** What leaves without playing from now on, and why. */
+    private fun TestScope.removedOf(p: Parts): List<Pair<String, RemoveReason>> {
+        val seen = mutableListOf<Pair<String, RemoveReason>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            p.controller.events.collect { if (it is RequestEvent.Removed) seen += it.request.id to it.why }
+        }
+        return seen
+    }
+
+    /** The stream ends for good: requests are closed and the free ones are cleared, as the app does. */
+    private suspend fun TestScope.streamEnds(p: Parts) {
+        open.value = false
+        p.controller.clearFreeRequests()
+        p.controller.awaitSaved()
+        pass(1_000)
+    }
+
+    /** The app is closed; [parts] opens it again on what it saved. */
+    private fun Parts.close() {
+        controller.stop()
+        job.cancel()
+    }
+
+    /** Spotify took [request], with [behind] waiting, and plays it after the song that is nearly over. */
+    private fun TestScope.partsWithOneAtSpotify(request: Request, vararg behind: Request): Parts {
+        val p = parts()
+        p.intake.start()
+        p.player.userQueueResult = SpotifyResult.Ok(listOf(request.track.id))
+        p.player.queueTracks = SpotifyResult.Ok(listOf(request.track))
+        p.player.plays(track("own-0"), progressMs = 190_000)
+        p.controller.enqueue(request)
+        p.controller.start()
+        pass(3_000)
+        assertEquals(request.id, p.controller.handedOver.value?.id)
+        behind.forEach(p.controller::enqueue)
+        runCurrent()
+        return p
+    }
+
+    /** Own song [n] plays, [progressMs] in, and Spotify has nothing else: what was handed over is gone. */
+    private fun TestScope.spotifyLostIt(p: Parts, n: Int, progressMs: Long) {
+        p.player.userQueueResult = SpotifyResult.Ok(emptyList())
+        p.player.queueTracks = SpotifyResult.Ok(emptyList())
+        p.player.plays(track("own-$n"), progressMs)
+        pass(5_000)
+    }
+
+    @Test
+    fun aFreeRequestThatSpotifyNeverPlaysIsClearedAtTheEndOfTheStream() = runTest {
+        val p = partsWithAStuckRequest(points("old"), upTo = 14)
+        assertEquals("old", p.controller.stuck.value?.id, "nobody waits for it")
+        val removed = removedOf(p)
+        streamEnds(p)
+        assertEquals(listOf("old" to RemoveReason.StreamEnded), removed)
+        assertNull(p.controller.handedOver.value)
+    }
+
+    @Test
+    fun aFreeRequestThatSpotifyDidNotPlayDoesNotHoldUpTheNextStream() = runTest {
+        val first = partsWithAStuckRequest(points("old"), points("behind"), upTo = 5)
+        val removed = removedOf(first)
+        streamEnds(first)
+        first.close()
+
+        val p = parts()
+        p.intake.start()
+        ownSongPlays(p, 100)
+        p.controller.start()
+        ownSongPlays(p, 101)
+        open.value = true
+        p.controller.enqueue(points("new"))
+        ownSongPlays(p, 102)
+        assertEquals("new", p.controller.handedOver.value?.id)
+        p.controller.enqueue(paidRequest("tip"))
+        p.player.plays(points("new").track, progressMs = 190_000)
+        pass(5_000)
+        assertEquals("tip", p.controller.handedOver.value?.id)
+        assertEquals(listOf("old" to RemoveReason.StreamEnded, "behind" to RemoveReason.StreamEnded), removed)
+    }
+
+    @Test
+    fun aFreeRequestWithSpotifyWhenThePcWentOffIsClearedOnceSpotifyTurnsOutNotToHaveIt() = runTest {
+        partsWithOneAtSpotify(points("old"), points("behind")).close()
+
+        val second = parts()
+        val cleared = removedOf(second)
+        second.controller.start()
+        streamEnds(second)
+        assertEquals(listOf("behind" to RemoveReason.StreamEnded), cleared)
+        assertEquals("old", second.controller.handedOver.value?.id, "Spotify can still play it")
+        second.close() // before Spotify played anything
+
+        val p = parts()
+        val removed = removedOf(p)
+        p.controller.start()
+        spotifyLostIt(p, 9, progressMs = 10_000)
+        assertEquals(listOf("old" to RemoveReason.StreamEnded), removed)
+        assertEquals(PersistedPlayback(), queueOnDisk().copy(lastPlayed = null), "nothing is left for the next stream")
+    }
+
+    @Test
+    fun aClearedRequestThatSpotifyPlaysAfterAllIsNotTakenOut() = runTest {
+        val p = partsWithOneAtSpotify(points("old"))
+        val events = mutableListOf<RequestEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { p.controller.events.collect { events += it } }
+        streamEnds(p)
+        p.player.plays(points("old").track, progressMs = 1_000)
+        pass(20_000)
+        assertEquals(points("old"), p.controller.nowPlaying.value?.request)
+        assertEquals(listOf<RequestEvent>(RequestEvent.Started(points("old"))), events)
+    }
+
+    @Test
+    fun aPaidRequestThatSpotifyLosesAfterTheStreamWaitsForTheNextOne() = runTest {
+        val p = partsWithOneAtSpotify(paidRequest("p1"), points("free"))
+        val removed = removedOf(p)
+        streamEnds(p)
+        spotifyLostIt(p, 1, progressMs = 10_000)
+        assertEquals(listOf("free" to RemoveReason.StreamEnded), removed)
+        assertEquals(listOf("p1"), p.queued().map { it.id })
+    }
+
+    @Test
+    fun aFreeRequestOnItsWayToSpotifyAtTheEndOfTheStreamIsClearedWhenSpotifyDoesNotPlayIt() = runTest {
+        val (refused, answersNo) = partsWhileHandingOver(points("old"), SpotifyResult.Failed("no"))
+        val removed = removedOf(refused)
+        streamEnds(refused)
+        assertEquals(emptyList(), removed, "Spotify may take it")
+        answersNo.complete(Unit)
+        pass(1_000)
+        assertEquals(listOf("old" to RemoveReason.StreamEnded), removed)
+        refused.close()
+
+        open.value = true
+        val (taken, answersYes) = partsWhileHandingOver(points("old2"), SpotifyResult.Ok(Unit))
+        val removedLater = removedOf(taken)
+        streamEnds(taken)
+        answersYes.complete(Unit)
+        pass(1_000)
+        assertEquals("old2", taken.controller.handedOver.value?.id)
+        spotifyLostIt(taken, 1, progressMs = 10_000)
+        assertEquals(listOf("old2" to RemoveReason.StreamEnded), removedLater)
+    }
+
     /** [request] is being sent to Spotify, which does not answer until the gate opens. */
     private fun TestScope.partsWhileHandingOver(request: Request, answer: SpotifyResult<Unit>): Pair<Parts, CompletableDeferred<Unit>> {
         val p = parts()

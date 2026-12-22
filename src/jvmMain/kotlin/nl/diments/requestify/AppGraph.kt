@@ -40,9 +40,7 @@ import nl.diments.requestify.core.intake.RejectedEntry
 import nl.diments.requestify.core.intake.RejectedStore
 import nl.diments.requestify.core.intake.RememberingCatalog
 import nl.diments.requestify.core.intake.RequestIntake
-import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.RequestSource
-import nl.diments.requestify.core.model.isFreeViewerRequest
 import nl.diments.requestify.core.donations.DonationCursorStore
 import nl.diments.requestify.core.donations.DonationCursors
 import nl.diments.requestify.core.donations.DonationHandler
@@ -86,7 +84,6 @@ import nl.diments.requestify.core.health.connectionProblems
 import nl.diments.requestify.core.health.problemsOverTime
 import nl.diments.requestify.ui.log.LogViewModel
 import nl.diments.requestify.ui.setup.DonationsSetupViewModel
-import nl.diments.requestify.core.playback.RemoveReason
 import nl.diments.requestify.core.queue.PersistedPlayback
 import nl.diments.requestify.core.queue.QueueStore
 import nl.diments.requestify.core.secrets.SecretKeys
@@ -235,7 +232,7 @@ class AppGraph(
         scope = scope,
         clock = System::currentTimeMillis,
         onStreamEnded = {
-            controller.removeMatching(RemoveReason.StreamEnded) { it.filter(Request::isFreeViewerRequest) }
+            controller.clearFreeRequests()
             controller.awaitSaved()
         },
         context = saveContext,

@@ -888,6 +888,26 @@ class AppGraphTest {
         }
     }
 
+    /** The request was with Spotify when the PC went off; now Spotify plays something else and no longer has it. */
+    @Test
+    fun aStreamThatEndedWhileTheAppWasClosedRefundsTheRedemptionSpotifyHadToo() = runBlocking {
+        queueRedemption(withSpotify = true)
+        val secrets = loggedInToBoth()
+        JsonFileStore(AppPaths(dir).streamFile, StreamState.serializer()) { StreamState() }
+            .write(StreamState(live = false, offlineSinceMs = 1L))
+        val services = Services().apply {
+            streamLive = false
+            playingAtMs = 197_000
+            spotifyQueueIsEmpty = true
+        }
+
+        withGraph(services, secrets) { graph ->
+            await("the refund sent") { services.calls.any { it.endsWith("/helix/channel_points/custom_rewards/redemptions") } }
+            await("nothing left on Home") { graph.home.state.value.let { it.handedOver == null && it.queue.isEmpty() } }
+        }
+        assertEquals(emptyList(), services.handedOver.toList(), "it never went to Spotify again")
+    }
+
     @Test
     fun aStreamSavedLiveKeepsRequestsClosedUntilTwitchConfirmsIt() = runTest {
         JsonFileStore(AppPaths(dir).settingsFile, Settings.serializer()) { Settings() }
@@ -978,8 +998,8 @@ class AppGraphTest {
         }
     }
 
-    /** Saves a queue holding one request of Requestify's own reward (redemption `red-1`). */
-    private fun queueRedemption() {
+    /** Saves a queue holding one request of Requestify's own reward (redemption `red-1`), or [withSpotify] when it went there. */
+    private fun queueRedemption(withSpotify: Boolean = false) {
         val request = Request(
             id = "red-1",
             track = Track(TRACK_A, "spotify:track:$TRACK_A", "Alpha", listOf("Artist"), 200_000, false, null, emptyList()),
@@ -990,7 +1010,7 @@ class AppGraphTest {
             sourceRef = ChannelPointsRef(rewardId = "rw-1", redemptionId = "red-1", managed = true).format(),
         )
         JsonFileStore(AppPaths(dir).queueFile, PersistedPlayback.serializer()) { PersistedPlayback() }
-            .write(PersistedPlayback(queue = RequestQueue(listOf(request))))
+            .write(if (withSpotify) PersistedPlayback(handedOver = request) else PersistedPlayback(queue = RequestQueue(listOf(request))))
     }
 
     /** What redemptions.json holds. */
@@ -1164,6 +1184,9 @@ class AppGraphTest {
         /** While set, Spotify plays the streamer's own song of 200 s, and is this far in it; null: nothing plays. */
         @Volatile var playingAtMs: Long? = null
 
+        /** Spotify answers what its queue holds: nothing. Otherwise it does not answer. */
+        @Volatile var spotifyQueueIsEmpty = false
+
         /** The tracks that were sent to Spotify's queue. */
         val handedOver = CopyOnWriteArrayList<String>()
 
@@ -1233,6 +1256,8 @@ class AppGraphTest {
                     handedOver += request.url.parameters["uri"].orEmpty()
                     respond("", HttpStatusCode.NoContent)
                 }
+                host == "api.spotify.com" && path == "/v1/me/player/queue" && spotifyQueueIsEmpty ->
+                    respond("""{"currently_playing":null,"queue":[]}""", HttpStatusCode.OK, json)
                 host == "api.spotify.com" -> respondError(HttpStatusCode.ServiceUnavailable)
                 host == "api.streamelements.com" -> when {
                     tipCurrency == null -> respondError(HttpStatusCode.ServiceUnavailable)
