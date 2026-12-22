@@ -22,14 +22,17 @@ data class PlaybackSnapshot(
     val queuePlays: Boolean = true,
     /** A local file or a podcast episode plays (or is paused), so there is no [nowPlaying]. */
     val namelessPlays: Boolean = false,
+    /** Spotify does not list [handedOver] ([PlaybackController.handedOverOutOfSight]). */
+    val handedOverOutOfSight: Boolean = false,
 ) {
     /**
      * About how long, at [nowMs], until the queued request at [index] plays: the rest of the track Spotify plays now,
      * then the handed-over request and the queued ones before it. Null when that cannot be told: nothing goes to
-     * Spotify ([queuePlays]), or it is not known what is left of the track that plays ([restOfTrackMs]).
+     * Spotify ([queuePlays]), it is not known what is left of the track that plays ([restOfTrackMs]), or the handed-over
+     * request is behind who knows how many of the streamer's own songs ([handedOverOutOfSight]).
      */
     fun waitMs(index: Int, nowMs: Long): Long? {
-        if (!queuePlays) return null
+        if (!queuePlays || handedOverOutOfSight) return null
         val restOfTrackMs = restOfTrackMs(nowMs) ?: return null
         return restOfTrackMs + (handedOver?.track?.durationMs ?: 0) + queue.take(index).sumOf { it.track.durationMs }
     }

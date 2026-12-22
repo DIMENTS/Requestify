@@ -461,10 +461,12 @@
     <string name="chat_song_unknown">I can’t see which song is playing right now.</string>
     <string name="chat_song_started">your song is playing now: %1$s – %2$s</string>
     <string name="chat_queue_next">Next: %1$s – %2$s</string>
+    <string name="chat_queue_sent">Sent to Spotify: %1$s – %2$s</string>
     <string name="chat_queue_item">%1$d. %2$s – %3$s</string>
     <string name="chat_queue_you">You are at %1$s</string>
     <string name="chat_queue_wait">%1$s (≈ %2$d min)</string>
     <string name="chat_queue_you_next">Your song is next</string>
+    <string name="chat_queue_you_sent">Your song can take a while</string>
     <string name="chat_queue_empty">The queue is empty.</string>
     <string name="chat_wrongsong_removed">Removed: %1$s – %2$s</string>
     <string name="chat_wrongsong_none">You have no song in the queue.</string>

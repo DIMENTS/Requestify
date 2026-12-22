@@ -62,6 +62,7 @@ class ChatRepliesTest {
             add(replies.song(ownMusic, 0, null))
             add(replies.song(nothing, 0, null))
             add(replies.queue(snapshot, "u1", 0, null))
+            add(replies.queue(snapshot.copy(handedOverOutOfSight = true), "u1", 0, null))
             add(replies.queue(nothing, "u1", 0, null))
             add(replies.queue(snapshot.copy(handedOver = null), null, 0, null))
             add(replies.wrongSong(request, null))
@@ -135,6 +136,23 @@ class ChatRepliesTest {
         Locale.setDefault(Locale.ENGLISH)
         assertEquals("Next: Song 0 – Artist", ChatReplies().queue(snapshot(handedOver = "u2"), "u1", 20_000, null))
         assertEquals("Next: Song 0 – Artist", ChatReplies().queue(snapshot(handedOver = "u2"), null, 20_000, null))
+    }
+
+    /** Spotify does not list it: it is behind at least 20 songs of the streamer's own, or Spotify dropped it. */
+    @Test
+    fun aRequestThatSpotifyDoesNotListIsNotCalledNext() = runBlocking {
+        Locale.setDefault(Locale.forLanguageTag("nl-NL"))
+        val outOfSight = snapshot("u2", handedOver = "u1").copy(handedOverOutOfSight = true)
+        assertEquals(
+            "Naar Spotify gestuurd: Song 0 – Artist; 1. Song 1 – Artist; Jouw nummer kan nog even duren",
+            ChatReplies().queue(outOfSight, "u1", 20_000, null),
+        )
+        assertEquals("Jij staat op #1", ChatReplies().queue(outOfSight, "u2", 20_000, null).substringAfterLast("; "))
+        Locale.setDefault(Locale.ENGLISH)
+        assertEquals(
+            "Sent to Spotify: Song 0 – Artist; 1. Song 1 – Artist; Your song can take a while",
+            ChatReplies().queue(outOfSight, "u1", 20_000, null),
+        )
     }
 
     private suspend fun song(playing: NowPlaying, nowMs: Long = 20_000) =

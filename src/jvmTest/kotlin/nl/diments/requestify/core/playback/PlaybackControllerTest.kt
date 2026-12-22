@@ -406,6 +406,10 @@ class PlaybackControllerTest {
         val events = mutableListOf<RequestEvent>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { controller.events.collect { events += it } }
         assertTrue(controller.handedOverOutOfSight.value)
+        for (state in listOf(controller.snapshot(), controller.loadedSnapshot())) {
+            assertTrue(state.handedOverOutOfSight)
+            assertNull(state.waitMs(0, testScheduler.currentTime), "nobody knows how many songs come first")
+        }
 
         controller.remove(r1.id)
         runCurrent()

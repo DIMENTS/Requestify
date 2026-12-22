@@ -31,9 +31,11 @@ import nl.diments.requestify.resources.chat_denied_vips
 import nl.diments.requestify.resources.chat_queue_empty
 import nl.diments.requestify.resources.chat_queue_item
 import nl.diments.requestify.resources.chat_queue_next
+import nl.diments.requestify.resources.chat_queue_sent
 import nl.diments.requestify.resources.chat_queue_wait
 import nl.diments.requestify.resources.chat_queue_you
 import nl.diments.requestify.resources.chat_queue_you_next
+import nl.diments.requestify.resources.chat_queue_you_sent
 import nl.diments.requestify.resources.chat_refunded
 import nl.diments.requestify.resources.chat_remove_none
 import nl.diments.requestify.resources.chat_remove_usage
@@ -167,17 +169,20 @@ class ChatReplies(private val lastRound: () -> Boolean = { false }) {
 
     /**
      * The request handed over to Spotify, then the next [QUEUE_ITEMS] numbered, then where the asker's own requests
-     * are and about how long that takes at [nowMs], when that can be told. Never longer than [MAX_CHARS]: numbered
-     * items are dropped from the end, whole, and then the asker's last positions.
+     * are and about how long that takes at [nowMs], when that can be told. One handed over that Spotify does not list is
+     * not called next: many of the streamer's own songs can come first. Never longer than [MAX_CHARS]: numbered items are
+     * dropped from the end, whole, and then the asker's last positions.
      */
     suspend fun queue(snapshot: PlaybackSnapshot, askerId: String?, nowMs: Long, mention: String?): String {
         fun Request.isAskers() = askerId != null && requester.twitchUserId == askerId
         val prefix = mention.orEmpty()
-        val next = snapshot.handedOver?.let { getString(Res.string.chat_queue_next, it.track.name, artistsOf(it.track)) }
+        val nextText = if (snapshot.handedOverOutOfSight) Res.string.chat_queue_sent else Res.string.chat_queue_next
+        val next = snapshot.handedOver?.let { getString(nextText, it.track.name, artistsOf(it.track)) }
         val items = snapshot.queue.take(QUEUE_ITEMS).mapIndexed { i, r ->
             getString(Res.string.chat_queue_item, i + 1, r.track.name, artistsOf(r.track))
         }
-        val youNext = snapshot.handedOver?.takeIf { it.isAskers() }?.let { getString(Res.string.chat_queue_you_next) }
+        val youNextText = if (snapshot.handedOverOutOfSight) Res.string.chat_queue_you_sent else Res.string.chat_queue_you_next
+        val youNext = snapshot.handedOver?.takeIf { it.isAskers() }?.let { getString(youNextText) }
         val own = snapshot.queue.withIndex().filter { it.value.isAskers() }.map { (index, _) ->
             val position = "#${index + 1}"
             snapshot.waitMs(index, nowMs)?.let { getString(Res.string.chat_queue_wait, position, minutes(it).coerceAtLeast(1)) } ?: position

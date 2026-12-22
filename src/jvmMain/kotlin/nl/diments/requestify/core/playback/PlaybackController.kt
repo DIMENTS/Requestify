@@ -620,6 +620,7 @@ class PlaybackController(
         nowPlaying = now,
         queuePlays = requestsOpen.value && spotifyTakesRequests(),
         namelessPlays = now == null && lastItemId != null,
+        handedOverOutOfSight = _handedOverOutOfSight.value,
     )
 
     /** Not while a quota is used up or the login does not work: that lasts, for hours perhaps. */

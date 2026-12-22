@@ -461,10 +461,12 @@
     <string name="chat_song_unknown">Ik kan nu niet zien welk nummer er speelt.</string>
     <string name="chat_song_started">je nummer speelt nu: %1$s – %2$s</string>
     <string name="chat_queue_next">Straks: %1$s – %2$s</string>
+    <string name="chat_queue_sent">Naar Spotify gestuurd: %1$s – %2$s</string>
     <string name="chat_queue_item">%1$d. %2$s – %3$s</string>
     <string name="chat_queue_you">Jij staat op %1$s</string>
     <string name="chat_queue_wait">%1$s (≈ %2$d min)</string>
     <string name="chat_queue_you_next">Jouw nummer is het volgende</string>
+    <string name="chat_queue_you_sent">Jouw nummer kan nog even duren</string>
     <string name="chat_queue_empty">De wachtrij is leeg.</string>
     <string name="chat_wrongsong_removed">Verwijderd: %1$s – %2$s</string>
     <string name="chat_wrongsong_none">Je hebt geen nummer in de wachtrij.</string>
