@@ -17,6 +17,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -39,8 +40,11 @@ import nl.diments.requestify.core.donations.donolink.DonoLinkResult
 import nl.diments.requestify.core.donations.donolink.DonoLinkSource
 import nl.diments.requestify.core.model.Payment
 import nl.diments.requestify.core.model.RejectReason
+import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.Requester
+import nl.diments.requestify.core.queue.PersistedPlayback
+import nl.diments.requestify.core.queue.PlayedEntry
 import nl.diments.requestify.core.spotify.SpotifyResult
 import nl.diments.requestify.core.twitch.chat.TwitchTestRig
 import nl.diments.requestify.core.twitch.chat.awaitUntil
@@ -505,6 +509,34 @@ class DonationHandlerTest {
             kept.complete(Unit)
         }
         awaitUntil("kept") { kept.isCompleted }
+    }
+
+    /** Only the queue's file knows that it played, and that is read after the tip came in again. */
+    @Test
+    fun aTipThatPlayedBeforeIsNotQueuedAgainWhenQueueJsonIsReadLate() = runTest {
+        val again = tip("se-1")
+        val queueFile = dir.resolve("queue.json").toFile()
+        queueFile.mkdirs() // cannot be read
+        val h = tipHarness()
+        h.handler.arrive(again)
+        assertEquals(listOf("se-1"), h.rig.pending.pending.value.map { it.id }, "nobody can tell yet")
+        val outcome = backgroundScope.async { h.handler.decide(again) }
+        settle()
+        assertTrue(outcome.isActive, "it waits for the queue")
+
+        val played = Request(
+            "se-1", h.rig.track(idB, "Bravo"), Requester("Jan"), RequestSource.STREAMELEMENTS, Payment.Money(300, "EUR"), createdAtEpochMs = 0,
+        )
+        queueFile.delete()
+        JsonFileStore(queueFile.toPath(), PersistedPlayback.serializer()) { PersistedPlayback() }
+            .write(PersistedPlayback(history = listOf(PlayedEntry(played, playedAtEpochMs = 0))))
+        advanceTimeBy(60_000)
+        awaitUntil("decided") { outcome.isCompleted }
+        settle()
+        assertNull(outcome.getCompleted())
+        assertTrue(h.rig.queued.isEmpty())
+        assertTrue(h.rig.pending.pending.value.isEmpty())
+        assertTrue(h.sends.isEmpty(), "the donor heard of it when it was queued")
     }
 
     /** The app closes before the source got to them: Spotify may not answer in time any more. */
