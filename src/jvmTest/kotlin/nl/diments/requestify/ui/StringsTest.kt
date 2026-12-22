@@ -13,6 +13,15 @@ class StringsTest {
             .findAll(Path.of("src/commonMain/composeResources/$folder/strings.xml").readText())
             .associate { it.groupValues[1] to it.groupValues[2] }
 
+    /** Every `<plurals>`: its texts by quantity ("one", "other"). */
+    private fun plurals(folder: String): Map<String, Map<String, String>> =
+        Regex("""<plurals name="([^"]+)">(.*?)</plurals>""", RegexOption.DOT_MATCHES_ALL)
+            .findAll(Path.of("src/commonMain/composeResources/$folder/strings.xml").readText())
+            .associate { plural ->
+                plural.groupValues[1] to
+                    Regex("""<item quantity="([^"]+)">(.*?)</item>""").findAll(plural.groupValues[2]).associate { it.groupValues[1] to it.groupValues[2] }
+            }
+
     private val english = strings("values")
     private val dutch = strings("values-nl")
 
@@ -22,6 +31,20 @@ class StringsTest {
     fun everyStringIsInBothLanguagesWithTheSamePlaceholders() {
         assertEquals(english.keys, dutch.keys)
         for ((key, text) in english) assertEquals(placeholders(text), placeholders(dutch.getValue(key)), key)
+    }
+
+    @Test
+    fun everyPluralIsInBothLanguagesWithOneAndOther() {
+        val english = plurals("values")
+        val dutch = plurals("values-nl")
+        assertTrue(english.isNotEmpty())
+        assertEquals(english.keys, dutch.keys)
+        for ((key, texts) in english) {
+            assertEquals(setOf("one", "other"), texts.keys, key)
+            assertEquals(setOf("one", "other"), dutch.getValue(key).keys, key)
+            val other = placeholders(texts.getValue("other"))
+            for (text in texts.values + dutch.getValue(key).values) assertEquals(other, placeholders(text), "$key: $text")
+        }
     }
 
     @Test

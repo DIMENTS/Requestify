@@ -61,6 +61,7 @@ import nl.diments.requestify.resources.spotify_kind_artist
 import nl.diments.requestify.resources.spotify_kind_episode
 import nl.diments.requestify.resources.spotify_kind_playlist
 import nl.diments.requestify.resources.spotify_kind_show
+import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 
 /**
@@ -217,8 +218,8 @@ class ChatReplies {
         is RejectReason.TooShort -> getString(Res.string.chat_rejected_too_short, minSec(reason.minMs))
         is RejectReason.TooLong -> getString(Res.string.chat_rejected_too_long, minSec(reason.maxMs))
         RejectReason.Closed -> getString(Res.string.chat_rejected_closed)
-        is RejectReason.QueueFull -> getString(Res.string.chat_rejected_queue_full, reason.max)
-        is RejectReason.ViewerLimit -> getString(Res.string.chat_rejected_viewer_limit, reason.max)
+        is RejectReason.QueueFull -> getPluralString(Res.plurals.chat_rejected_queue_full, reason.max, reason.max)
+        is RejectReason.ViewerLimit -> getPluralString(Res.plurals.chat_rejected_viewer_limit, reason.max, reason.max)
         is RejectReason.Cooldown -> getString(Res.string.chat_rejected_cooldown, minSec(reason.remainingMs))
         RejectReason.Duplicate -> getString(Res.string.chat_rejected_duplicate)
         is RejectReason.BelowMinimum -> getString(Res.string.chat_rejected_below_minimum, reason.minBits)

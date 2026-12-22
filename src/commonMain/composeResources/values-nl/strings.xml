@@ -213,7 +213,10 @@
     <string name="reject_too_long">Langer dan %1$s</string>
     <string name="reject_closed">Verzoeken waren dicht</string>
     <string name="reject_queue_full">De wachtrij is vol (%1$d)</string>
-    <string name="reject_viewer_limit">Al %1$d verzoeken in de wachtrij</string>
+    <plurals name="reject_viewer_limit">
+        <item quantity="one">Al %1$d verzoek in de wachtrij</item>
+        <item quantity="other">Al %1$d verzoeken in de wachtrij</item>
+    </plurals>
     <string name="reject_cooldown">Cooldown, nog %1$s</string>
     <string name="reject_duplicate">Staat al in de wachtrij of is net gespeeld</string>
     <string name="reject_below_minimum">Onder minimum (%1$d Bits)</string>
@@ -404,8 +407,14 @@
     <string name="chat_rejected_too_short">Dat nummer is te kort (minimaal %1$s).</string>
     <string name="chat_rejected_too_long">Dat nummer is te lang (maximaal %1$s).</string>
     <string name="chat_rejected_closed">Verzoekjes zijn nu gesloten.</string>
-    <string name="chat_rejected_queue_full">De wachtrij is vol (%1$d verzoekjes).</string>
-    <string name="chat_rejected_viewer_limit">Je hebt al %1$d verzoekjes in de wachtrij.</string>
+    <plurals name="chat_rejected_queue_full">
+        <item quantity="one">De wachtrij is vol (%1$d verzoekje).</item>
+        <item quantity="other">De wachtrij is vol (%1$d verzoekjes).</item>
+    </plurals>
+    <plurals name="chat_rejected_viewer_limit">
+        <item quantity="one">Je hebt al %1$d verzoekje in de wachtrij.</item>
+        <item quantity="other">Je hebt al %1$d verzoekjes in de wachtrij.</item>
+    </plurals>
     <string name="chat_rejected_cooldown">Wacht %1$s voor je volgende verzoekje.</string>
     <string name="chat_rejected_duplicate">Dat nummer staat al in de wachtrij of is net gespeeld.</string>
     <string name="chat_rejected_below_minimum">Verzoekjes kosten minimaal %1$d Bits.</string>
@@ -533,7 +542,7 @@
     <string name="log_stream_offline">Offline · verzoeken dicht</string>
     <string name="log_stream_opened">Verzoeken met de hand geopend</string>
     <string name="log_stream_closed">Verzoeken met de hand gesloten</string>
-    <string name="log_stream_ended">Stream voorbij · %1$d gratis verzoeken gewist, %2$d terugbetaald</string>
+    <string name="log_stream_ended">Stream voorbij · gratis verzoeken gewist: %1$d, terugbetaald: %2$d</string>
     <string name="log_gap">Mogelijk gemiste %1$s tussen %2$s en %3$s</string>
     <string name="log_gap_before">Mogelijk gemiste %1$s vóór %2$s (Requestify luisterde nog niet)</string>
     <string name="log_gap_bits">Bits</string>

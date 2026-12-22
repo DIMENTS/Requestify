@@ -159,6 +159,7 @@ class RejectedListTest {
             RejectReason.TooLong(420_000) to "Longer than 7:00",
             RejectReason.Closed to "Requests were closed",
             RejectReason.QueueFull(25) to "The queue is full (25)",
+            RejectReason.ViewerLimit(1) to "Already 1 request in the queue",
             RejectReason.ViewerLimit(2) to "Already 2 requests in the queue",
             RejectReason.Cooldown(95_000) to "On cooldown, 1:35 left",
             RejectReason.Duplicate to "Already queued or played recently",

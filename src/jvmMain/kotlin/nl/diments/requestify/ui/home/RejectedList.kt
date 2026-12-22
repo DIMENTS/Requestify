@@ -63,6 +63,7 @@ import nl.diments.requestify.ui.common.requesterLabel
 import nl.diments.requestify.ui.common.sourceLabel
 import nl.diments.requestify.ui.theme.SourceChip
 import nl.diments.requestify.ui.theme.Spacing
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /** The test tag of each row of the Rejected list. */
@@ -82,7 +83,7 @@ internal fun RejectReason.text(): String = when (this) {
     is RejectReason.TooLong -> stringResource(Res.string.reject_too_long, formatDuration(maxMs))
     RejectReason.Closed -> stringResource(Res.string.reject_closed)
     is RejectReason.QueueFull -> stringResource(Res.string.reject_queue_full, max)
-    is RejectReason.ViewerLimit -> stringResource(Res.string.reject_viewer_limit, max)
+    is RejectReason.ViewerLimit -> pluralStringResource(Res.plurals.reject_viewer_limit, max, max)
     is RejectReason.Cooldown -> stringResource(Res.string.reject_cooldown, formatDuration(remainingMs))
     RejectReason.Duplicate -> stringResource(Res.string.reject_duplicate)
     is RejectReason.BelowMinimum -> stringResource(Res.string.reject_below_minimum, minBits)

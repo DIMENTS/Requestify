@@ -82,6 +82,21 @@ class ChatRepliesTest {
     }
 
     @Test
+    fun oneRequestIsNotPlural() = runBlocking {
+        suspend fun says(reason: RejectReason) =
+            ChatReplies().outcome(IntakeOutcome.Rejected(reason, track, listed = true), null, refundedPoints = false)
+        Locale.setDefault(Locale.ENGLISH)
+        assertEquals("You already have 1 request waiting.", says(RejectReason.ViewerLimit(1)))
+        assertEquals("You already have 2 requests waiting.", says(RejectReason.ViewerLimit(2)))
+        assertEquals("The queue is full (1 request).", says(RejectReason.QueueFull(1)))
+        assertEquals("The queue is full (25 requests).", says(RejectReason.QueueFull(25)))
+        Locale.setDefault(Locale.forLanguageTag("nl-NL"))
+        assertEquals("Je hebt al 1 verzoekje in de wachtrij.", says(RejectReason.ViewerLimit(1)))
+        assertEquals("Je hebt al 2 verzoekjes in de wachtrij.", says(RejectReason.ViewerLimit(2)))
+        assertEquals("De wachtrij is vol (1 verzoekje).", says(RejectReason.QueueFull(1)))
+    }
+
+    @Test
     fun noReplyStartsWithACommand() = runBlocking {
         for (locale in listOf(Locale.ENGLISH, Locale.forLanguageTag("nl-NL"))) {
             Locale.setDefault(locale)

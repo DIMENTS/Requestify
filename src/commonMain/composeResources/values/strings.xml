@@ -213,7 +213,10 @@
     <string name="reject_too_long">Longer than %1$s</string>
     <string name="reject_closed">Requests were closed</string>
     <string name="reject_queue_full">The queue is full (%1$d)</string>
-    <string name="reject_viewer_limit">Already %1$d requests in the queue</string>
+    <plurals name="reject_viewer_limit">
+        <item quantity="one">Already %1$d request in the queue</item>
+        <item quantity="other">Already %1$d requests in the queue</item>
+    </plurals>
     <string name="reject_cooldown">On cooldown, %1$s left</string>
     <string name="reject_duplicate">Already queued or played recently</string>
     <string name="reject_below_minimum">Below the minimum (%1$d Bits)</string>
@@ -404,8 +407,14 @@
     <string name="chat_rejected_too_short">That song is too short (at least %1$s).</string>
     <string name="chat_rejected_too_long">That song is too long (at most %1$s).</string>
     <string name="chat_rejected_closed">Requests are closed right now.</string>
-    <string name="chat_rejected_queue_full">The queue is full (%1$d requests).</string>
-    <string name="chat_rejected_viewer_limit">You already have %1$d requests waiting.</string>
+    <plurals name="chat_rejected_queue_full">
+        <item quantity="one">The queue is full (%1$d request).</item>
+        <item quantity="other">The queue is full (%1$d requests).</item>
+    </plurals>
+    <plurals name="chat_rejected_viewer_limit">
+        <item quantity="one">You already have %1$d request waiting.</item>
+        <item quantity="other">You already have %1$d requests waiting.</item>
+    </plurals>
     <string name="chat_rejected_cooldown">Wait %1$s before your next request.</string>
     <string name="chat_rejected_duplicate">That song is already queued or was played recently.</string>
     <string name="chat_rejected_below_minimum">Requests need at least %1$d Bits.</string>
@@ -533,7 +542,7 @@
     <string name="log_stream_offline">Offline · requests closed</string>
     <string name="log_stream_opened">Requests opened by hand</string>
     <string name="log_stream_closed">Requests closed by hand</string>
-    <string name="log_stream_ended">Stream ended · %1$d free requests cleared, %2$d refunded</string>
+    <string name="log_stream_ended">Stream ended · free requests cleared: %1$d, refunded: %2$d</string>
     <string name="log_gap">Possible missed %1$s between %2$s and %3$s</string>
     <string name="log_gap_before">Possible missed %1$s before %2$s (Requestify wasn’t listening yet)</string>
     <string name="log_gap_bits">Bits</string>
