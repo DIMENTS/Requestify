@@ -68,10 +68,13 @@ sealed interface RejectReason {
     @SerialName("viewer_limit")
     data class ViewerLimit(val max: Int) : RejectReason
 
-    /** The viewer may request again in [remainingMs]. */
+    /**
+     * The viewer may request again in [remainingMs]. [heldBack]: not for the streamer's cooldown rule, but because their
+     * last requests gave nothing (`LookupLimit`).
+     */
     @Serializable
     @SerialName("cooldown")
-    data class Cooldown(val remainingMs: Long) : RejectReason
+    data class Cooldown(val remainingMs: Long, val heldBack: Boolean = false) : RejectReason
 
     /** The track is queued, handed over or playing already, or played too recently. */
     @Serializable

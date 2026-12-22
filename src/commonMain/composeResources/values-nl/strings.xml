@@ -227,6 +227,7 @@
         <item quantity="other">Al %1$d verzoeken in de wachtrij</item>
     </plurals>
     <string name="reject_cooldown">Cooldown, nog %1$s</string>
+    <string name="reject_held_back">Te veel mislukte verzoeken, even wachten</string>
     <string name="reject_duplicate">Staat al in de wachtrij of is net gespeeld</string>
     <string name="reject_below_minimum">Onder minimum (%1$d Bits)</string>
     <string name="reject_short_link">Gebruik de open.spotify.com-link</string>

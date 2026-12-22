@@ -246,14 +246,14 @@ class RequestIntake(
     private suspend fun decideFree(incoming: IncomingRequest): IntakeOutcome {
         // Never who redeemed Channel Points: they are always answered, and get their points back.
         val chatter = incoming.requester.twitchUserId?.takeIf { incoming.source == RequestSource.CHAT }
-        chatter?.let(lookupLimit::heldMs)?.let { return IntakeOutcome.Rejected(RejectReason.Cooldown(it), null, listed = false) }
+        chatter?.let(lookupLimit::heldMs)?.let { return IntakeOutcome.Rejected(RejectReason.Cooldown(it, heldBack = true), null, listed = false) }
         val needsLookup = needsLookup(incoming)
         if (needsLookup) {
             val snapshot = controller.loadedSnapshot()
             if (!snapshot.has(incoming.id)) {
                 RuleEngine.decideWithoutSong(incoming.requester, ruleContext(snapshot, incoming.requester))
                     ?.let { return reject(incoming, it, null) }
-                chatter?.let(lookupLimit::holdBack)?.let { return reject(incoming, RejectReason.Cooldown(it), null) }
+                chatter?.let(lookupLimit::holdBack)?.let { return reject(incoming, RejectReason.Cooldown(it, heldBack = true), null) }
             }
         }
         val outcome = answer(incoming) ?: reject(incoming, RejectReason.SpotifyUnavailable, null)

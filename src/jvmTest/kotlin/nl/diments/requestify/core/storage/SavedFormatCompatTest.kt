@@ -424,7 +424,7 @@ class SavedFormatCompatTest {
             RejectReason.Closed to """{"type":"closed"}""",
             RejectReason.QueueFull(25) to """{"type":"queue_full","max":25}""",
             RejectReason.ViewerLimit(2) to """{"type":"viewer_limit","max":2}""",
-            RejectReason.Cooldown(180_000) to """{"type":"cooldown","remainingMs":180000}""",
+            RejectReason.Cooldown(180_000) to """{"type":"cooldown","remainingMs":180000,"heldBack":false}""",
             RejectReason.Duplicate to """{"type":"duplicate"}""",
             RejectReason.BelowMinimum(100) to """{"type":"below_minimum","minBits":100}""",
             RejectReason.BelowMinimumAmount(100, "EUR") to """{"type":"below_minimum_amount","minCents":100,"currency":"EUR"}""",
@@ -444,6 +444,14 @@ class SavedFormatCompatTest {
             assertEquals(json, AppJson.instance.encodeToString(RejectReason.serializer(), reason))
             assertEquals(reason, AppJson.instance.decodeFromString(RejectReason.serializer(), json))
         }
+    }
+
+    /** [RejectReason.Cooldown.heldBack] came later: a cooldown saved before it was the rule's. */
+    @Test
+    fun aCooldownSavedWithoutHeldBackIsTheRules() {
+        fun read(json: String) = AppJson.instance.decodeFromString(RejectReason.serializer(), json)
+        assertEquals(RejectReason.Cooldown(180_000), read("""{"type":"cooldown","remainingMs":180000}"""))
+        assertEquals(RejectReason.Cooldown(60_000, heldBack = true), read("""{"type":"cooldown","remainingMs":60000,"heldBack":true}"""))
     }
 
     /** The bot account (plan 6) is kept in settings.json under this name, as an account like the streamer's. */

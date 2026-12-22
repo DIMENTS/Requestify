@@ -227,6 +227,7 @@
         <item quantity="other">Already %1$d requests in the queue</item>
     </plurals>
     <string name="reject_cooldown">On cooldown, %1$s left</string>
+    <string name="reject_held_back">Too many failed requests, wait a minute</string>
     <string name="reject_duplicate">Already queued or played recently</string>
     <string name="reject_below_minimum">Below the minimum (%1$d Bits)</string>
     <string name="reject_short_link">Use the open.spotify.com link</string>

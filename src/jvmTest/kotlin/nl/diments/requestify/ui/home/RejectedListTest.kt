@@ -194,6 +194,7 @@ class RejectedListTest {
             RejectReason.ViewerLimit(1) to "Already 1 request in the queue",
             RejectReason.ViewerLimit(2) to "Already 2 requests in the queue",
             RejectReason.Cooldown(95_000) to "On cooldown, 1:35 left",
+            RejectReason.Cooldown(60_000, heldBack = true) to "Too many failed requests, wait a minute",
             RejectReason.Duplicate to "Already queued or played recently",
             RejectReason.BelowMinimum(100) to "Below the minimum (100 Bits)",
             RejectReason.ShortLinkUnresolved to "Use the open.spotify.com link",

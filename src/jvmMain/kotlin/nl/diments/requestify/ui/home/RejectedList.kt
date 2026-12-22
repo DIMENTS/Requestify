@@ -44,6 +44,7 @@ import nl.diments.requestify.resources.reject_closed
 import nl.diments.requestify.resources.reject_cooldown
 import nl.diments.requestify.resources.reject_duplicate
 import nl.diments.requestify.resources.reject_explicit
+import nl.diments.requestify.resources.reject_held_back
 import nl.diments.requestify.resources.reject_no_match
 import nl.diments.requestify.resources.reject_not_a_track
 import nl.diments.requestify.resources.reject_queue_full
@@ -90,7 +91,8 @@ internal fun RejectReason.text(): String = when (this) {
     RejectReason.Closed -> stringResource(Res.string.reject_closed)
     is RejectReason.QueueFull -> stringResource(Res.string.reject_queue_full, max)
     is RejectReason.ViewerLimit -> pluralStringResource(Res.plurals.reject_viewer_limit, max, max)
-    is RejectReason.Cooldown -> stringResource(Res.string.reject_cooldown, formatDuration(remainingMs))
+    is RejectReason.Cooldown ->
+        if (heldBack) stringResource(Res.string.reject_held_back) else stringResource(Res.string.reject_cooldown, formatDuration(remainingMs))
     RejectReason.Duplicate -> stringResource(Res.string.reject_duplicate)
     is RejectReason.BelowMinimum -> stringResource(Res.string.reject_below_minimum, minBits)
     RejectReason.ShortLinkUnresolved -> stringResource(Res.string.reject_short_link)
