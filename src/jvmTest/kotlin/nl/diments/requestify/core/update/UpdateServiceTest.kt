@@ -353,6 +353,27 @@ class UpdateServiceTest {
     }
 
     @Test
+    fun aDropIsNotTheEndOfTheStream() = runTest {
+        answer = ReleaseCheck.Found(release("0.2.1"))
+        gate.value = gate.value.copy(live = true)
+        val service = service()
+        service.start()
+        advanceTimeBy(120_001)
+        gate.value = gate.value.copy(live = false, inGrace = true) // the connection dropped: OBS is reconnecting
+        runCurrent()
+        assertEquals(0, downloads, "the stream may come back any moment")
+        service.checkNow()
+        runCurrent()
+        assertEquals(0, downloads, "nor after a check by hand meanwhile")
+        assertEquals(UpdateState.WaitingForOffline(AppVersion(0, 2, 1)), service.state.value)
+
+        gate.value = gate.value.copy(inGrace = false) // it did not
+        runCurrent()
+        assertEquals(1, downloads)
+        assertIs<UpdateState.Ready>(service.state.value)
+    }
+
+    @Test
     fun anInstallWaitingForARebootIsNoFailure() = runTest {
         store.savePending(pendingOf(release("0.2.1"), attempts = 1, from = "0.2.0"))
         dir.resolve("install-exit-code.txt").writeText("0") // 3010 or 1641, mapped by the helper

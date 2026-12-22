@@ -55,6 +55,8 @@ data class GateStatus(
     val clearAtEpochMs: Long?,
     /** The clear waits until the streamer closes requests (then [clearAtEpochMs] is null). */
     val clearPostponed: Boolean,
+    /** The stream went offline and its grace runs (also while the clear is postponed): it may come back any moment. */
+    val inGrace: Boolean = false,
 )
 
 /** A change of the gate, for the Log: reported once it applies (saved, or applied unsaved as a stream event). */
@@ -479,6 +481,7 @@ class RequestsGate(
         manual = twitch && override != null && (offlineSinceMs == null || overrideAfterStream) && !liveUnconfirmed(),
         clearAtEpochMs = if (clearPostponed) null else offlineSinceMs?.plus(graceMs),
         clearPostponed = clearPostponed,
+        inGrace = offlineSinceMs != null,
     )
 }
 

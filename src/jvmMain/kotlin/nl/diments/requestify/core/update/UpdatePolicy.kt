@@ -54,5 +54,8 @@ fun installAtStart(
     }
 }
 
+/** Whether a stream runs, or dropped and may come back any moment: no ~90 MB download then. */
+fun streamMayRun(status: GateStatus): Boolean = status.live || status.inGrace
+
 /** "Nu bijwerken" only while the stream is not live and requests are closed: an update never interrupts a stream. */
 fun canInstallNow(status: GateStatus): Boolean = !status.live && !status.open

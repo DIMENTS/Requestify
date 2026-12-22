@@ -42,7 +42,7 @@ sealed interface UpdateState {
     /** Installing [version] failed twice: only a download by hand from [pageUrl] now. */
     data class InstallFailed(val version: AppVersion, val pageUrl: String) : UpdateState
 
-    /** [version] was found while live: it downloads once the stream is offline (never ~90 MB during a stream). */
+    /** [version] was found while live: it downloads once the stream has ended (never ~90 MB during a stream or a drop). */
     data class WaitingForOffline(val version: AppVersion) : UpdateState
 }
 
@@ -167,10 +167,10 @@ class UpdateService(
                 delay(everyMs)
             }
         }
-        // A release found while live downloads as soon as the stream is offline.
+        // A release found while live downloads as soon as the stream has ended (a drop is not the end).
         scope.launch {
-            gate.map { it.live }.distinctUntilChanged().collect { live ->
-                if (!live && _state.value is UpdateState.WaitingForOffline) check(manual = false)
+            gate.map(::streamMayRun).distinctUntilChanged().collect { mayRun ->
+                if (!mayRun && _state.value is UpdateState.WaitingForOffline) check(manual = false)
             }
         }
     }
@@ -231,8 +231,8 @@ class UpdateService(
             _state.value = before // two attempts failed: by hand only
             return
         }
-        // Never ~90 MB during a stream: it downloads once the stream is offline.
-        if (gate.value.live) {
+        // Never ~90 MB during a stream, or while it may come back from a drop: it downloads once the stream has ended.
+        if (streamMayRun(gate.value)) {
             // Downloaded already: it waits for its install, and stays ready (the next start or "Nu bijwerken").
             _state.value = if (before is UpdateState.Ready && before.version == release.version) before else UpdateState.WaitingForOffline(release.version)
             return
