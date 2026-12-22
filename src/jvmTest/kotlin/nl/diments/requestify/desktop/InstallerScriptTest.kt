@@ -23,6 +23,14 @@ class InstallerScriptTest {
     }
 
     @Test
+    fun theRuntimeHasTheAccessBridge() {
+        // A PC with a screen reader names Java's Access Bridge in .accessibility.properties, and AWT does not start
+        // without the one named there: Requestify would crash at every start.
+        val modules = Files.readString(Path.of("build.gradle.kts")).lineSequence().single { it.trim().startsWith("modules(") }
+        assertTrue("\"jdk.accessibility\"" in modules, modules)
+    }
+
+    @Test
     fun onlyAHandInstallStartsRequestify() {
         assertTrue("""<Custom Action="RequestifyLaunch" After="ExecuteAction">NOT Installed AND NOT REMOVE AND NOT REQUESTIFY_UPDATER</Custom>""" in script)
     }
