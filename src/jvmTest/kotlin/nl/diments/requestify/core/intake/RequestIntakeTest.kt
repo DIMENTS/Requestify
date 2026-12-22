@@ -757,6 +757,22 @@ class RequestIntakeTest {
     }
 
     @Test
+    fun aKeptRequestThatWasPutBackAndThenBlockedIsLetGo() = runTest {
+        val before = parts()
+        before.controller.enqueue(paidRequest("p1"))
+        runCurrent()
+        before.intake.putBack(before.remove("p1"))
+        before.intake.blockArtist("bad", "Bad", null)
+        assertEquals(listOf("new-1"), rejectedOnDisk())
+
+        val p = parts()
+        p.intake.keepUntilSubmitted(cheer("p1")) // sent again
+        assertTrue(p.intake.letGoIfKnown("p1"))
+        runCurrent()
+        assertEquals(emptyList(), pendingOnDisk())
+    }
+
+    @Test
     fun aKeptRequestThatIsNewStaysKept() = runTest {
         val p = parts()
         p.intake.keepUntilSubmitted(cheer("p1"))

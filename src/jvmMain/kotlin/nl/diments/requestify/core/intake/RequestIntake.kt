@@ -253,7 +253,7 @@ class RequestIntake(
      * not tell: the queue or the Rejected list was not read yet). It leaves pending.json again: do not [submit] it.
      */
     suspend fun letGoIfKnown(id: String): Boolean {
-        val known = controller.loadedSnapshot().has(id) || rejected.entries.value.any { it.id == id }
+        val known = controller.loadedSnapshot().has(id) || isRejected(id)
         if (known) settled(id, IntakeOutcome.Ignored)
         return known
     }
