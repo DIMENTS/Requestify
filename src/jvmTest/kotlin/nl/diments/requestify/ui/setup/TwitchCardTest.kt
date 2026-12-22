@@ -379,7 +379,7 @@ class TwitchCardTest {
         p.helix.rewards += p.helix.reward("rw-1")
         p.helix.manageable += "rw-1"
         val answer = CompletableDeferred<Unit>()
-        p.helix.updateGate = answer
+        p.helix.updateHold = answer
         show(p)
         onNode(hasContentDescription("Increase Cost")).performClick()
         onNodeWithText("550").assertIsDisplayed()

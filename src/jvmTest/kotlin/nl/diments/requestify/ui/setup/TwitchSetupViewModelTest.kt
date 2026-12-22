@@ -366,7 +366,7 @@ class TwitchSetupViewModelTest {
     fun aCostStepDuringAnEarlierAnswerCountsFromTheNewCost() = runTest {
         val p = costParts()
         val answer = CompletableDeferred<Unit>()
-        p.helix.updateGate = answer
+        p.helix.updateHold = answer
         p.vm.onRewardCost(::stepUp)
         advanceTimeBy(1.seconds)
         runCurrent()
@@ -387,7 +387,7 @@ class TwitchSetupViewModelTest {
     fun aRefusedEarlierStepSaysNothingAboutTheSameCostClickedAgain() = runTest {
         val p = costParts()
         val answer = CompletableDeferred<Unit>()
-        p.helix.updateGate = answer
+        p.helix.updateHold = answer
         p.helix.updateStatus = 403
         p.vm.onRewardCost(::stepUp)
         advanceTimeBy(1.seconds)
