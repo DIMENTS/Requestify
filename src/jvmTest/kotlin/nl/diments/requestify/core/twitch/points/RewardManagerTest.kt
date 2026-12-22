@@ -254,6 +254,7 @@ class RewardManagerTest {
     fun rewardUpdatedOnTwitchIsAdopted() = runBlocking {
         val h = harness(points = managedPoints).withOwnReward()
         h.manager.start()
+        eventually("listening") { h.events.subscriptionCount.value == 1 }
         eventually("the first sync") { h.helix.patches.isNotEmpty() }
         val edited = h.helix.reward("rw-1", title = "Request a song", cost = 750, prompt = "Artist - title").copy(isPaused = true)
         h.helix.rewards[0] = edited // as it is on Twitch after the streamer's edit
@@ -274,7 +275,7 @@ class RewardManagerTest {
     fun rewardRemovedShowsCreateAgain() = runBlocking {
         val h = harness(points = managedPoints)
         h.manager.start()
-        Thread.sleep(100)
+        eventually("listening") { h.events.subscriptionCount.value == 1 }
         h.events.emit(EventSubEvent.RewardRemoved("rw-other"))
         Thread.sleep(100)
         assertFalse(h.points.rewardRemoved)
@@ -426,6 +427,7 @@ class RewardManagerTest {
     fun twitchReportingTheExitPauseDoesNotUndoIt() = runBlocking {
         val h = harness(points = managedPoints).withOwnReward()
         h.manager.start()
+        eventually("listening") { h.events.subscriptionCount.value == 1 }
         eventually("the first sync") { h.helix.patches.isNotEmpty() }
         h.manager.pauseForExit()
         val sent = h.helix.patches.size
