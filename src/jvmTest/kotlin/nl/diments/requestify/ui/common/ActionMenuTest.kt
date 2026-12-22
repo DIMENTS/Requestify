@@ -10,12 +10,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -32,13 +36,16 @@ class ActionMenuTest {
     private var button by mutableStateOf(DpOffset.Zero)
     private var expanded by mutableStateOf(false)
 
+    /** The labels of the items that ran their action, in order. */
+    private val picked = mutableListOf<String>()
+
     /** A 48 dp button at [button] that opens a menu of [labels]. */
     private fun ComposeUiTest.showMenuButton() = setContent {
         RequestifyTheme(BrandSeed, dark = true) {
             Box(Modifier.fillMaxSize()) {
                 Box(Modifier.offset(button.x, button.y)) {
                     IconButton(onClick = { expanded = true }, Modifier.size(48.dp)) { Icon(AppIcons.MoreVert, "Open") }
-                    ActionMenu(expanded, onDismiss = { expanded = false }, labels.map { MenuAction(it, AppIcons.Block) {} })
+                    ActionMenu(expanded, onDismiss = { expanded = false }, labels.map { MenuAction(it, AppIcons.Block) { picked += it } })
                 }
             }
         }
@@ -94,5 +101,29 @@ class ActionMenuTest {
         close()
         open()
         assertEquals(opened.translate(0f, 68f), menuBounds(), "opened again, it is at the button's new place")
+    }
+
+    /** A double-click's second click comes in the same frame at the soonest, and else while the menu fades out. */
+    @Test
+    fun aDoubleClickOnAnItemPicksItOnce() = runDesktopComposeUiTest(width = 720, height = 640) {
+        showMenuButton()
+        for (gapMs in listOf(0L, 16L, 32L, 64L, 130L)) {
+            picked.clear()
+            open()
+            mainClock.autoAdvance = false
+            val item = bounds("Action 2").center
+            clickInMenu(item)
+            mainClock.advanceTimeBy(gapMs)
+            clickInMenu(item)
+            mainClock.autoAdvance = true
+            waitForIdle()
+            assertEquals(listOf("Action 2"), picked, "clicked again after $gapMs ms")
+        }
+    }
+
+    /** Clicks at [position] while a menu is open or fading out; it does nothing once that is gone. */
+    private fun ComposeUiTest.clickInMenu(position: Offset) {
+        val roots = onAllNodes(isRoot())
+        if (roots.fetchSemanticsNodes().size > 1) roots[1].performMouseInput { click(position) }
     }
 }

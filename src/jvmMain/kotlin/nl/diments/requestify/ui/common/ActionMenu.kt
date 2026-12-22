@@ -29,7 +29,7 @@ class MenuAction(val label: String, val icon: ImageVector, val onClick: () -> Un
 /**
  * An Expressive menu: one group of connected items (rounded outside, tighter between them), each with its icon.
  * Place it inside the box of the button that opens it: it never covers that button, and stays where it opened when the
- * button moves. Picking an item closes the menu, then runs its action.
+ * button moves. Picking an item closes the menu, then runs its action, once: a menu that fades out takes no clicks.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -37,6 +37,7 @@ fun ActionMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuActio
     val belowOrAbove = MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Below)
     val beside = MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Left)
     val position = remember(belowOrAbove, beside) { ActionMenuPosition(belowOrAbove, beside) }
+    val picked = remember(expanded) { mutableStateOf(!expanded) } // nothing can be picked from a menu that is not open
     DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss, popupPositionProvider = position) {
         DisposableEffect(position) { onDispose(position::forget) }
         DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
@@ -44,8 +45,11 @@ fun ActionMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuActio
                 DropdownMenuItem(
                     text = { Text(action.label) },
                     onClick = {
-                        onDismiss()
-                        action.onClick()
+                        if (!picked.value) {
+                            picked.value = true
+                            onDismiss()
+                            action.onClick()
+                        }
                     },
                     shape = itemShape(index, actions.size),
                     leadingIcon = { Icon(action.icon, contentDescription = null) },
