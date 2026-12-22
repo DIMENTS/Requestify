@@ -621,5 +621,6 @@
     <string name="wizard_done_connected_plain">Verbonden</string>
     <string name="wizard_done_later">Kan later, in Koppelingen</string>
     <string name="wizard_done_tray">Requestify start voortaan met Windows en wacht in het systeemvak tot je live gaat.</string>
+    <string name="wizard_done_tray_no_autostart">Requestify wacht in het systeemvak tot je live gaat. Het start nu niet mee met Windows; dat zet je aan bij Instellingen.</string>
     <string name="wizard_open">Requestify openen</string>
 </resources>

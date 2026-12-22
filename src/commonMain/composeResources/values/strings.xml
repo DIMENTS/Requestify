@@ -621,5 +621,6 @@
     <string name="wizard_done_connected_plain">Connected</string>
     <string name="wizard_done_later">You can do this later, in Connections</string>
     <string name="wizard_done_tray">Requestify now starts with Windows and waits in the system tray until you go live.</string>
+    <string name="wizard_done_tray_no_autostart">Requestify waits in the system tray until you go live. It doesn’t start with Windows now; you can switch that on in Settings.</string>
     <string name="wizard_open">Open Requestify</string>
 </resources>

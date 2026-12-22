@@ -32,6 +32,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import nl.diments.requestify.AppGraph
 import nl.diments.requestify.core.secrets.InMemorySecretStore
 import nl.diments.requestify.core.secrets.SecretKeys
@@ -41,8 +42,12 @@ import nl.diments.requestify.core.settings.TwitchSettings
 import nl.diments.requestify.core.settings.WizardStep
 import nl.diments.requestify.core.storage.AppPaths
 import nl.diments.requestify.core.storage.JsonFileStore
+import nl.diments.requestify.desktop.Autostart
+import nl.diments.requestify.desktop.AutostartState
 import nl.diments.requestify.ui.AppScaffold
 import nl.diments.requestify.ui.Destination
+import nl.diments.requestify.ui.theme.BrandSeed
+import nl.diments.requestify.ui.theme.RequestifyTheme
 
 @OptIn(ExperimentalTestApi::class, ExperimentalPathApi::class)
 class WelcomeWizardTest {
@@ -177,6 +182,33 @@ class WelcomeWizardTest {
 
         click("Home") // from here on the streamer navigates freely
         onNodeWithText("Queue").assertIsDisplayed()
+    }
+
+    /** Reopened from Settings after switching it off, here or in Task Manager. */
+    @Test
+    fun theDoneCardSaysWhenItDoesNotStartWithWindows() {
+        for (state in listOf(AutostartState.On, AutostartState.Off, AutostartState.DisabledInTaskManager)) {
+            runDesktopComposeUiTest(width = 1180, height = 760) {
+                val graph = graph()
+                graph.settings.tryUpdate { it.copy(welcomeDone = false, welcomeStep = WizardStep.Done) }
+                val nothing = MutableStateFlow(false)
+                val vm = WelcomeWizardViewModel(graph.settings, nothing, nothing, nothing, scope)
+                val autostart = object : Autostart {
+                    override fun state() = state
+                    override fun enable() = true
+                    override fun disable() = true
+                    override fun repairPath() {}
+                }
+                setContent {
+                    RequestifyTheme(BrandSeed, dark = true) {
+                        WelcomeWizard(vm, graph.spotifySetup, graph.twitchSetup, graph.donationsSetup, autostart = autostart)
+                    }
+                }
+                val text = if (state == AutostartState.On) "now starts with Windows" else "doesn’t start with Windows"
+                waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+                onAllNodesWithText("Windows", substring = true).fetchSemanticsNodes().let { assertEquals(1, it.size, "$state") }
+            }
+        }
     }
 
     @Test

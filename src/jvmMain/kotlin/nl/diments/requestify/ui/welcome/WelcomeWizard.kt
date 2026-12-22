@@ -1,6 +1,7 @@
 package nl.diments.requestify.ui.welcome
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.scaleIn
@@ -44,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -55,8 +57,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import nl.diments.requestify.core.settings.WizardStep
+import nl.diments.requestify.desktop.Autostart
+import nl.diments.requestify.desktop.AutostartState
+import nl.diments.requestify.desktop.NoAutostart
 import nl.diments.requestify.resources.Res
 import nl.diments.requestify.resources.wizard_connect_donations
 import nl.diments.requestify.resources.wizard_connect_spotify
@@ -69,6 +76,7 @@ import nl.diments.requestify.resources.wizard_done_connected_plain
 import nl.diments.requestify.resources.wizard_done_later
 import nl.diments.requestify.resources.wizard_done_title
 import nl.diments.requestify.resources.wizard_done_tray
+import nl.diments.requestify.resources.wizard_done_tray_no_autostart
 import nl.diments.requestify.resources.wizard_last_one
 import nl.diments.requestify.resources.wizard_later
 import nl.diments.requestify.resources.wizard_lets_go
@@ -103,6 +111,9 @@ fun wizardBadgeTag(platform: WizardPlatform) = "wizard-badge-${platform.name.low
 
 /** How long a connection is celebrated on its card before the next one comes. */
 internal const val CELEBRATION_MS = 2_000L
+
+/** How long a new card ignores "Later" and "Continue": the time in which Windows still takes a click for a double one. */
+private const val DOUBLE_CLICK_MS = 500L
 
 /** The widest the wizard's card gets: one card, centred, with room around it. */
 private val CardMaxWidth = 640.dp
@@ -140,6 +151,7 @@ fun WelcomeWizard(
     twitch: TwitchSetupViewModel,
     donations: DonationsSetupViewModel,
     twitchBot: TwitchBotSetupViewModel? = null,
+    autostart: Autostart = NoAutostart,
 ) {
     val state by vm.state.collectAsState()
     val donationsState by donations.state.collectAsState()
@@ -149,6 +161,9 @@ fun WelcomeWizard(
         WizardPlatform.Donations to (donationsState.test as? DonationTest.Ok)?.name,
     )
     val reduced = LocalReducedMotion.current
+    // Whether Windows starts Requestify, for the last card: read off the UI thread, and again when that card comes.
+    var start by remember(autostart) { mutableStateOf<AutostartState?>(null) }
+    LaunchedEffect(autostart, state.step == WizardStep.Done) { start = withContext(Dispatchers.IO) { autostart.state() } }
     // Where the logo flies from (its card's header) and to (the badge row), in the wizard's own space.
     var origin by remember { mutableStateOf(Offset.Zero) }
     var headerLogo by remember { mutableStateOf<Offset?>(null) }
@@ -201,16 +216,20 @@ fun WelcomeWizard(
                         }
                     },
                 ) { key ->
+                    // The button of the next card slides in under the mouse: the second click of a double click is not
+                    // for that card, and a card on its way out takes no clicks either.
+                    val seen = shownLongerThan(DOUBLE_CLICK_MS) && transition.targetState == EnterExitState.Visible
+                    val later = { if (seen) vm.later() }
                     Box(Modifier.fillMaxSize().tiltIn(enabled = !reduced)) {
                         when {
                             key.celebrating != null -> Celebration(key.celebrating, accounts[key.celebrating], state.remaining, !reduced)
                             key.step == WizardStep.Welcome -> WelcomeCard(onBegin = vm::begin, onSkip = vm::skipAll)
-                            key.step == WizardStep.Done -> DoneCard(state.connected, accounts, !reduced, onOpen = vm::finish)
+                            key.step == WizardStep.Done -> DoneCard(state.connected, accounts, start, !reduced, onOpen = vm::finish)
                             else -> PlatformCard(
                                 key.step,
                                 connected = key.step.platform in state.connected,
-                                onLater = vm::later,
-                                onContinue = vm::continueOn,
+                                onLater = later,
+                                onContinue = { if (seen) vm.continueOn() },
                                 onLogoPositioned = { headerLogo = it },
                             ) {
                                 when (key.step) {
@@ -219,7 +238,7 @@ fun WelcomeWizard(
                                     WizardStep.Twitch -> Box(Modifier.bleedHorizontally(Spacing.xl)) {
                                         TwitchSetupContent(twitch, twitchBot, code = { if (reduced) TwitchCode(it) else PoppingCode(it) }, compactBot = true)
                                     }
-                                    else -> DonationsSetupContent(donationsState, donations, onChoseNone = vm::later)
+                                    else -> DonationsSetupContent(donationsState, donations, onChoseNone = later)
                                 }
                             }
                         }
@@ -243,6 +262,18 @@ fun WelcomeWizard(
             }
         }
     }
+}
+
+/** False during this composition's first [ms], counted in frames; true from then on. */
+@Composable
+private fun shownLongerThan(ms: Long): Boolean {
+    var longer by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val shownAt = withFrameMillis { it }
+        while (withFrameMillis { it } - shownAt < ms) Unit
+        longer = true
+    }
+    return longer
 }
 
 /** Lets content reach [amount] past both sides of its parent's padding (content with side margins of its own). */
@@ -388,9 +419,16 @@ private fun Celebration(platform: WizardPlatform, account: String?, remaining: I
     )
 }
 
+/** What is connected, and what Requestify does from now on: [start] says when it does not start with Windows. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun DoneCard(connected: Set<WizardPlatform>, accounts: Map<WizardPlatform, String?>, motion: Boolean, onOpen: () -> Unit) = Centred {
+private fun DoneCard(
+    connected: Set<WizardPlatform>,
+    accounts: Map<WizardPlatform, String?>,
+    start: AutostartState?,
+    motion: Boolean,
+    onOpen: () -> Unit,
+) = Centred {
     Mark(done = true, pop = motion)
     Text(stringResource(Res.string.wizard_done_title), style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
     Column(Modifier.widthIn(max = 420.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
@@ -415,7 +453,12 @@ private fun DoneCard(connected: Set<WizardPlatform>, accounts: Map<WizardPlatfor
         }
     }
     Text(
-        stringResource(Res.string.wizard_done_tray),
+        stringResource(
+            when (start) {
+                AutostartState.Off, AutostartState.DisabledInTaskManager -> Res.string.wizard_done_tray_no_autostart
+                else -> Res.string.wizard_done_tray
+            },
+        ),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,

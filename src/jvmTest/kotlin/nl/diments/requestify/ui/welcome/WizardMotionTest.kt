@@ -3,7 +3,13 @@ package nl.diments.requestify.ui.welcome
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respondError
@@ -62,6 +68,31 @@ class WizardMotionTest {
         }
         mainClock.advanceTimeBy(1_000)
         return vm
+    }
+
+    /** Two mouse clicks on the same spot, [gapMs] apart. */
+    private fun ComposeUiTest.doubleClickOnLater(gapMs: Long) {
+        val at = onNode(hasText("Later") and hasClickAction()).fetchSemanticsNode().boundsInRoot.center
+        onRoot().performMouseInput { click(at) }
+        mainClock.advanceTimeBy(gapMs)
+        onRoot().performMouseInput { click(at) }
+        mainClock.advanceTimeBy(1_000)
+    }
+
+    @Test
+    fun aDoubleClickOnLaterSkipsOneCard() {
+        for (reduced in listOf(false, true)) for (gapMs in listOf(60L, 220L)) {
+            runDesktopComposeUiTest(width = 1180, height = 760) {
+                val vm = wizardOnSpotify(reduced)
+                doubleClickOnLater(gapMs)
+                val case = "reduced=$reduced, $gapMs ms"
+                assertEquals(WizardStep.Twitch, vm.state.value.step, case)
+                assertEquals(setOf(WizardPlatform.Spotify), vm.state.value.later, case)
+
+                onNode(hasText("Later") and hasClickAction()).performClick()
+                assertEquals(WizardStep.Donations, vm.state.value.step, "$case: a card that has been seen can be left")
+            }
+        }
     }
 
     private fun ComposeUiTest.exists(tag: String) = onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNodeOrNull() != null
