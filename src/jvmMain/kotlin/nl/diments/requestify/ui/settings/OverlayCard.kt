@@ -24,6 +24,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.flow.StateFlow
 import nl.diments.requestify.core.overlay.OVERLAY_PORT
 import nl.diments.requestify.core.overlay.OverlayStatus
@@ -66,6 +68,7 @@ import nl.diments.requestify.ui.setup.StepBadgeSize
 import nl.diments.requestify.ui.theme.Spacing
 import nl.diments.requestify.ui.theme.appear
 import nl.diments.requestify.ui.theme.disappear
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 /** The switches of [OverlayCard], for tests. */
@@ -119,12 +122,8 @@ fun OverlayCard(vm: OverlaySetupViewModel) {
                 ProblemBanner(stringResource(Res.string.save_failed), Modifier.padding(top = Spacing.xl))
             }
             Column(Modifier.padding(top = Spacing.xl)) {
-                Setting(Res.string.overlay_enabled, hint = Res.string.overlay_enabled_hint) {
-                    Switch(
-                        checked = overlay.enabled,
-                        onCheckedChange = { on -> save { it.copy(enabled = on) } },
-                        modifier = Modifier.testTag(OVERLAY_ENABLED_TAG),
-                    )
+                SwitchSetting(Res.string.overlay_enabled, OVERLAY_ENABLED_TAG, overlay.enabled, hint = Res.string.overlay_enabled_hint) { on ->
+                    save { it.copy(enabled = on) }
                 }
             }
             AnimatedVisibility(visible = overlay.enabled, enter = motion.appear(), exit = motion.disappear()) {
@@ -187,18 +186,24 @@ private fun Choices(overlay: OverlaySettings, save: ((OverlaySettings) -> Overla
             onSelect = { visibility -> save { it.copy(visibility = visibility) } },
         )
     }
-    Setting(Res.string.overlay_show_next) {
+    SwitchSetting(Res.string.overlay_show_next, OVERLAY_NEXT_TAG, overlay.showNext) { on -> save { it.copy(showNext = on) } }
+    SwitchSetting(
+        Res.string.overlay_hide_donors,
+        OVERLAY_HIDE_DONORS_TAG,
+        overlay.hideDonorNames,
+        hint = Res.string.overlay_hide_donors_hint,
+    ) { on -> save { it.copy(hideDonorNames = on) } }
+}
+
+/** A [Setting] that is on or off. Its [title] is the switch's name too: a screen reader reads the switch by itself. */
+@Composable
+private fun SwitchSetting(title: StringResource, tag: String, checked: Boolean, hint: StringResource? = null, onChange: (Boolean) -> Unit) {
+    val name = stringResource(title)
+    Setting(title, hint = hint) {
         Switch(
-            checked = overlay.showNext,
-            onCheckedChange = { on -> save { it.copy(showNext = on) } },
-            modifier = Modifier.testTag(OVERLAY_NEXT_TAG),
-        )
-    }
-    Setting(Res.string.overlay_hide_donors, hint = Res.string.overlay_hide_donors_hint) {
-        Switch(
-            checked = overlay.hideDonorNames,
-            onCheckedChange = { on -> save { it.copy(hideDonorNames = on) } },
-            modifier = Modifier.testTag(OVERLAY_HIDE_DONORS_TAG),
+            checked = checked,
+            onCheckedChange = onChange,
+            modifier = Modifier.testTag(tag).semantics { contentDescription = name },
         )
     }
 }

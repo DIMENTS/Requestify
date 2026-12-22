@@ -2,11 +2,13 @@ package nl.diments.requestify.ui.settings
 
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -80,6 +82,14 @@ class OverlayCardTest {
         onNodeWithTag(OVERLAY_ENABLED_TAG).assertIsOn()
         onNodeWithText("http://127.0.0.1:43822/overlay").assertIsDisplayed()
         onNodeWithText("Copy link").assertIsDisplayed()
+    }
+
+    /** The title is a text of its own next to the switch, so a screen reader needs it on the switch too. */
+    @Test
+    fun aScreenReaderHearsWhatEachSwitchIsFor() = shows(OverlaySettings(enabled = true)) {
+        onNodeWithTag(OVERLAY_ENABLED_TAG).assert(hasContentDescription("Use the overlay"))
+        onNodeWithTag(OVERLAY_NEXT_TAG).assert(hasContentDescription("Show the next requests"))
+        onNodeWithTag(OVERLAY_HIDE_DONORS_TAG).assert(hasContentDescription("Hide donor names"))
     }
 
     @Test
