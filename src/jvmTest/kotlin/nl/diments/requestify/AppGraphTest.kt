@@ -570,6 +570,8 @@ class AppGraphTest {
         val release = CountDownLatch(1)
         try {
             val graph = withContext(ui) { AppGraph(AppPaths(dir), loggedIn(), services.engine, scope) }
+            // The Premium check at start gets the first token on the UI thread, and nothing else gets one meanwhile.
+            await("the Premium check") { "api.spotify.com/v1/me" in services.calls }
             scope.launch {
                 graph.skip()
                 graph.togglePause()
