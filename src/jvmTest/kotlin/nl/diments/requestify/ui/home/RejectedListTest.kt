@@ -18,6 +18,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import nl.diments.requestify.core.intake.AddAnywayLookup
 import nl.diments.requestify.core.intake.RejectedEntry
 import nl.diments.requestify.core.model.Payment
 import nl.diments.requestify.core.model.RejectReason
@@ -86,6 +87,37 @@ class RejectedListTest {
         }
         onNodeWithText("Below the minimum (€1)").assertIsDisplayed()
         onNodeWithText("Other currency (USD)").assertIsDisplayed()
+    }
+
+    /** Refused before Spotify was asked for its song: "Add anyway" looks it up, and the row says how that goes. */
+    @Test
+    fun rowWhoseSongWasNotLookedUpOffersAddAnywayAndSaysHowThatGoes() = runComposeUiTest {
+        var lookup by mutableStateOf<AddAnywayLookup?>(null)
+        var clicks = 0
+        val closed = RejectedEntry("r3", null, "some song", bigcheer, RequestSource.CHAT, null, RejectReason.Closed, 1L, refunded = false)
+        setContent {
+            RequestifyTheme(BrandSeed, dark = true) {
+                RejectedList(listOf(closed), { clicks++ }, {}, lookups = listOfNotNull(lookup?.let { "r3" to it }).toMap())
+            }
+        }
+        onNodeWithText("some song").assertIsDisplayed()
+        onNodeWithText("Requests were closed").assertIsDisplayed()
+        onNodeWithContentDescription("Add anyway").performClick()
+        assertEquals(1, clicks)
+
+        lookup = AddAnywayLookup.LookingUp
+        onNodeWithContentDescription("Looking up the song").assertIsDisplayed()
+        onNodeWithContentDescription("Add anyway").assertDoesNotExist()
+
+        lookup = AddAnywayLookup.Failed(RejectReason.SpotifyUnavailable)
+        onNodeWithText("Spotify couldn’t be reached").assertIsDisplayed()
+        onNodeWithContentDescription("Add anyway").performClick()
+        assertEquals(2, clicks, "it can be tried again")
+
+        lookup = AddAnywayLookup.Failed(RejectReason.NoMatch)
+        onNodeWithText("No track found").assertIsDisplayed()
+        onNodeWithContentDescription("Add anyway").assertDoesNotExist()
+        onNodeWithContentDescription("Dismiss").assertIsDisplayed()
     }
 
     @Test

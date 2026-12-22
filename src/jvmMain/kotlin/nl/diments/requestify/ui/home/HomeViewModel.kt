@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import nl.diments.requestify.core.intake.AddAnywayLookup
 import nl.diments.requestify.core.intake.RejectedEntry
 import nl.diments.requestify.core.intake.RejectedStore
 import nl.diments.requestify.core.intake.RequestIntake
@@ -69,6 +70,8 @@ data class HomeUiState(
     /** The Rejected tab, newest first, and [rejectedBadge]: how many of them are paid. */
     val rejected: List<RejectedEntry> = emptyList(),
     val rejectedBadge: Int = 0,
+    /** How "Add anyway" goes on for [rejected] ones whose song was never looked up, by id. */
+    val addAnywayLookups: Map<String, AddAnywayLookup> = emptyMap(),
     /** The last block could not be saved to the blacklist; it clears with the next block that is saved. */
     val blockFailing: Boolean = false,
     /** What was removed last, as long as that can be undone. */
@@ -113,7 +116,7 @@ class HomeViewModel(
     /** What only this screen knows: the add field, and what was removed last. */
     private class Own(val add: AddState, val undo: Undo?)
 
-    private class Rejections(val entries: List<RejectedEntry>, val paidCount: Int)
+    private class Rejections(val entries: List<RejectedEntry>, val paidCount: Int, val lookups: Map<String, AddAnywayLookup>)
 
     private val add = MutableStateFlow(AddState())
     private val blockFailed = MutableStateFlow(false)
@@ -134,7 +137,7 @@ class HomeViewModel(
         ),
         controller.health,
         combine(controller.persistError, controller.loadError, blockFailed, ::Storage),
-        combine(rejected.entries, rejected.paidCount, ::Rejections),
+        combine(rejected.entries, rejected.paidCount, intake.addAnywayLookups, ::Rejections),
         combine(add, undo, ::Own),
         ::uiState,
     ).stateIn(scope, SharingStarted.Eagerly, initialState())
@@ -238,7 +241,10 @@ class HomeViewModel(
 
     fun onMove(id: String, toIndex: Int) = controller.move(id, toIndex)
 
-    /** "Add anyway" on a rejected request: it is queued past the rules and leaves the Rejected list. */
+    /**
+     * "Add anyway" on a rejected request: it is queued past the rules and leaves the Rejected list, once its song is found
+     * when that was never looked up ([HomeUiState.addAnywayLookups]).
+     */
     fun onAddAnyway(id: String) = intake.addAnyway(id)
 
     /** Takes a rejected request off the list; it can be put back for a while ([HomeUiState.undo]). */
@@ -355,7 +361,7 @@ class HomeViewModel(
         ),
         controller.health.value,
         Storage(controller.persistError.value, controller.loadError.value, blockFailed.value),
-        Rejections(rejected.entries.value, rejected.paidCount.value),
+        Rejections(rejected.entries.value, rejected.paidCount.value, intake.addAnywayLookups.value),
         Own(add.value, undo.value),
     )
 
@@ -389,6 +395,7 @@ class HomeViewModel(
         upcoming = playback.upcoming,
         rejected = rejections.entries,
         rejectedBadge = rejections.paidCount,
+        addAnywayLookups = rejections.lookups,
         undo = own.undo,
     )
 

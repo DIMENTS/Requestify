@@ -209,6 +209,7 @@
     <string name="home_rejected_paid_badge">%1$d betaald</string>
     <string name="home_rejected_empty">Er is niets geweigerd.</string>
     <string name="rejected_add_anyway">Toch toevoegen</string>
+    <string name="rejected_looking_up">Nummer wordt opgezocht</string>
     <string name="rejected_dismiss">Weg</string>
     <string name="rejected_refunded">%1$s · punten terug</string>
     <string name="reject_not_a_track">Alleen nummers kunnen worden aangevraagd</string>

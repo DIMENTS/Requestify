@@ -292,8 +292,9 @@ class RequestIntakeTest {
         p.blacklist.addViewer("u1", "viewer1", null, 0)
 
         val free = p.intake.submit(incoming("r1", viewer = "u1"))
-        assertEquals(IntakeOutcome.Rejected(RejectReason.ViewerBlocked, track(idA), listed = false), free)
+        assertEquals(IntakeOutcome.Rejected(RejectReason.ViewerBlocked, null, listed = false), free)
         assertTrue(p.rejected.entries.value.isEmpty())
+        assertTrue(catalog.calls.isEmpty(), "Spotify is not asked for a blocked viewer")
 
         val paid = p.intake.submit(incoming("r2", viewer = "u1", payment = Payment.Bits(300), source = RequestSource.BITS))
         assertEquals(RejectReason.ViewerBlocked, assertIs<IntakeOutcome.Rejected>(paid).reason)
@@ -422,8 +423,192 @@ class RequestIntakeTest {
 
         val out = p.intake.submit(incoming("r1", viewer = "u1"))
 
-        assertEquals(IntakeOutcome.Rejected(RejectReason.SpotifyUnavailable, null, listed = false), out)
+        assertEquals(IntakeOutcome.Rejected(RejectReason.ViewerBlocked, null, listed = false), out)
         assertTrue(p.rejected.entries.value.isEmpty())
+    }
+
+    @Test
+    fun aFreeRequestThatIsRefusedWhateverItsSongIsCostsNoSpotifyCall() = runTest {
+        catalog.tracks[idA] = track(idA)
+        val p = parts()
+        suspend fun refused(id: String, viewer: String = "u1", source: RequestSource = RequestSource.CHAT): RejectReason {
+            catalog.calls.clear()
+            val out = assertIs<IntakeOutcome.Rejected>(p.intake.submit(incoming(id, viewer = viewer, source = source)))
+            assertTrue(catalog.calls.isEmpty(), "$id: ${catalog.calls}")
+            assertTrue(out.listed)
+            val entry = p.rejected.entries.value.first()
+            assertEquals(listOf(id, null, link(idA), out.reason), listOf(entry.id, entry.request, entry.input, entry.reason))
+            return out.reason
+        }
+
+        open.value = false
+        assertEquals(RejectReason.Closed, refused("closed"))
+        assertEquals(RejectReason.Closed, refused("closed-redemption", source = RequestSource.CHANNEL_POINTS))
+        open.value = true
+        settings.tryUpdate { it.copy(rules = Rules(maxQueueLength = 0)) }
+        assertEquals(RejectReason.QueueFull(0), refused("full"))
+        settings.tryUpdate { it.copy(rules = Rules(maxPerViewer = 1, cooldownMinutes = 5)) }
+        assertIs<IntakeOutcome.Accepted>(p.intake.submit(incoming("in", viewer = "u1")))
+        assertEquals(RejectReason.ViewerLimit(1), refused("limit"))
+        settings.tryUpdate { it.copy(rules = Rules(cooldownMinutes = 5)) }
+        assertEquals(RejectReason.Cooldown(300_000), refused("cooldown"))
+    }
+
+    /** The early look saves a call; what counts is the one while the request is added. */
+    @Test
+    fun whatChangesDuringTheLookupStillCounts() = runTest {
+        catalog.tracks[idA] = track(idA)
+        val gate = CompletableDeferred<Unit>()
+        catalog.trackGates[idA] = gate
+        val p = parts()
+        var out: IntakeOutcome? = null
+        backgroundScope.launch { out = p.intake.submit(incoming("r1")) }
+        runCurrent()
+        assertEquals(listOf("track:$idA"), catalog.calls)
+
+        open.value = false
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(IntakeOutcome.Rejected(RejectReason.Closed, track(idA), listed = true), out)
+        assertTrue(p.controller.queue.value.items.isEmpty())
+    }
+
+    @Test
+    fun aPaidRequestIsNotCheckedBeforeItsLookup() = runTest {
+        catalog.tracks[idA] = track(idA)
+        open.value = false
+        settings.tryUpdate { it.copy(rules = Rules(maxQueueLength = 0, maxPerViewer = 0)) }
+        val p = parts()
+
+        assertIs<IntakeOutcome.Accepted>(p.intake.submit(cheer("c1")))
+        p.blacklist.addViewer("u-c2", "c2", null, 0)
+        val blocked = assertIs<IntakeOutcome.Rejected>(p.intake.submit(cheer("c2")))
+        assertEquals(RejectReason.ViewerBlocked to track(idA), blocked.reason to blocked.track)
+    }
+
+    /** A catch-up can hand over a redemption that is queued already: closed or not, it stays where it is. */
+    @Test
+    fun aRequestThatIsHereAlreadyIsNotRefusedWhenItComesAgain() = runTest {
+        catalog.tracks[idA] = track(idA)
+        val p = parts()
+        p.intake.submit(incoming("r1", source = RequestSource.CHANNEL_POINTS))
+        open.value = false
+
+        assertIs<IntakeOutcome.Accepted>(p.intake.submit(incoming("r1", source = RequestSource.CHANNEL_POINTS)))
+        assertEquals(listOf("r1"), p.controller.queue.value.items.map { it.id })
+        assertTrue(p.rejected.entries.value.isEmpty())
+    }
+
+    /** Refused while requests were closed, so its song was never looked up. */
+    private suspend fun TestScope.partsWithARequestWithoutItsSong(input: String = link(idA)): Parts {
+        val p = parts()
+        open.value = false
+        p.intake.submit(incoming("r1", input = input))
+        runCurrent()
+        assertTrue(catalog.calls.isEmpty())
+        assertTrue(p.rejected.entries.value.single().canAddAnyway)
+        return p
+    }
+
+    @Test
+    fun addAnywayLooksUpTheSongOfARequestThatWasRefusedWithoutIt() = runTest {
+        catalog.tracks[idA] = track(idA)
+        val gate = CompletableDeferred<Unit>()
+        catalog.trackGates[idA] = gate
+        val p = partsWithARequestWithoutItsSong()
+        val records = recordsOf(p)
+
+        p.intake.addAnyway("r1")
+        p.intake.addAnyway("r1") // a second click while it is looked up
+        runCurrent()
+        assertEquals(mapOf("r1" to AddAnywayLookup.LookingUp), p.intake.addAnywayLookups.value)
+        assertEquals(listOf("r1"), p.rejected.entries.value.map { it.id })
+
+        gate.complete(Unit)
+        runCurrent()
+        val queued = p.controller.queue.value.items.single()
+        assertEquals(listOf("r1", track(idA), "u-r1", RequestSource.CHAT, true), listOf(queued.id, queued.track, queued.requester.login, queued.source, queued.rulesWaived))
+        assertTrue(p.rejected.entries.value.isEmpty())
+        assertTrue(p.intake.addAnywayLookups.value.isEmpty())
+        assertEquals(listOf("track:$idA"), catalog.calls)
+        assertIs<IntakeOutcome.Accepted>(records.single().outcome)
+    }
+
+    @Test
+    fun addAnywayLooksUpWhatTheViewerTyped() = runTest {
+        catalog.searchResult = SpotifyResult.Ok(listOf(track(idB)))
+        val p = partsWithARequestWithoutItsSong(input = "some song")
+
+        p.intake.addAnyway("r1")
+        runCurrent()
+        assertEquals(listOf("search:some song:5"), catalog.calls)
+        assertEquals(listOf(idB), p.controller.queue.value.items.map { it.track.id })
+    }
+
+    @Test
+    fun addAnywayKeepsTheEntryWhileSpotifyDoesNotAnswer() = runTest {
+        catalog.tracks[idA] = track(idA)
+        val p = partsWithARequestWithoutItsSong()
+        catalog.failure = SpotifyResult.Failed("boom")
+
+        p.intake.addAnyway("r1")
+        runCurrent()
+        assertEquals(mapOf("r1" to AddAnywayLookup.Failed(RejectReason.SpotifyUnavailable)), p.intake.addAnywayLookups.value)
+        assertEquals(RejectReason.Closed, p.rejected.entries.value.single().reason, "why it was refused stays")
+        assertTrue(p.controller.queue.value.items.isEmpty())
+
+        catalog.failure = null
+        p.intake.addAnyway("r1")
+        runCurrent()
+        assertEquals(listOf("r1"), p.controller.queue.value.items.map { it.id })
+        assertTrue(p.intake.addAnywayLookups.value.isEmpty())
+    }
+
+    @Test
+    fun addAnywaySaysSoWhenThereIsNoSuchSong() = runTest {
+        val p = partsWithARequestWithoutItsSong(input = "asdf")
+
+        p.intake.addAnyway("r1")
+        runCurrent()
+        assertEquals(mapOf("r1" to AddAnywayLookup.Failed(RejectReason.NoMatch)), p.intake.addAnywayLookups.value)
+        assertEquals(listOf("r1"), p.rejected.entries.value.map { it.id })
+
+        p.intake.dismiss("r1")
+        assertTrue(p.intake.addAnywayLookups.value.isEmpty())
+    }
+
+    @Test
+    fun aRequestDismissedWhileItIsLookedUpIsNotAdded() = runTest {
+        catalog.tracks[idA] = track(idA)
+        val gate = CompletableDeferred<Unit>()
+        catalog.trackGates[idA] = gate
+        val p = partsWithARequestWithoutItsSong()
+        p.intake.addAnyway("r1")
+        runCurrent()
+
+        p.intake.dismiss("r1")
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(p.controller.queue.value.items.isEmpty())
+        assertTrue(p.rejected.entries.value.isEmpty())
+        assertTrue(p.intake.addAnywayLookups.value.isEmpty())
+    }
+
+    @Test
+    fun addAnywayIsOnlyOfferedWithoutASongWhenThereCanBeOne() {
+        fun entry(input: String, reason: RejectReason, payment: Payment? = null) =
+            RejectedEntry("r", null, input, Requester("V"), RequestSource.CHAT, payment, reason, 0, refunded = false)
+        for (reason in listOf(RejectReason.Closed, RejectReason.QueueFull(25), RejectReason.Cooldown(1), RejectReason.SpotifyUnavailable)) {
+            assertTrue(entry(link(idA), reason).canAddAnyway, "$reason")
+            assertTrue(entry("a song", reason).canAddAnyway, "$reason")
+        }
+        for (reason in listOf(RejectReason.NotATrack("album"), RejectReason.NoMatch, RejectReason.Unplayable, RejectReason.ShortLinkUnresolved)) {
+            assertFalse(entry(link(idA), reason).canAddAnyway, "$reason")
+        }
+        val bits = Payment.Bits(10)
+        assertTrue(entry("Cheer10 ${link(idA)}", RejectReason.BelowMinimum(100), bits).canAddAnyway)
+        assertFalse(entry("https://open.spotify.com/album/$idA", RejectReason.BelowMinimum(100), bits).canAddAnyway)
+        assertFalse(entry("Cheer10 a song", RejectReason.BelowMinimum(100), bits).canAddAnyway, "paid requests are links only")
     }
 
     @Test

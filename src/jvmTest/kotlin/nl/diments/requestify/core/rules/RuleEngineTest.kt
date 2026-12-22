@@ -52,6 +52,25 @@ class RuleEngineTest {
     @Test
     fun acceptsAnOrdinaryRequest() = assertNull(RuleEngine.decide(request(), ctx()))
 
+    /** The part that needs no song gives the same answer as the whole. */
+    @Test
+    fun whatNeedsNoSongIsToldWithoutIt() {
+        fun waiting(vararg ids: String) = snapshot(queue = ids.map { request(it, track("t-$it")) })
+        val blocked = Blacklist(viewers = listOf(BlockedViewer("u1", "kaas", 1)))
+        val refusals = mapOf(
+            RejectReason.ViewerBlocked to ctx(blacklist = blocked, open = false),
+            RejectReason.Closed to ctx(open = false),
+            RejectReason.QueueFull(2) to ctx(Rules(maxQueueLength = 2, maxPerViewer = 1), snapshot = waiting("a", "b")),
+            RejectReason.ViewerLimit(2) to ctx(Rules(maxPerViewer = 2), snapshot = waiting("a", "b")),
+            RejectReason.Cooldown(60_000) to ctx(Rules(cooldownMinutes = 5), lastAcceptedAtMs = now - 4 * 60_000),
+        )
+        for ((reason, ctx) in refusals) {
+            assertEquals(reason, RuleEngine.decideWithoutSong(viewer, ctx))
+            assertEquals(reason, RuleEngine.decide(request(), ctx))
+        }
+        assertNull(RuleEngine.decideWithoutSong(viewer, ctx()))
+    }
+
     @Test
     fun contentFiltersApplyToPaid() {
         val blacklist = Blacklist(artists = listOf(BlockedArtist("a1", "Artist", 1)))

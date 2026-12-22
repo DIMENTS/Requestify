@@ -165,7 +165,13 @@ fun QueuePane(
                         modifier = Modifier.fillMaxSize(),
                     )
                     QueueTab.Played -> PlayedList(state.history, onPlayAgain, Modifier.fillMaxSize())
-                    QueueTab.Rejected -> RejectedList(state.rejected, onAddAnyway, onDismiss, Modifier.fillMaxSize())
+                    QueueTab.Rejected -> RejectedList(
+                        entries = state.rejected,
+                        onAddAnyway = onAddAnyway,
+                        onDismiss = onDismiss,
+                        modifier = Modifier.fillMaxSize(),
+                        lookups = state.addAnywayLookups,
+                    )
                 }
             }
         }

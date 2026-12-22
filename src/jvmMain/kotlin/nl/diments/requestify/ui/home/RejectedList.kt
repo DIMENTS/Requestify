@@ -17,6 +17,7 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -26,9 +27,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import nl.diments.requestify.core.intake.AddAnywayLookup
 import nl.diments.requestify.core.intake.RejectedEntry
+import nl.diments.requestify.core.intake.canAddAnyway
 import nl.diments.requestify.core.model.RejectReason
 import nl.diments.requestify.resources.Res
 import nl.diments.requestify.resources.home_paid_request
@@ -54,6 +59,7 @@ import nl.diments.requestify.resources.reject_unplayable
 import nl.diments.requestify.resources.reject_viewer_limit
 import nl.diments.requestify.resources.rejected_add_anyway
 import nl.diments.requestify.resources.rejected_dismiss
+import nl.diments.requestify.resources.rejected_looking_up
 import nl.diments.requestify.resources.rejected_refunded
 import nl.diments.requestify.ui.common.AlbumArt
 import nl.diments.requestify.ui.common.AppIcons
@@ -101,8 +107,9 @@ private fun RejectReason.icon(): ImageVector = when (this) {
 
 /**
  * The Rejected tab: one connected list, every row alike. A row says who asked, what for and why it was not let
- * in (in the error colour, with "points refunded" when the points went back), with "Add anyway" (when the track
- * is known) and a dismiss button.
+ * in (in the error colour, with "points refunded" when the points went back), with "Add anyway" (when there can be a
+ * track, [canAddAnyway]) and a dismiss button. When the track was never looked up, "Add anyway" does that first: the
+ * row then shows that it is busy, or why it did not work ([lookups]).
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -111,6 +118,7 @@ internal fun RejectedList(
     onAddAnyway: (String) -> Unit,
     onDismiss: (String) -> Unit,
     modifier: Modifier = Modifier,
+    lookups: Map<String, AddAnywayLookup> = emptyMap(),
 ) {
     if (entries.isEmpty()) {
         EmptyState(stringResource(Res.string.home_rejected_empty), modifier)
@@ -128,6 +136,7 @@ internal fun RejectedList(
         itemsIndexed(entries, key = { _, entry -> entry.id }) { index, entry ->
             RejectedRow(
                 entry = entry,
+                lookup = lookups[entry.id],
                 shape = connectedShape(index, entries.size, dragging = false),
                 onAddAnyway = { onAddAnyway(entry.id) },
                 onDismiss = { onDismiss(entry.id) },
@@ -141,6 +150,7 @@ internal fun RejectedList(
 @Composable
 private fun RejectedRow(
     entry: RejectedEntry,
+    lookup: AddAnywayLookup?,
     shape: RoundedCornerShape,
     onAddAnyway: () -> Unit,
     onDismiss: () -> Unit,
@@ -158,7 +168,7 @@ private fun RejectedRow(
             if (track != null) {
                 AlbumArt(track.albumArtUrl, Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
             } else {
-                // The track could not be found: a quiet stand-in for the art.
+                // The track could not be found or was not looked up: a quiet stand-in for the art.
                 Surface(Modifier.size(44.dp), shape = RoundedCornerShape(12.dp), color = scheme.surfaceContainerHighest) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(AppIcons.MusicOff, contentDescription = null, tint = scheme.outline, modifier = Modifier.size(24.dp))
@@ -180,8 +190,9 @@ private fun RejectedRow(
                     horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(entry.reason.icon(), contentDescription = null, tint = scheme.error, modifier = Modifier.size(14.dp))
-                    val reason = entry.reason.text()
+                    val shown = (lookup as? AddAnywayLookup.Failed)?.reason ?: entry.reason
+                    Icon(shown.icon(), contentDescription = null, tint = scheme.error, modifier = Modifier.size(14.dp))
+                    val reason = shown.text()
                     Text(
                         if (entry.refunded) stringResource(Res.string.rejected_refunded, reason) else reason,
                         style = typography.labelMedium,
@@ -212,10 +223,17 @@ private fun RejectedRow(
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (entry.request != null) {
-                    val addLabel = stringResource(Res.string.rejected_add_anyway)
-                    FilledTonalIconButton(onClick = onAddAnyway, shapes = IconButtonDefaults.shapes()) {
-                        Icon(AppIcons.PlaylistAdd, contentDescription = addLabel)
+                // Without an answer from Spotify it can be tried again; without such a song it cannot.
+                val hopeless = lookup is AddAnywayLookup.Failed && lookup.reason != RejectReason.SpotifyUnavailable
+                if (entry.canAddAnyway && !hopeless) {
+                    val lookingUp = lookup == AddAnywayLookup.LookingUp
+                    val addLabel = stringResource(if (lookingUp) Res.string.rejected_looking_up else Res.string.rejected_add_anyway)
+                    FilledTonalIconButton(onClick = onAddAnyway, shapes = IconButtonDefaults.shapes(), enabled = !lookingUp) {
+                        if (lookingUp) {
+                            LoadingIndicator(Modifier.size(24.dp).semantics { contentDescription = addLabel })
+                        } else {
+                            Icon(AppIcons.PlaylistAdd, contentDescription = addLabel)
+                        }
                     }
                 }
                 val dismissLabel = stringResource(Res.string.rejected_dismiss)

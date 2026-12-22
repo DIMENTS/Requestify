@@ -16,7 +16,9 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -528,6 +530,8 @@ class ChannelPointsSourceTest {
         val h = harness()
         h.rig.open.value = false
         h.outbox.start()
+        val handled = mutableListOf<String>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { h.rig.intake.records.collect { handled += it.incoming.id } }
         h.helix.unfulfilled += waiting("red1", link(idA), "u1") // Twitch still lists it until the refund is in
         h.redeem("red1", link(idA))
         h.redeem("red1", link(idA))
@@ -539,7 +543,8 @@ class ChannelPointsSourceTest {
         settle()
         assertEquals(1, h.sends.size)
         assertEquals(1, h.rig.rejectedEntries.size)
-        assertTrue(h.rig.catalog.calls.size == 1, "resolved once: ${h.rig.catalog.calls}")
+        assertEquals(listOf("red1"), handled, "handled once")
+        assertTrue(h.rig.catalog.calls.isEmpty(), "Spotify is not asked while requests are closed: ${h.rig.catalog.calls}")
         assertTrue(h.helix.patches.all { it.redemptionId == "red1" && it.status == "CANCELED" }, "${h.helix.patches}")
     }
 

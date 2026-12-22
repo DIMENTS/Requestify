@@ -10,10 +10,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
@@ -69,6 +71,14 @@ sealed interface IntakeOutcome {
 
     /** Paid, Spotify unreachable: waits in pending.json. */
     data object Pending : IntakeOutcome
+}
+
+/** How "Add anyway" goes on for a rejected request whose song was never looked up. */
+sealed interface AddAnywayLookup {
+    data object LookingUp : AddAnywayLookup
+
+    /** Nothing was added: Spotify gave no answer (then it can be tried again), or it has no such song. */
+    data class Failed(val reason: RejectReason) : AddAnywayLookup
 }
 
 /** What the intake did with [incoming], reported on [RequestIntake.records] once the outcome is kept. */
@@ -162,6 +172,11 @@ class RequestIntake(
     /** Entries "Add anyway" queued: they leave the Rejected list once queue.json has their request. Guarded by itself. */
     private val addedAnyway = HashSet<String>()
 
+    private val _addAnywayLookups = MutableStateFlow<Map<String, AddAnywayLookup>>(emptyMap())
+
+    /** The Rejected entries whose song [addAnyway] looks up now, or could not find, by id. */
+    val addAnywayLookups: StateFlow<Map<String, AddAnywayLookup>> = _addAnywayLookups.asStateFlow()
+
     /** How many paid rejections wait to be saved later ([saveRejectionLater]). */
     private val rejectionsWaiting = MutableStateFlow(0)
 
@@ -204,8 +219,9 @@ class RequestIntake(
     suspend fun submit(incoming: IncomingRequest): IntakeOutcome = decide(incoming).also { recorded(incoming, it) }
 
     private suspend fun decide(incoming: IncomingRequest): IntakeOutcome {
+        if (incoming.payment == null) return decideFree(incoming)
         // What is answered at once needs no keeping, unless it is in pending.json already ([keepUntilSubmitted]).
-        if (incoming.payment == null || (!needsLookup(incoming) && incoming.id !in taken)) {
+        if (!needsLookup(incoming) && incoming.id !in taken) {
             return answer(incoming) ?: reject(incoming, RejectReason.SpotifyUnavailable, null)
         }
         taken.add(incoming.id)
@@ -218,6 +234,21 @@ class RequestIntake(
             if (outcome == null) retryLater(incoming) else settled(incoming.id, outcome)
         }
         return outcome ?: IntakeOutcome.Pending
+    }
+
+    /**
+     * What needs no song is looked at before Spotify is asked for it, so a free request that is refused anyway costs no
+     * call; [process] looks at everything again. One that is here already is left alone, also when requests closed since.
+     */
+    private suspend fun decideFree(incoming: IncomingRequest): IntakeOutcome {
+        if (needsLookup(incoming)) {
+            val snapshot = controller.loadedSnapshot()
+            if (!snapshot.has(incoming.id)) {
+                RuleEngine.decideWithoutSong(incoming.requester, ruleContext(snapshot, incoming.requester))
+                    ?.let { return reject(incoming, it, null) }
+            }
+        }
+        return answer(incoming) ?: reject(incoming, RejectReason.SpotifyUnavailable, null)
     }
 
     /** What becomes of [incoming] now; null while Spotify cannot be reached. */
@@ -271,7 +302,7 @@ class RequestIntake(
     /**
      * Lists a request its source refuses before the rules (Bits below the minimum), with its track when the link
      * resolves now, so the row can "Add anyway". When Spotify cannot be reached, or the link is no track, it is listed
-     * without one (the row then offers "Dismiss"). It is listed before the lookup, so nothing is lost when that is cut
+     * without one ([canAddAnyway]). It is listed before the lookup, so nothing is lost when that is cut
      * off; never in pending.json, as the rules alone could let it in at the next start.
      */
     suspend fun rejectBeforeRules(incoming: IncomingRequest, reason: RejectReason): IntakeOutcome.Rejected =
@@ -430,11 +461,12 @@ class RequestIntake(
      * "Add anyway": queues the rejected request past the rules, and takes it off the list once the queue is saved, so
      * it is always in one of the two files. A block still waiting to take it out of the queue leaves it alone, and so do
      * later ones. Points that went back stay with the viewer: it no longer refers to its redemption. One that was put back
-     * and waits under another id is not added a second time. Asked again before the entry is gone, it does nothing.
+     * and waits under another id is not added a second time. Asked again before the entry is gone, it does nothing. One
+     * without its song ([canAddAnyway]) is looked up first ([addAnywayLookups]).
      */
     fun addAnyway(entryId: String) {
         val entry = rejected.entries.value.firstOrNull { it.id == entryId } ?: return
-        val listed = entry.request ?: return
+        val listed = entry.request ?: return lookUpToAdd(entry)
         val request = listed.copy(rulesWaived = true, sourceRef = listed.sourceRef.takeUnless { entry.refunded })
         if (!synchronized(addedAnyway) { addedAnyway.add(entryId) }) return
         leaving.remove(entryId) // before the add: what a block took out just before this is added again
@@ -450,6 +482,38 @@ class RequestIntake(
             ),
             request,
         )
+    }
+
+    /** Finds the song of [entry], which then goes on in [addAnyway]; when there is none the entry stays, and says why. */
+    private fun lookUpToAdd(entry: RejectedEntry) {
+        if (!entry.canAddAnyway) return
+        val before = _addAnywayLookups.getAndUpdate { it + (entry.id to AddAnywayLookup.LookingUp) }
+        if (before[entry.id] == AddAnywayLookup.LookingUp) return
+        val incoming = IncomingRequest(
+            id = entry.id, input = entry.input, linkOnly = entry.payment != null, requester = entry.requester,
+            source = entry.source, payment = entry.payment, receivedAtEpochMs = entry.atEpochMs,
+        )
+        scope.launch {
+            val resolved = try {
+                resolve(incoming)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Resolved.Unavailable
+            }
+            val failed = when (resolved) {
+                is Resolved.Found -> null
+                is Resolved.Fail -> resolved.reason
+                Resolved.Ignore -> RejectReason.NoMatch
+                Resolved.Unavailable -> RejectReason.SpotifyUnavailable
+            }
+            if (resolved is Resolved.Found) rejected.setRequest(entry.id, buildRequest(incoming, resolved.track))
+            _addAnywayLookups.update { all ->
+                val stillListed = rejected.entries.value.any { it.id == entry.id }
+                if (failed != null && stillListed) all + (entry.id to AddAnywayLookup.Failed(failed)) else all - entry.id
+            }
+            if (failed == null) addAnyway(entry.id)
+        }
     }
 
     /** The streamer's own add from Home: queued at the end, past the rules, and reported like any other request. */
@@ -501,6 +565,7 @@ class RequestIntake(
      * is in the queue already ("Add anyway").
      */
     fun dismiss(entryId: String): DismissedEntry? = synchronized(addedAnyway) {
+        _addAnywayLookups.update { it - entryId }
         rejected.take(entryId)?.takeUnless { entryId in addedAnyway }
     }
 
@@ -731,21 +796,7 @@ class RequestIntake(
         val request = buildRequest(incoming, track)
         val viewerId = request.requester.twitchUserId
         val outcome = controller.submit(request) { snapshot ->
-            val reason = if (!request.isViewerRequest) {
-                null
-            } else {
-                RuleEngine.decide(
-                    request,
-                    RuleContext(
-                        rules = settings.settings.value.rules,
-                        requestsOpen = requestsOpen.value,
-                        snapshot = snapshot,
-                        lastAcceptedAtMs = viewerId?.let { lastAccepted[it] },
-                        blacklist = blacklist.blacklist.value,
-                        nowMs = clock(),
-                    ),
-                )
-            }
+            val reason = if (request.isViewerRequest) RuleEngine.decide(request, ruleContext(snapshot, request.requester)) else null
             if (reason == null && viewerId != null) lastAccepted[viewerId] = clock()
             reason
         }
@@ -754,6 +805,15 @@ class RequestIntake(
             is SubmitOutcome.Rejected -> reject(incoming, outcome.reason, track)
         }
     }
+
+    private fun ruleContext(snapshot: PlaybackSnapshot, requester: Requester) = RuleContext(
+        rules = settings.settings.value.rules,
+        requestsOpen = requestsOpen.value,
+        snapshot = snapshot,
+        lastAcceptedAtMs = requester.twitchUserId?.let { lastAccepted[it] },
+        blacklist = blacklist.blacklist.value,
+        nowMs = clock(),
+    )
 
     private fun reject(incoming: IncomingRequest, reason: RejectReason, track: Track?): IntakeOutcome.Rejected {
         val listed = record(incoming, reason, track)

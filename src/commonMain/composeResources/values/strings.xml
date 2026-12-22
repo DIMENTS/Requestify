@@ -209,6 +209,7 @@
     <string name="home_rejected_paid_badge">%1$d paid</string>
     <string name="home_rejected_empty">Nothing has been rejected.</string>
     <string name="rejected_add_anyway">Add anyway</string>
+    <string name="rejected_looking_up">Looking up the song</string>
     <string name="rejected_dismiss">Dismiss</string>
     <string name="rejected_refunded">%1$s · points refunded</string>
     <string name="reject_not_a_track">Only tracks can be requested</string>

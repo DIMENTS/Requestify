@@ -779,6 +779,34 @@ class HomeViewModelTest {
         assertEquals(emptyList(), home.vm.state.value.rejected)
     }
 
+    @Test
+    fun addAnywayShowsWhyTheSongCouldNotBeLookedUp() = runTest {
+        val home = home()
+        home.parts.rejected.add(
+            nl.diments.requestify.core.intake.RejectedEntry(
+                "a", null, "https://open.spotify.com/track/${"Z".repeat(22)}", Requester("V"), RequestSource.CHAT, null,
+                nl.diments.requestify.core.model.RejectReason.Closed, atEpochMs = 1L, refunded = false,
+            ),
+        )
+        settle()
+
+        home.catalog.trackFailure = SpotifyResult.Failed("down")
+        home.vm.onAddAnyway("a")
+        settle()
+        assertEquals(listOf("a"), home.vm.state.value.rejected.map { it.id })
+        assertEquals(
+            mapOf("a" to nl.diments.requestify.core.intake.AddAnywayLookup.Failed(nl.diments.requestify.core.model.RejectReason.SpotifyUnavailable)),
+            home.vm.state.value.addAnywayLookups,
+        )
+
+        home.catalog.trackFailure = null
+        home.vm.onAddAnyway("a")
+        settle()
+        assertEquals(listOf("Linked"), home.vm.state.value.queue.map { it.track.name })
+        assertEquals(emptyList(), home.vm.state.value.rejected)
+        assertEquals(emptyMap(), home.vm.state.value.addAnywayLookups)
+    }
+
     private fun blacklistBlocked(home: Home) = java.nio.file.Files.createDirectory(dir.resolve("blacklist.json.tmp"))
 
     @Test
