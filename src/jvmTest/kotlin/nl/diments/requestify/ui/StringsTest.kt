@@ -55,6 +55,17 @@ class StringsTest {
         assertEquals("Kanaalpunten", dutch["source_channel_points"], "the source chip too")
     }
 
+    /** Only what chat says is less formal: in the app one thing has one name, that of the tab, the switch or the rule. */
+    @Test
+    fun dutchHasOneNameForOneThing() {
+        val inTheApp = dutch.filterKeys { !it.startsWith("chat_") }
+        fun saying(texts: Map<String, String>, vararg words: String) = texts.filterValues { text -> words.any { it in text.lowercase() } }
+        assertEquals(emptyMap(), saying(inTheApp, "verzoekje"), "verzoeken")
+        assertEquals(emptyMap(), saying(inTheApp, "cooldown"), "wachttijd")
+        assertEquals(emptyMap(), saying(inTheApp, "nieuw token", "dit token", "het token"), "de token")
+        assertEquals(emptyMap(), saying(inTheApp.filterKeys { it.startsWith("twitch_points_") }, "afgewezen", "gesloten"), "geweigerd, dicht")
+    }
+
     /** The request command can be renamed, so the source of a chat request does not name it. */
     @Test
     fun theSourceOfAChatRequestIsNoCommand() {
