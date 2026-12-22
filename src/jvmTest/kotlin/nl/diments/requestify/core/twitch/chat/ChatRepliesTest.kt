@@ -137,6 +137,22 @@ class ChatRepliesTest {
         assertEquals("Next: Song 0 – Artist", ChatReplies().queue(snapshot(handedOver = "u2"), null, 20_000, null))
     }
 
+    private suspend fun song(playing: NowPlaying) = ChatReplies().song(snapshot(playing = playing), null)
+
+    /** The streamer's own add has no requester's name, nor does every donation have one. */
+    @Test
+    fun songNeverNamesARequesterWithoutAName() = runBlocking {
+        Locale.setDefault(Locale.forLanguageTag("nl-NL"))
+        fun by(requester: Requester, source: RequestSource) = playing.copy(
+            track = track.copy(name = "Alpha", artists = listOf("Artist")),
+            request = request.copy(requester = requester, source = source),
+        )
+        assertEquals("Nu aan: Alpha – Artist (aangevraagd door Kim)", song(by(Requester("Kim", "kim", "u1"), RequestSource.CHAT)))
+        assertEquals("Nu aan: Alpha – Artist (de eigen muziek van de streamer)", song(by(Requester(""), RequestSource.MANUAL)))
+        assertEquals("Nu aan: Alpha – Artist (aangevraagd door kim)", song(by(Requester(" ", "kim", "u1"), RequestSource.CHAT)))
+        assertEquals("Nu aan: Alpha – Artist", song(by(Requester(""), RequestSource.STREAMELEMENTS)))
+    }
+
     @Test
     fun aViewerWithManyRequestsStillGetsAReplyThatFits() = runBlocking {
         val text = ChatReplies().queue(snapshot(*Array(80) { "u1" }), "u1", 20_000, null)

@@ -4,6 +4,7 @@ import kotlin.math.ceil
 import nl.diments.requestify.core.intake.IntakeOutcome
 import nl.diments.requestify.core.model.RejectReason
 import nl.diments.requestify.core.model.Request
+import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.playback.NowPlayingKind
 import nl.diments.requestify.core.playback.PlaybackSnapshot
@@ -138,17 +139,19 @@ class ChatReplies(private val lastRound: () -> Boolean = { false }) {
 
     /**
      * What plays now. While Spotify has nothing active the last-played card is not "playing", and a local file or a podcast
-     * is no song this can name.
+     * is no song this can name. A song the streamer added themselves is their own music.
      */
     suspend fun song(snapshot: PlaybackSnapshot, mention: String?): String {
         val now = snapshot.nowPlaying?.takeIf { it.kind == NowPlayingKind.Live }
             ?: return if (snapshot.namelessPlays) unknownSong(mention) else nothingPlays(mention)
         val name = now.track.name
         val artists = artistsOf(now.track)
-        val requester = now.request?.requester
+        val request = now.request
+        val requester = request?.requester?.let { it.displayName.ifBlank { it.login.orEmpty() } }.orEmpty()
+        val isOwn = if (request != null) request.source == RequestSource.MANUAL else now.requesterKnown
         val text = when {
-            requester != null -> getString(Res.string.chat_song_requested, name, artists, requester.displayName)
-            now.requesterKnown -> getString(Res.string.chat_song_own_music, name, artists)
+            isOwn -> getString(Res.string.chat_song_own_music, name, artists)
+            requester.isNotBlank() -> getString(Res.string.chat_song_requested, name, artists, requester)
             else -> getString(Res.string.chat_song_plain, name, artists)
         }
         return mentioned(mention, text)
