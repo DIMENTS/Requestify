@@ -200,7 +200,10 @@ fun main(args: Array<String>) {
                 markQuitting = instance::markQuitting,
                 hideTray = { tray.remove() },
                 hideWindow = shell::hideNow,
-                stopGracefully = graph::stopGracefully,
+                stopGracefully = {
+                    crashGuard.markQuitting() // an error elsewhere while everything stops: Quit stays Quit
+                    graph.stopGracefully()
+                },
                 markOrderlyEnd = crashGuard::markOrderlyEnd,
                 // The OS lets go of the instance lock when this process has ended (after the shutdown hook's save): a
                 // start meanwhile is told "quitting" and waits for that.

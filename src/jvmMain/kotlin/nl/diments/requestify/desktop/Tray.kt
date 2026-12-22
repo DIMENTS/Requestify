@@ -45,6 +45,8 @@ suspend fun trayLook(problems: List<ConnectionProblem>, saveProblems: List<SaveP
 interface TrayPort {
     fun show(look: TrayLook)
     fun notify(title: String, text: String)
+
+    /** Takes the icon away for good. */
     fun remove()
 }
 
@@ -82,6 +84,9 @@ class AwtTray(
         })
     }
     private var added = false
+
+    /** Requestify is ending: a last look (a problem that clears while everything stops) does not bring the icon back. */
+    private var removed = false
     private val pending = NoticeQueue()
     private val clicks = NoticeClicks()
     private var warning: Boolean? = null
@@ -95,7 +100,7 @@ class AwtTray(
         }
         icon.toolTip = look.tooltip
         status.label = look.statusLine
-        if (!added && SystemTray.isSupported()) {
+        if (!added && !removed && SystemTray.isSupported()) {
             try {
                 addIcon(icon)
                 added = true
@@ -117,6 +122,7 @@ class AwtTray(
     override fun remove() {
         if (added) removeIcon(icon)
         added = false
+        removed = true
     }
 
     private fun images(warning: Boolean) =

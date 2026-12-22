@@ -180,6 +180,20 @@ class CrashGuardTest {
     }
 
     @Test
+    fun anErrorDuringQuitIsNoRestart() {
+        val guard = guard()
+        guard.markRunning()
+        guard.markQuitting()
+        guard.onUncaught(IllegalStateException("while quitting"))
+        assertEquals(emptyList(), relaunched, "the streamer quit Requestify: it does not come back")
+        assertEquals(emptyList(), fatal)
+        assertEquals(emptyList(), exits, "Quit itself ends the process, once everything is saved")
+        guard.markOrderlyEnd()
+        assertNull(guard().previousRun(), "and the next start sees no crash")
+        assertTrue(dir.resolve("crash").listDirectoryEntries("*.txt").single().readText().contains("while quitting"))
+    }
+
+    @Test
     fun anExceptionOnTheEventThreadReachesTheGuard() {
         val saved = Thread.getDefaultUncaughtExceptionHandler()
         try {

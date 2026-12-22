@@ -1,5 +1,6 @@
 package nl.diments.requestify.desktop
 
+import java.awt.SystemTray
 import java.nio.file.Path
 import java.util.Locale
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -22,6 +23,7 @@ import nl.diments.requestify.core.storage.JsonFileStore
 import nl.diments.requestify.core.storage.SaveProblem
 import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.storage.inCallerSaveContext
+import org.junit.Assume.assumeTrue
 
 class TrayTest {
     private lateinit var dir: Path
@@ -111,6 +113,25 @@ class TrayTest {
         second.join()
         assertEquals(emptyList(), failures.map { it.toString() }, "the second show must not crash the app")
         assertEquals(1, adds.get(), "the icon is added once")
+    }
+
+    @Test
+    fun aRemovedIconIsNotAddedAgain() {
+        assumeTrue("AWT makes no tray icon without a tray", SystemTray.isSupported())
+        val steps = mutableListOf<String>()
+        val tray = AwtTray(
+            TrayLabels(open = "Open", quit = "Quit"),
+            onOpen = {},
+            onQuit = {},
+            onMessageClick = {},
+            addIcon = { steps += "add" },
+            removeIcon = { steps += "remove" },
+        )
+        val look = TrayLook(warning = false, tooltip = "Requestify — All connected", statusLine = "All connected")
+        tray.show(look)
+        tray.remove()
+        tray.show(look) // a problem that clears while Requestify stops
+        assertEquals(listOf("add", "remove"), steps, "a stopped Requestify does not come back in the tray")
     }
 
     @Test

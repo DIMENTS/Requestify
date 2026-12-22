@@ -74,7 +74,7 @@ class CrashGuard(
     /** Guarded by [lock]: the run ended in order; a late [touch] writes nothing. */
     private var ended = false
 
-    /** Set when the JVM starts ending (Windows shutting down, logoff, Quit): an error after that is no crash. */
+    /** Set when the app starts ending (Quit, Windows shutting down, logoff): an error after that is no crash. */
     @Volatile
     var shuttingDown = false
         private set
@@ -103,6 +103,14 @@ class CrashGuard(
             // nothing more to do: the process ends anyway
         }
     }, "requestify-orderly-end")
+
+    /**
+     * Quit has begun to stop the app: an error from now on is no crash ([shuttingDown]). For the moment from which Quit
+     * itself surely ends this process, not earlier: until then an error must still end it.
+     */
+    fun markQuitting() {
+        shuttingDown = true
+    }
 
     /** The run before this one, when it did not end properly. Read before [markRunning]. */
     fun previousRun(): PreviousRun? {
@@ -150,8 +158,8 @@ class CrashGuard(
 
     fun onUncaught(t: Throwable) {
         if (shuttingDown || isShuttingDown()) {
-            // The JVM is ending already (Windows shuts down or signs out): keep the error for diagnosis, but no restart
-            // and no message. Exiting here would block until the shutdown hooks are done; the end comes anyway.
+            // The end is coming already (Quit, or Windows shuts down or signs out): keep the error for diagnosis, but no
+            // restart and no message. Exiting here would cut Quit's last saves short, or block on the shutdown hooks.
             try {
                 writeCrashFile(t)
             } catch (_: Throwable) {
