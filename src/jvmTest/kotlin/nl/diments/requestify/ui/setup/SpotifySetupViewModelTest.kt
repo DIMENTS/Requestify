@@ -485,6 +485,27 @@ class SpotifySetupViewModelTest {
         assertEquals(1, catalog.asked, "an answer without product is not asked for again")
     }
 
+    /** Premium ran out while Requestify was closed: the request Spotify took back then says nothing about now. */
+    @Test
+    fun aRequestHandedOverInAnEarlierRunIsNoSignOfPremium() = runTest {
+        val player = FakeSpotifyPlayer { testScheduler.currentTime }
+        val playing = Track("a", "spotify:track:a", "A", listOf("X"), 200_000, false, null)
+        val sent = Request("r1", playing.copy(id = "b", uri = "spotify:track:b"), Requester("Viewer"), RequestSource.CHAT, null, createdAtEpochMs = 1L)
+        queueStore().save(PersistedPlayback(handedOver = sent))
+        val controller = PlaybackController(
+            player, queueStore(), MutableStateFlow(true), { true }, backgroundScope, clock = { testScheduler.currentTime },
+            config = STEADY_POLLS, ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+        player.plays(playing, progressMs = 60_000)
+        player.userQueueResult = SpotifyResult.Ok(listOf("b"))
+        val vm = loggedIn(FakeCatalog(SpotifyResult.Ok(false)), controller)
+        controller.start()
+        advanceTimeBy(1.minutes)
+        runCurrent()
+        assertEquals(sent, controller.handedOver.value, "still in Spotify's queue")
+        assertEquals(PremiumCheck.NotPremium, vm.state.value.premium)
+    }
+
     @Test
     fun loggingInAgainChecksPremiumAgain() = runTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

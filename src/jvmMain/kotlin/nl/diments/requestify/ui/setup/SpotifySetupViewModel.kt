@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import nl.diments.requestify.core.playback.PlaybackController
+import nl.diments.requestify.core.playback.RequestEvent
 import nl.diments.requestify.core.playback.SpotifyHealth
 import nl.diments.requestify.core.settings.SettingsStore
 import nl.diments.requestify.core.spotify.SpotifyCatalog
@@ -128,8 +129,9 @@ class SpotifySetupViewModel(
         scope.launch {
             controller.health.collect { if (it == SpotifyHealth.PremiumRequired) premiumByCommand.value = PremiumCheck.NotPremium }
         }
+        // Of this run only: a request handed over before the app closed says nothing about Premium now.
         scope.launch {
-            controller.handedOver.collect { if (it != null) premiumByCommand.value = PremiumCheck.Premium }
+            controller.events.collect { if (it is RequestEvent.HandedOver) premiumByCommand.value = PremiumCheck.Premium }
         }
     }
 
