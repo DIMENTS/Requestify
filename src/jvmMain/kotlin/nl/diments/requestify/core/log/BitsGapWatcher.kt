@@ -20,7 +20,8 @@ import nl.diments.requestify.core.twitch.eventsub.EventSubState
  *   the moment it was lost until it is connected again (a `session_reconnect` never leaves [EventSubState.Connected],
  *   so it is no gap);
  * - EventSub was not connected for a time while the stream was offline, and a read finds it live after that (its
- *   stream.online was lost, so nobody knows when it began): that time too;
+ *   stream.online was lost, so nobody knows when it began): that time too, and when the connection dropped again
+ *   before the reads could tell, from the first of those times on;
  * - the app was closed during the stream ([loadedLastSeenLiveMs] is when the last run last saw it live): from then
  *   until the first live confirmation of this run;
  * - the first live confirmation of this run came from a read and nothing was saved: the stream was live already, from
@@ -56,6 +57,9 @@ class BitsGapWatcher(
      */
     private var unheard: LogRecord.GapNoticed? = null
 
+    /** The [unheard] that ended only moments before the present outage: this one goes on from where that began. */
+    private var earlier: LogRecord.GapNoticed? = null
+
     fun start() {
         synchronized(lock) {
             if (job?.isActive == true) return
@@ -83,6 +87,7 @@ class BitsGapWatcher(
                     firstLiveSeen = true
                     unheard = null
                     if (lostSince != null) lostWhileLive = true
+                    if (!event.byRead) earlier = null
                     when {
                         first && loadedLastSeenLiveMs != null -> gapUntilNow(loadedLastSeenLiveMs, event.atEpochMs)
                         !event.byRead -> null
@@ -94,6 +99,7 @@ class BitsGapWatcher(
                 is GateEvent.WentOffline -> {
                     live = false
                     unheard = null
+                    earlier = null
                     // The stream the last run saw live ended while the app was off: from then until now it went unheard.
                     if (!firstLiveSeen && loadedLastSeenLiveMs != null) {
                         firstLiveSeen = true
@@ -123,10 +129,13 @@ class BitsGapWatcher(
     /** EventSub is connected: the gap of the outage that ends now, when the stream was live during it. Caller holds [lock]. */
     private fun connected(): LogRecord.GapNoticed? {
         // Until the first connection nothing was heard: a stream could be live from before the app started.
-        val outage = gap(lostSince.takeIf { connectedBefore || lostWhileLive }, clock())
+        val since = lostSince.takeIf { connectedBefore || lostWhileLive }
+        val continued = earlier
+        val outage = gap(if (continued != null) continued.fromEpochMs else since, clock())
         val missed = lostWhileLive
         connectedBefore = true
         lostSince = null
+        earlier = null
         lostWhileLive = false
         unheard = if (missed || live) null else outage
         return if (missed) outage else null
@@ -140,17 +149,29 @@ class BitsGapWatcher(
         if (lostSince != null) return
         val lost = connectedBefore || state is EventSubState.Disconnected || (live && state != EventSubState.Connecting)
         if (!lost) return
-        lostSince = (state as? EventSubState.Disconnected)?.sinceEpochMs ?: clock()
+        val since = (state as? EventSubState.Disconnected)?.sinceEpochMs ?: clock()
+        lostSince = since
         lostWhileLive = live
+        earlier = unheard?.takeIf { since - it.toEpochMs <= READS_WINDOW_MS }
         unheard = null
     }
 
     /** A gap that ends now although EventSub may still be lost: what goes unheard after it counts from here. */
     private fun gapUntilNow(from: Long?, now: Long): LogRecord.GapNoticed {
         if (lostSince != null) lostSince = now
+        earlier = null
         return gap(from, now)
     }
 
     private fun gap(from: Long?, to: Long) =
         LogRecord.GapNoticed("gap:${RequestSource.BITS.name}:$to", to, RequestSource.BITS, from, to)
+
+    private companion object {
+        /**
+         * How long after an outage the reads may still find that the stream was live: the last one that confirms comes 3
+         * minutes after the connection is back, and may take a moment. A read that finds it offline is not reported, so
+         * after this the outage counts as none.
+         */
+        const val READS_WINDOW_MS = 4 * 60_000L
+    }
 }

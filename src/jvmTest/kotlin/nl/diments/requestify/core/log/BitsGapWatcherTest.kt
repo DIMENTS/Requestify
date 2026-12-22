@@ -209,6 +209,109 @@ class BitsGapWatcherTest {
     }
 
     @Test
+    fun anOutageIsNotForgottenWhenTheConnectionDropsAgainBeforeTheReads() = runTest {
+        eventSub.value = EventSubState.Connected
+        val gaps = watch()
+        wait(180 * minute)
+        val lostAt = now()
+        eventSub.value = EventSubState.Disconnected(lostAt)
+        wait(40 * minute)
+        repeat(2) { // it keeps dropping right after its welcome
+            eventSub.value = EventSubState.Connected
+            wait(10_000)
+            eventSub.value = EventSubState.Disconnected(now())
+            wait(minute)
+        }
+        eventSub.value = EventSubState.Connected
+        runCurrent()
+        val backAt = now()
+        wait(minute) // the first read was still behind: a confirming one finds the stream
+        gate.emit(GateEvent.WentLive(now(), byRead = true))
+        runCurrent()
+
+        assertEquals(listOf(gap(lostAt, backAt)), gaps)
+    }
+
+    @Test
+    fun aStreamFoundLiveDuringTheSecondDropIsUnheardSinceTheFirst() = runTest {
+        eventSub.value = EventSubState.Connected
+        val gaps = watch()
+        wait(180 * minute)
+        val lostAt = now()
+        eventSub.value = EventSubState.Disconnected(lostAt)
+        wait(40 * minute)
+        eventSub.value = EventSubState.Connected
+        wait(10_000)
+        eventSub.value = EventSubState.Disconnected(now())
+        wait(5_000)
+        gate.emit(GateEvent.WentLive(now(), byRead = true))
+        wait(minute)
+        assertTrue(gaps.isEmpty(), "reported once it is over")
+        eventSub.value = EventSubState.Connected
+        runCurrent()
+
+        assertEquals(listOf(gap(lostAt, now())), gaps)
+    }
+
+    @Test
+    fun aStartWithoutAConnectionStaysOfUnknownStartWhenItDropsAgain() = runTest {
+        val gaps = watch()
+        eventSub.value = EventSubState.Disconnected(now()) // no network yet
+        wait(60 * minute)
+        eventSub.value = EventSubState.Connected
+        wait(10_000)
+        eventSub.value = EventSubState.Disconnected(now())
+        wait(minute)
+        eventSub.value = EventSubState.Connected
+        runCurrent()
+        val backAt = now()
+        wait(1_000)
+        gate.emit(GateEvent.WentLive(now(), byRead = true))
+        runCurrent()
+
+        assertEquals(listOf(gap(null, backAt)), gaps)
+    }
+
+    @Test
+    fun anOutageTheReadsHadTimeForIsNotPartOfTheNextOne() = runTest {
+        eventSub.value = EventSubState.Connected
+        val gaps = watch()
+        eventSub.value = EventSubState.Disconnected(now())
+        wait(40 * minute)
+        eventSub.value = EventSubState.Connected
+        wait(10 * minute) // every read said offline, which the gate does not report
+        val lostAt = now()
+        eventSub.value = EventSubState.Disconnected(lostAt)
+        wait(minute)
+        eventSub.value = EventSubState.Connected
+        runCurrent()
+        val backAt = now()
+        gate.emit(GateEvent.WentLive(now(), byRead = true))
+        runCurrent()
+
+        assertEquals(listOf(gap(lostAt, backAt)), gaps)
+    }
+
+    @Test
+    fun aStreamHeardBetweenTwoDropsOnlyMissesTheSecond() = runTest {
+        eventSub.value = EventSubState.Connected
+        val gaps = watch()
+        eventSub.value = EventSubState.Disconnected(now())
+        wait(40 * minute)
+        eventSub.value = EventSubState.Connected
+        wait(10_000)
+        val lostAt = now()
+        eventSub.value = EventSubState.Disconnected(lostAt)
+        runCurrent()
+        gate.emit(GateEvent.WentLive(now(), byRead = false)) // its stream.online came just before the drop
+        wait(minute)
+        eventSub.value = EventSubState.Connected
+        runCurrent()
+
+        assertEquals(listOf(gap(lostAt, now())), gaps)
+    }
+
+    @Test
     fun aStartWithoutAConnectionIsUnheardUntilTheFirstOne() = runTest {
         val gaps = watch()
         eventSub.value = EventSubState.Connecting
