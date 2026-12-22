@@ -14,6 +14,7 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import java.awt.EventQueue
 import java.awt.Frame
+import java.awt.GraphicsEnvironment
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.beans.PropertyChangeListener
@@ -70,6 +71,7 @@ import nl.diments.requestify.resources.tray_open
 import nl.diments.requestify.resources.tray_quit
 import nl.diments.requestify.ui.AppScaffold
 import nl.diments.requestify.ui.window.awtMinimumSize
+import nl.diments.requestify.ui.window.firstWindow
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
@@ -270,8 +272,10 @@ fun main(args: Array<String>) {
     val windowIcon = BitmapPainter(AppIconImages.awt(256).toComposeImageBitmap())
     // Windows' "Animation effects", read once: off means the welcome wizard's play stays still.
     val reducedMotion = windowsAnimationsOff()
+    val workArea = GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
+    val firstWindow = firstWindow(DefaultWindowSize, DpSize(workArea.width.dp, workArea.height.dp), MinimumWindowSize)
     application(exitProcessOnExit = false) {
-        val windowState = rememberWindowState(size = DpSize(1180.dp, 760.dp))
+        val windowState = rememberWindowState(size = firstWindow.size, position = firstWindow.position)
         val onScreen = shell.visible && !windowState.isMinimized
         LaunchedEffect(onScreen) { graph.onWindowShown(onScreen) }
         Window(
@@ -318,6 +322,9 @@ fun main(args: Array<String>) {
         }
     }
 }
+
+/** The window at start, on a screen it fits on. */
+private val DefaultWindowSize = DpSize(1180.dp, 760.dp)
 
 /** The smallest the window gets: Home's narrow layout still shows a whole row of the queue under Now Playing. */
 internal val MinimumWindowSize = DpSize(720.dp, 640.dp)
