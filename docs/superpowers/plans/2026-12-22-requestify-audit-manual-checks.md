@@ -1,15 +1,17 @@
 # Audit en nieuwe functies — handmatige checks
 
-De audit van 21 en 22 december is op Linux gebouwd en getest. Deze checks gaan over wat alleen Windows, een echte stream
-of een geïnstalleerde versie kan laten zien. Begin met deel A: gaat daar iets mis, dan hoeft de rest nog niet.
+De audit van 21 en 22 december is op Linux gebouwd en getest. Daar is de app ook echt gestart: met gegevens uit 0.3.4,
+de laatste ronde, een verzoek verwijderen en terugzetten, de overlay in een browser en afsluiten via het systeemvak, en
+daarna is 0.3.4 weer op dezelfde gegevens gestart. Deze checks gaan over wat alleen Windows, een echte stream of een
+geïnstalleerde versie kan laten zien. Begin met deel A: gaat daar iets mis, dan hoeft de rest nog niet.
 
 Alle commando's zijn voor PowerShell, vanuit de projectmap.
 
 ## A. Eerst: draait alles op Windows?
 
-1. **De hele testsuite:** `.\gradlew.bat jvmTest`. Op Linux slaagt alles, behalve 38 tests die Windows nodig hebben
-   (vergrendelde bestanden, versleutelde sleutels, een scherm).
-   - [ ] Alle tests slagen, ook die 38.
+1. **De hele testsuite:** `.\gradlew.bat jvmTest`. Op Linux slaagt alles, behalve 36 tests die Windows nodig hebben
+   (vergrendelde bestanden en versleutelde sleutels).
+   - [ ] Alle tests slagen, ook die 36.
 2. **Je eigen gegevens.** Kopieer eerst `%APPDATA%\Requestify` naar een andere map. Bouw en installeer daarna:
    `.\gradlew.bat packageRequestifyExe`, en open het bestand in `build\installer\exe\`.
    - [ ] Je koppelingen, regels, blacklist, wachtrij en Logboek zijn er nog.
@@ -79,3 +81,9 @@ staat.
     - [ ] Het venster past helemaal op het scherm, ook na het verslepen naar een ander scherm.
 18. **Schermlezer** (Verteller: Windows-toets + Ctrl + Enter), in de geïnstalleerde versie.
     - [ ] De knoppen hebben een naam, en *Ongedaan maken* wordt voorgelezen als het verschijnt.
+
+## H. Voor de release
+
+19. **De screenshots in de README** laten de knop met het pijltje nog niet zien. Maak ze op Windows opnieuw, dan klopt ook
+    het lettertype; het commando staat in `docs/development.md`.
+    - [ ] De nieuwe afbeeldingen staan in `docs/images/nl` en `docs/images/en`.
