@@ -40,6 +40,7 @@ class UpdateDownloader(private val http: HttpClient, private val store: UpdateSt
             val expected = expectedSha256(release) ?: return DownloadResult.Failed("no checksum for ${release.msi.name}")
             val actual = withContext(Dispatchers.IO) {
                 Files.createDirectories(store.dir)
+                store.clearVerified()
                 fetch(release.msi.url, part)
             }
             if (actual != expected) {
@@ -49,7 +50,7 @@ class UpdateDownloader(private val http: HttpClient, private val store: UpdateSt
             val pending = PendingUpdate(version, release.msi.name, actual, release.notes, release.pageUrl)
             withContext(Dispatchers.IO) {
                 // The new one replaces whatever waited before it (its file included).
-                val kept = Files.move(part, store.dir.resolve("${release.msi.name}.verified"), StandardCopyOption.REPLACE_EXISTING)
+                val kept = Files.move(part, store.verifiedFile(release.msi.name), StandardCopyOption.REPLACE_EXISTING)
                 store.clearPending()
                 Files.move(kept, store.dir.resolve(release.msi.name), StandardCopyOption.REPLACE_EXISTING)
                 store.savePending(pending)
@@ -62,6 +63,7 @@ class UpdateDownloader(private val http: HttpClient, private val store: UpdateSt
                 Files.deleteIfExists(part)
             } catch (_: Exception) {
             }
+            store.clearVerified()
             DownloadResult.Failed(e.message ?: e::class.simpleName.orEmpty())
         }
     }

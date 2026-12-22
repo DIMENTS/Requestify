@@ -7,7 +7,9 @@ import io.ktor.client.engine.mock.respondError
 import io.ktor.http.HttpStatusCode
 import java.nio.file.Path
 import java.security.MessageDigest
+import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
+import kotlin.io.path.deleteExisting
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.readBytes
@@ -108,6 +110,25 @@ class UpdateDownloaderTest {
         dir.resolve("Requestify-0.2.0.msi").writeText("tampered")
         assertIs<DownloadResult.Ready>(downloader.download(release("0.2.0")))
         assertEquals(listOf("0.2.0", "0.2.0"), msiDownloads, "a file that no longer matches is fetched again")
+    }
+
+    @Test
+    fun aLeftoverVerifiedFileIsRemoved() = runBlocking<Unit> {
+        dir.resolve("Requestify-0.1.9.msi.verified").writeText("the app was ended just before this got its name")
+        assertIs<DownloadResult.Ready>(downloader().download(release("0.2.0")))
+        assertEquals(listOf("Requestify-0.2.0.msi"), dir.listDirectoryEntries().map { it.name }.filter { ".msi" in it }, "~90 MB each")
+    }
+
+    @Test
+    fun aDownloadThatCannotGetItsNameLeavesNothing() = runBlocking<Unit> {
+        // In the MSI's place, something that cannot be replaced (on Windows: a file a virus scanner holds open).
+        val held = dir.resolve("Requestify-0.2.0.msi").resolve("held").createDirectories()
+        assertIs<DownloadResult.Failed>(downloader().download(release("0.2.0")))
+        assertEquals(listOf("Requestify-0.2.0.msi"), dir.listDirectoryEntries().map { it.name }.filter { ".msi" in it })
+        assertNull(UpdateStore(dir).pending())
+
+        held.deleteExisting()
+        assertIs<DownloadResult.Ready>(downloader().download(release("0.2.0")), "and the next try works")
     }
 
     @Test
