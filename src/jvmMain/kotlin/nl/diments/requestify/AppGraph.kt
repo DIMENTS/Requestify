@@ -122,6 +122,7 @@ import nl.diments.requestify.core.twitch.bot.TwitchBotHealth
 import nl.diments.requestify.core.twitch.bits.BitsSource
 import nl.diments.requestify.core.twitch.chat.ChatReplies
 import nl.diments.requestify.core.twitch.chat.ChatReplySender
+import nl.diments.requestify.core.twitch.chat.SongStartPing
 import nl.diments.requestify.core.twitch.chat.TwitchChat
 import nl.diments.requestify.core.twitch.eventsub.EventSubClient
 import nl.diments.requestify.core.twitch.eventsub.EventSubConnector
@@ -377,6 +378,15 @@ class AppGraph(
         scope = scope,
         clock = System::currentTimeMillis,
         gate = gate,
+    )
+
+    private val songStartPing = SongStartPing(
+        controller = controller,
+        settings = settings,
+        replies = chatReplies,
+        sender = chatSender,
+        scope = scope,
+        clock = System::currentTimeMillis,
     )
 
     private val bits = BitsSource(
@@ -736,6 +746,7 @@ class AppGraph(
         chatSender.start()
         redemptionOutbox.start()
         chat.start()
+        songStartPing.start()
         bits.start()
         channelPoints.startSession()
         rewardManager.start() // its pausing and its events need a login, so it follows the session
@@ -748,6 +759,7 @@ class AppGraph(
         rewardManager.stop()
         channelPoints.stopSession()
         bits.stop()
+        songStartPing.stop()
         chat.stop()
         redemptionOutbox.stop()
         chatSender.stop()

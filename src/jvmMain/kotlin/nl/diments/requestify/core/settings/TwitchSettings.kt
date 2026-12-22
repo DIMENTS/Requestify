@@ -51,4 +51,6 @@ data class TwitchSettings(
     val bitsMinimum: Int = 100,
     /** The optional bot account that sends the chat replies (plan 6); its login is in the secret store. */
     val bot: TwitchAccount? = null,
+    /** Chat tells a viewer who waited a while that their song starts. */
+    val songStartPing: Boolean = false,
 )

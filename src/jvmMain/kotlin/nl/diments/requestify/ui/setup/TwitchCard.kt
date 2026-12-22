@@ -196,8 +196,8 @@ internal fun TwitchCode(code: String) {
 
 /**
  * The Twitch setup under its header: log in (with the device code, drawn by [code]), and once logged in the sources,
- * the optional bot account ([bot]; in fewer words when [compactBot]) and the Channel Points reward. Shared by the
- * Connections card and the welcome wizard.
+ * the optional bot account ([bot]) and the Channel Points reward. Shared by the Connections card and the welcome
+ * wizard, which is [compact]: without the chat extras, and with fewer words about the bot.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -205,7 +205,7 @@ internal fun TwitchSetupContent(
     vm: TwitchSetupViewModel,
     bot: TwitchBotSetupViewModel? = null,
     code: @Composable (String) -> Unit = { TwitchCode(it) },
-    compactBot: Boolean = false,
+    compact: Boolean = false,
 ) {
     val login by vm.login.collectAsState()
     val status by vm.authStatus.collectAsState()
@@ -229,9 +229,9 @@ internal fun TwitchSetupContent(
                 Phase.LoggedOut -> LoggedOutContent(login, status, vm)
                 Phase.LoggingIn -> CodePanel(login, vm::onCopyCode, vm::onOpenBrowser, vm::onCancelLogin, code)
                 Phase.LoggedIn -> if (account != null) {
-                    LoggedInContent(account, login, status != TwitchAuthStatus.LoggedIn, vm) {
+                    LoggedInContent(account, login, status != TwitchAuthStatus.LoggedIn, vm, chatExtras = !compact) {
                         if (bot != null) {
-                            TwitchBotSection(bot, compactBot, code)
+                            TwitchBotSection(bot, compact, code)
                             RowDivider()
                         }
                     }
@@ -396,6 +396,7 @@ private fun LoggedInContent(
     login: TwitchLoginState,
     loginDead: Boolean,
     vm: TwitchSetupViewModel,
+    chatExtras: Boolean,
     afterChat: @Composable () -> Unit = {},
 ) {
     val settings by vm.settings.collectAsState()
@@ -415,6 +416,7 @@ private fun LoggedInContent(
             PermissionMenu(twitch.chatPermission, onPick = vm::onChatPermission)
         }
         RowDivider()
+        if (chatExtras) TwitchChatExtras(vm)
 
         afterChat()
 

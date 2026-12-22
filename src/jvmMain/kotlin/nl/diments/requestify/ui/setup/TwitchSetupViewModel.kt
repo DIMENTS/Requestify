@@ -321,6 +321,8 @@ class TwitchSetupViewModel(
 
     fun onChatPermission(p: ChatPermission) = save { it.copy(twitch = it.twitch.copy(chatPermission = p)) }
 
+    fun onSongStartPing(on: Boolean) = save { it.copy(twitch = it.twitch.copy(songStartPing = on)) }
+
     fun onBitsEnabled(on: Boolean) = save { it.copy(twitch = it.twitch.copy(bitsEnabled = on)) }
 
     fun onBitsMinimum(value: Int) =

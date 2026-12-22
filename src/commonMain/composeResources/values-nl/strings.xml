@@ -294,6 +294,8 @@
     <string name="twitch_section_bits">Bits</string>
     <string name="twitch_chat_title">!%1$s in de chat</string>
     <string name="twitch_chat_hint">Link of zoektekst</string>
+    <string name="twitch_ping_title">Kijkers een seintje geven als hun nummer begint</string>
+    <string name="twitch_ping_hint">In de chat, als ze er vijf minuten of langer op wachtten</string>
     <string name="twitch_bot_title">Bot-account (optioneel)</string>
     <string name="twitch_bot_intro">Laat een apart Twitch-account, je bot, de antwoorden in de chat sturen.</string>
     <string name="twitch_bot_intro_compact">Optioneel: laat je bot de antwoorden sturen.</string>
@@ -449,6 +451,7 @@
     <string name="chat_song_own_music">Nu aan: %1$s – %2$s (de eigen muziek van de streamer)</string>
     <string name="chat_song_plain">Nu aan: %1$s – %2$s</string>
     <string name="chat_song_nothing">Er speelt niets.</string>
+    <string name="chat_song_started">je nummer speelt nu: %1$s – %2$s</string>
     <string name="chat_queue_next">Straks: %1$s – %2$s</string>
     <string name="chat_queue_item">%1$d. %2$s – %3$s</string>
     <string name="chat_queue_you">Jij staat op %1$s</string>

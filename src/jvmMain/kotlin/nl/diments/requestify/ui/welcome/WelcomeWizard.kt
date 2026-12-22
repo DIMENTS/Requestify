@@ -236,7 +236,7 @@ fun WelcomeWizard(
                                     WizardStep.Spotify -> SpotifySetupContent(spotify.state.collectAsState().value, spotify)
                                     // The Twitch content brings its own side margins (its card has none): cancel the wizard's.
                                     WizardStep.Twitch -> Box(Modifier.bleedHorizontally(Spacing.xl)) {
-                                        TwitchSetupContent(twitch, twitchBot, code = { if (reduced) TwitchCode(it) else PoppingCode(it) }, compactBot = true)
+                                        TwitchSetupContent(twitch, twitchBot, code = { if (reduced) TwitchCode(it) else PoppingCode(it) }, compact = true)
                                     }
                                     else -> DonationsSetupContent(donationsState, donations, onChoseNone = later)
                                 }

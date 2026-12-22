@@ -478,6 +478,17 @@ class SavedFormatCompatTest {
         assertEquals("requests", AppJson.instance.decodeFromString(names, """{"request":"a"}""").requests)
     }
 
+    /** The later chat features (settings.json): off in a file from before them. */
+    @Test
+    fun theLaterChatSettingsArePinned() {
+        val serializer = nl.diments.requestify.core.settings.TwitchSettings.serializer()
+        val json = """{"songStartPing":true}"""
+        val read = AppJson.instance.decodeFromString(serializer, json)
+        assertEquals(nl.diments.requestify.core.settings.TwitchSettings(songStartPing = true), read)
+        assertTrue(""""songStartPing":true""" in AppJson.instance.encodeToString(serializer, read))
+        assertEquals(false, AppJson.instance.decodeFromString(Settings.serializer(), "{}").twitch.songStartPing)
+    }
+
     /** Whose channel each linked reward is (settings.json): refunds find their way back with it after a login change. */
     @Test
     fun theOwnersOfTheLinkedRewardsArePinned() {

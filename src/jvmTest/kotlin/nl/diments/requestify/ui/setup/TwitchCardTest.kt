@@ -5,6 +5,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -191,6 +193,17 @@ class TwitchCardTest {
 
         onNode(hasContentDescription("Commands, collapsed: !sr", substring = true) and hasClickAction()).performClick()
         onNode(hasContentDescription("Commands, expanded: !sr", substring = true) and hasClickAction()).assertIsDisplayed()
+    }
+
+    @Test
+    fun thePingWhenASongStartsIsOffUntilSwitchedOn() = runDesktopComposeUiTest(width = 900, height = 900) {
+        val p = parts(loggedIn = true, account = affiliate)
+        show(p)
+        onNodeWithText("In chat, if they waited five minutes or longer").assertIsDisplayed()
+        onNode(hasContentDescription("Tell viewers when their song starts")).assertIsOff().performClick()
+        waitForIdle()
+        onNode(hasContentDescription("Tell viewers when their song starts")).assertIsOn()
+        assertEquals(true, p.settings.settings.value.twitch.songStartPing)
     }
 
     @Test

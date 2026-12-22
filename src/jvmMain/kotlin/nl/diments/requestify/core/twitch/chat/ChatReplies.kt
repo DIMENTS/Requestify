@@ -64,6 +64,7 @@ import nl.diments.requestify.resources.chat_song_nothing
 import nl.diments.requestify.resources.chat_song_own_music
 import nl.diments.requestify.resources.chat_song_plain
 import nl.diments.requestify.resources.chat_song_requested
+import nl.diments.requestify.resources.chat_song_started
 import nl.diments.requestify.resources.chat_skipped
 import nl.diments.requestify.resources.chat_usage
 import nl.diments.requestify.resources.chat_viewer_blacklist_failed
@@ -175,6 +176,12 @@ class ChatReplies(private val lastRound: () -> Boolean = { false }) {
         while (positions > 1 && render(items.take(count), own.take(positions)).length > MAX_CHARS) positions--
         return render(items.take(count), own.take(positions))
     }
+
+    /** For the viewer whose [request] starts to play. It answers no message, so it always names them. */
+    suspend fun songStarted(request: Request): String = mentioned(
+        "@${request.requester.displayName} ",
+        getString(Res.string.chat_song_started, request.track.name, artistsOf(request.track)),
+    )
 
     suspend fun wrongSong(removed: Request?, mention: String?): String = mentioned(
         mention,
