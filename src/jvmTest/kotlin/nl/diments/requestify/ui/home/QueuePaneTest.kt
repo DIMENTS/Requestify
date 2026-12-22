@@ -252,7 +252,7 @@ class QueuePaneTest {
         val spotifyDuration = onNodeWithText("3:01").getBoundsInRoot()
         assertEquals(requestDuration.right, spotifyDuration.right, "durations end at the same x")
 
-        val requestChip = onNodeWithText("!sr").getBoundsInRoot()
+        val requestChip = onNodeWithText("Chat").getBoundsInRoot()
         val spotifyChip = onNodeWithText("Your music").getBoundsInRoot()
         assertEquals(requestChip.right, spotifyChip.right, "chips end at the same x")
     }

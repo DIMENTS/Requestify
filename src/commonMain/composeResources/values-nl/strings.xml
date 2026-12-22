@@ -37,7 +37,7 @@
 
     <!-- Request sources -->
     <string name="source_manual">Handmatig</string>
-    <string name="source_chat">!sr</string>
+    <string name="source_chat">Chat</string>
     <string name="source_channel_points">Kanaalpunten</string>
     <string name="source_bits">%1$d Bits</string>
     <string name="source_streamelements">SE %1$s</string>
@@ -75,7 +75,7 @@
     <string name="nav_settings_update_ready">Instellingen, update klaar</string>
 
     <!-- Connections: Spotify setup -->
-    <string name="connections_intro">Koppel Requestify aan Spotify en Twitch. Dat hoef je maar één keer te doen.</string>
+    <string name="connections_intro">Koppel Requestify aan Spotify en Twitch, en aan je donatieplatform als je er een gebruikt. Dat hoef je maar één keer te doen.</string>
     <string name="setup_spotify">Spotify</string>
     <string name="setup_status_connected">Gekoppeld</string>
     <string name="setup_status_not_connected">Niet gekoppeld</string>
@@ -237,7 +237,7 @@
 
     <!-- Rules -->
     <string name="nav_rules">Regels</string>
-    <string name="rules_subtitle">Gelden voor elk verzoek uit chat, Kanaalpunten en Bits.</string>
+    <string name="rules_subtitle">Gelden voor verzoeken uit chat, Kanaalpunten, Bits en donaties.</string>
     <string name="rules_note">Betaalde verzoeken slaan de limieten over. Blacklist, lengte en expliciet gelden altijd.</string>
     <string name="rules_group_queue">Wachtrij</string>
     <string name="rules_group_songs">Nummers</string>
@@ -323,7 +323,7 @@
     <string name="twitch_points_title">Kanaalpunten-beloning</string>
     <string name="twitch_points_default_title">Nummerverzoek</string>
     <string name="twitch_points_default_prompt">Spotify-link of nummernaam</string>
-    <string name="twitch_points_hint_off">Kijkers geven kanaalpunten uit aan een nummerverzoek</string>
+    <string name="twitch_points_hint_off">Kijkers geven Kanaalpunten uit aan een nummerverzoek</string>
     <string name="twitch_points_hint_choose">Maak de beloning die kijkers inwisselen, of kies een bestaande</string>
     <string name="twitch_points_hint_active">Open zolang verzoekjes open zijn</string>
     <string name="twitch_points_paused">Gepauzeerd: verzoeken zijn dicht</string>
@@ -341,7 +341,7 @@
     <string name="twitch_points_duplicate">Een andere beloning in je kanaal heet al zo.</string>
     <string name="twitch_points_failed">Dat lukte niet. Controleer de naam en tekst, of probeer het zo nog eens.</string>
     <string name="twitch_points_out_of_sync">Twitch heeft nog de oude instelling. Requestify blijft het proberen.</string>
-    <string name="twitch_points_forbidden">Twitch staat kanaalpunten-beloningen alleen toe voor Affiliates en Partners.</string>
+    <string name="twitch_points_forbidden">Twitch staat Kanaalpunten-beloningen alleen toe voor Affiliates en Partners.</string>
     <string name="twitch_points_sheet_title">Beloning kiezen</string>
     <string name="twitch_points_sheet_create">Nieuwe beloning maken</string>
     <string name="twitch_points_sheet_create_button">Maken</string>

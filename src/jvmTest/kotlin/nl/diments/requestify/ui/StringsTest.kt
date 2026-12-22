@@ -4,6 +4,7 @@ import java.nio.file.Path
 import kotlin.io.path.readText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** The English and Dutch strings, as the source tree has them. */
@@ -49,8 +50,22 @@ class StringsTest {
 
     @Test
     fun dutchSaysKanaalpuntenThroughout() {
-        val mixed = dutch.filterValues { "Channel Points" in it }
-        assertTrue(mixed.isEmpty(), "Dutch text that says Channel Points: $mixed")
+        val mixed = dutch.filterValues { "Channel Points" in it || "kanaalpunten" in it }
+        assertTrue(mixed.isEmpty(), "Dutch text that says Channel Points, or kanaalpunten without its capital: $mixed")
         assertEquals("Kanaalpunten", dutch["source_channel_points"], "the source chip too")
+    }
+
+    /** The request command can be renamed, so the source of a chat request does not name it. */
+    @Test
+    fun theSourceOfAChatRequestIsNoCommand() {
+        for (text in listOf(english, dutch).map { it.getValue("source_chat") }) assertFalse(text.startsWith("!"), text)
+    }
+
+    @Test
+    fun donationsAreNamedWithTheOtherSources() {
+        for (key in listOf("rules_subtitle", "connections_intro")) {
+            assertTrue("donation" in english.getValue(key), "$key: ${english[key]}")
+            assertTrue("donatie" in dutch.getValue(key), "$key: ${dutch[key]}")
+        }
     }
 }

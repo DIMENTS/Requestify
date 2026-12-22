@@ -37,7 +37,7 @@
 
     <!-- Request sources -->
     <string name="source_manual">Manual</string>
-    <string name="source_chat">!sr</string>
+    <string name="source_chat">Chat</string>
     <string name="source_channel_points">Channel Points</string>
     <string name="source_bits">%1$d Bits</string>
     <string name="source_streamelements">SE %1$s</string>
@@ -75,7 +75,7 @@
     <string name="nav_settings_update_ready">Settings, update ready</string>
 
     <!-- Connections: Spotify setup -->
-    <string name="connections_intro">Connect Requestify to Spotify and Twitch. You only need to do this once.</string>
+    <string name="connections_intro">Connect Requestify to Spotify and Twitch, and to your donation platform if you use one. You only need to do this once.</string>
     <string name="setup_spotify">Spotify</string>
     <string name="setup_status_connected">Connected</string>
     <string name="setup_status_not_connected">Not connected</string>
@@ -237,7 +237,7 @@
 
     <!-- Rules -->
     <string name="nav_rules">Rules</string>
-    <string name="rules_subtitle">These apply to every request from chat, Channel Points and Bits.</string>
+    <string name="rules_subtitle">These apply to requests from chat, Channel Points, Bits and donations.</string>
     <string name="rules_note">Paid requests skip the limits. Blacklist, length and explicit always apply.</string>
     <string name="rules_group_queue">Queue</string>
     <string name="rules_group_songs">Songs</string>
