@@ -186,7 +186,10 @@ private fun ModeMenuArrow(
                     contentDescription = label
                     role = Role.DropdownList
                 },
-                shape = RoundedCornerShape(topStart = inner, topEnd = corner, bottomEnd = corner, bottomStart = inner),
+                shapes = ButtonDefaults.shapes(
+                    shape = RoundedCornerShape(topStart = inner, topEnd = corner, bottomEnd = corner, bottomStart = inner),
+                    pressedShape = RoundedCornerShape(topStart = inner, topEnd = OpenCorner, bottomEnd = OpenCorner, bottomStart = inner),
+                ),
                 colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content),
                 border = border,
                 contentPadding = PaddingValues(),
