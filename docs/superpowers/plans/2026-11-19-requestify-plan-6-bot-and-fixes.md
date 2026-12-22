@@ -39,7 +39,7 @@
   - The streamer's scopes and secret key stay as they are (no forced re-login).
 - **Notifications** only for "action needed": the bot's login refused, and the bot blocked by the channel.
 - **Version:** 0.3.0 (tag `v0.3.0`; the pre-release in checklist part E is `v0.3.1`).
-- **Commits:** no `Co-Authored-By` trailer and no mention of Claude (user rule); the repo-local author e-mail is already set.
+- **Commits:** no `Co-Authored-By` trailer and no mention of tools (user rule); the repo-local author e-mail is already set.
 - **Test command:** from the worktree root, in PowerShell: `.\gradlew.bat jvmTest --tests "<pattern>"`; the whole suite is `.\gradlew.bat jvmTest`. Long runs go in the background with output redirected to a file.
 
 ## Review Focus
