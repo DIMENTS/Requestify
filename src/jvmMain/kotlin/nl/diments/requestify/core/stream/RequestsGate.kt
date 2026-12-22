@@ -72,6 +72,11 @@ data class GateStatus(
      * something then, as requests would open or the last round would go on.
      */
     val closedForNow: Boolean = false,
+    /**
+     * The stream was live when the app last ran, and Twitch did not say in this run whether it still is (its login
+     * expired, or it is down): it may well run. Not for longer than a stream usually lasts, as Twitch may never tell.
+     */
+    val unconfirmed: Boolean = false,
 ) {
     val mode: RequestsMode
         get() = when {
@@ -204,6 +209,9 @@ class RequestsGate(
 
     /** Follows the stream every [heartbeatMs] while it is live ([followLive]). */
     private var heartbeat: Job? = null
+
+    /** Looks at the clock while [GateStatus.unconfirmed] holds, to end it in time. */
+    private var unconfirmedTimer: Job? = null
 
     private val _open = MutableStateFlow(state.value.mode(twitchConnected.value) == RequestsMode.Open)
     private val _playing = MutableStateFlow(state.value.mode(twitchConnected.value) != RequestsMode.Closed)
@@ -445,6 +453,7 @@ class RequestsGate(
         publish()
         syncTimer()
         syncHeartbeat()
+        syncUnconfirmedTimer()
         true
     }
 
@@ -505,6 +514,20 @@ class RequestsGate(
                     delay(heartbeatMs)
                     followLive()
                 }
+            }
+        }
+    }
+
+    /**
+     * Publishes the status again every minute while a saved "live" is not confirmed: when Twitch never tells, only time
+     * ends that. Caller holds [lock].
+     */
+    private fun syncUnconfirmedTimer() {
+        if (!_status.value.unconfirmed || unconfirmedTimer?.isActive == true) return
+        unconfirmedTimer = scope.launch {
+            while (_status.value.unconfirmed) {
+                delay(TIMER_STRETCH_MS)
+                synchronized(lock) { publish() }
             }
         }
     }
@@ -577,11 +600,15 @@ class RequestsGate(
         inGrace = offlineSinceMs != null,
         lastRound = mode(twitch) == RequestsMode.LastRound,
         closedForNow = twitch && closedForNow(),
+        unconfirmed = live && !heard && clock() - (lastSeenLiveMs ?: 0) < UNCONFIRMED_MS,
     )
 }
 
 /** Helix's `started_at` and the moment the app saw `stream.online` differ by seconds: within this, the same stream. */
 private const val SAME_STREAM_MS = 120_000L
 
-/** The longest the grace's timer waits without looking at the clock. */
+/** A saved "live" that Twitch never confirms counts as a stream that may run until this long after it was last seen. */
+private const val UNCONFIRMED_MS = 12 * 3_600_000L
+
+/** The longest a timer waits without looking at the clock. */
 private const val TIMER_STRETCH_MS = 60_000L

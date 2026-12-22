@@ -11,14 +11,20 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import nl.diments.requestify.core.storage.JsonFileStore
+import nl.diments.requestify.core.storage.SaveContext
 import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.stream.GateStatus
+import nl.diments.requestify.core.stream.RequestsGate
+import nl.diments.requestify.core.stream.StreamState
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class UpdateServiceTest {
@@ -47,7 +53,7 @@ class UpdateServiceTest {
         release.version.toString(), release.msi.name, "ab", release.notes, release.pageUrl, attempts, from,
     )
 
-    private fun TestScope.service(running: AppVersion? = AppVersion(0, 2, 0)) = UpdateService(
+    private fun TestScope.service(running: AppVersion? = AppVersion(0, 2, 0), gate: StateFlow<GateStatus> = this@UpdateServiceTest.gate) = UpdateService(
         running = running,
         latestRelease = { checks++; answer },
         download = { r ->
@@ -450,6 +456,31 @@ class UpdateServiceTest {
         runCurrent()
         assertEquals(1, downloads)
         assertIs<UpdateState.Ready>(service.state.value)
+    }
+
+    @Test
+    fun aRestartDuringAStreamThatTwitchDoesNotConfirmIsStillAStream() = runTest {
+        answer = ReleaseCheck.Found(release("0.2.1"))
+        val file = JsonFileStore(dir.resolve("stream.json"), StreamState.serializer(), retryDelaysMs = emptyList()) { StreamState() }
+        file.write(StreamState(live = true, lastSeenLiveMs = -60_000))
+        val requests = RequestsGate(
+            file = file,
+            twitchConnected = MutableStateFlow(true),
+            scope = backgroundScope,
+            clock = { testScheduler.currentTime },
+            onStreamEnded = {},
+            context = SaveContext(backgroundScope, { testScheduler.currentTime }, StandardTestDispatcher(testScheduler)),
+        )
+        requests.start()
+        val service = service(gate = requests.status)
+        service.start()
+        advanceTimeBy(120_001) // the login is dead: Twitch says nothing
+        assertEquals(0, downloads, "the stream that ran a minute before the start most likely still runs")
+        assertEquals(UpdateState.WaitingForOffline(AppVersion(0, 2, 1)), service.state.value)
+
+        advanceTimeBy(12 * 3_600_000L - 120_000) // twelve hours after the start, before the next automatic check
+        assertEquals(1, downloads, "a login that stays dead does not keep updates away for good")
+        assertEquals(true, service.canInstallNow.value)
     }
 
     @Test

@@ -55,11 +55,14 @@ fun installAtStart(
     }
 }
 
-/** Whether a stream runs, or dropped and may come back any moment: no ~90 MB download then. */
-fun streamMayRun(status: GateStatus): Boolean = status.live || status.inGrace
+/**
+ * Whether a stream runs, dropped and may come back any moment, or ran before this start without Twitch telling whether
+ * it still does: no ~90 MB download then.
+ */
+fun streamMayRun(status: GateStatus): Boolean = status.live || status.inGrace || status.unconfirmed
 
 /**
- * "Nu bijwerken" only while the stream is not live and requests are closed: an update never interrupts a stream, nor a
- * last round that still plays.
+ * "Nu bijwerken" only while the stream is not live (nor may be, unconfirmed since the start) and requests are closed: an
+ * update never interrupts a stream, nor a last round that still plays.
  */
-fun canInstallNow(status: GateStatus): Boolean = !status.live && status.mode == RequestsMode.Closed
+fun canInstallNow(status: GateStatus): Boolean = !status.live && !status.unconfirmed && status.mode == RequestsMode.Closed

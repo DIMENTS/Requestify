@@ -566,6 +566,54 @@ class RequestsGateTest {
     }
 
     @Test
+    fun aSavedLiveStreamMayStillRunUntilTwitchTells() = runTest {
+        val first = appScope()
+        val gate = gate(scope = first)
+        assertFalse(gate.status.value.unconfirmed, "no stream on record")
+        gate.onLive(true)
+        assertFalse(gate.status.value.unconfirmed, "Twitch said so")
+        runCurrent()
+        first.cancel()
+
+        val second = appScope()
+        val after = gate(scope = second)
+        assertTrue(after.status.value.unconfirmed)
+        after.setMode(RequestsMode.Closed)
+        assertTrue(after.status.value.unconfirmed, "closing by hand says nothing about the stream")
+        after.onLive(true, read = true)
+        assertFalse(after.status.value.unconfirmed)
+        runCurrent()
+        second.cancel()
+
+        val third = appScope()
+        val offline = gate(scope = third)
+        assertTrue(offline.status.value.unconfirmed)
+        offline.onLive(false, read = true)
+        assertFalse(offline.status.value.unconfirmed)
+        third.cancel()
+    }
+
+    @Test
+    fun aSavedLiveStreamThatTwitchNeverConfirmsDoesNotRunForEver() = runTest {
+        val first = appScope()
+        gate(scope = first).onLive(true)
+        runCurrent()
+        first.cancel()
+        wait(60 * minute)
+
+        val second = appScope()
+        val after = gate(scope = second)
+        wait(10 * 60 * minute)
+        assertTrue(after.status.value.unconfirmed)
+        wait(61 * minute)
+        assertFalse(after.status.value.unconfirmed, "twelve hours after it was last seen it has most likely ended")
+        assertFalse(after.open.value, "requests still wait for Twitch")
+        second.cancel()
+
+        assertFalse(gate().status.value.unconfirmed, "nor does a restart begin that anew")
+    }
+
+    @Test
     fun aToggleStillOpensWhileTheSavedLiveIsUnconfirmed() = runTest {
         val first = appScope()
         gate(scope = first).onLive(true)
