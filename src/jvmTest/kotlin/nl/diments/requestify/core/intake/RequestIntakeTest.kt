@@ -454,6 +454,65 @@ class RequestIntakeTest {
         assertEquals(RejectReason.Cooldown(300_000), refused("cooldown"))
     }
 
+    /** The four lookups within a minute that gave nothing, one every ten seconds. */
+    private suspend fun TestScope.fourLookupsForNothing(p: Parts) {
+        repeat(4) { i ->
+            assertEquals(RejectReason.NoMatch, assertIs<IntakeOutcome.Rejected>(p.intake.submit(incoming("n$i", input = "asdf $i", viewer = "u1"))).reason)
+            advanceTimeBy(10_000)
+        }
+        assertEquals(4, catalog.calls.size)
+        catalog.calls.clear()
+    }
+
+    @Test
+    fun aViewerWhoKeepsAskingForNothingIsToldOnceAndThenIgnoredForAMinute() = runTest {
+        catalog.tracks[idA] = track(idA)
+        val p = parts()
+        val records = recordsOf(p)
+        fourLookupsForNothing(p)
+
+        val told = p.intake.submit(incoming("told", viewer = "u1"))
+        assertEquals(IntakeOutcome.Rejected(RejectReason.Cooldown(60_000), null, listed = true), told)
+        advanceTimeBy(20_000)
+        val ignored = p.intake.submit(incoming("ignored", viewer = "u1"))
+        assertEquals(IntakeOutcome.Rejected(RejectReason.Cooldown(40_000), null, listed = false), ignored)
+        assertEquals(IntakeOutcome.Rejected(RejectReason.Cooldown(40_000), null, listed = false), p.intake.submit(incoming("album", input = "https://open.spotify.com/album/$idA", viewer = "u1")))
+        assertTrue(catalog.calls.isEmpty(), "${catalog.calls}")
+        assertEquals(listOf("told", "n3", "n2", "n1", "n0"), p.rejected.entries.value.map { it.id })
+        assertEquals(listOf("told", "ignored", "album"), records.map { it.incoming.id }.takeLast(3), "the Log has them all")
+        assertIs<IntakeOutcome.Accepted>(p.intake.submit(incoming("other", viewer = "u2")), "only that viewer")
+
+        advanceTimeBy(40_001)
+        assertEquals(RejectReason.Duplicate, assertIs<IntakeOutcome.Rejected>(p.intake.submit(incoming("again", viewer = "u1"))).reason)
+    }
+
+    @Test
+    fun anAcceptedRequestOrAMinuteEndsTheCount() = runTest {
+        catalog.tracks[idA] = track(idA)
+        val p = parts()
+        repeat(3) { p.intake.submit(incoming("n$it", input = "asdf", viewer = "u1")) }
+        assertIs<IntakeOutcome.Accepted>(p.intake.submit(incoming("in", viewer = "u1")))
+        repeat(4) { p.intake.submit(incoming("m$it", input = "asdf", viewer = "u1")) }
+        advanceTimeBy(60_001)
+
+        assertEquals(RejectReason.NoMatch, assertIs<IntakeOutcome.Rejected>(p.intake.submit(incoming("later", input = "asdf", viewer = "u1"))).reason)
+    }
+
+    /** Points are spent: such a viewer always hears what became of it. Paid requests are never limited at all. */
+    @Test
+    fun redemptionsAndPaidRequestsAreNeverHeldBack() = runTest {
+        catalog.tracks[idA] = track(idA)
+        val p = parts()
+        fourLookupsForNothing(p)
+        p.intake.submit(incoming("told", viewer = "u1"))
+
+        repeat(6) { i ->
+            val redeemed = p.intake.submit(incoming("cp$i", input = "asdf", viewer = "u1", source = RequestSource.CHANNEL_POINTS))
+            assertEquals(IntakeOutcome.Rejected(RejectReason.NoMatch, null, listed = true), redeemed)
+        }
+        assertIs<IntakeOutcome.Accepted>(p.intake.submit(incoming("paid", viewer = "u1", payment = Payment.Bits(100), source = RequestSource.BITS)))
+    }
+
     /** The early look saves a call; what counts is the one while the request is added. */
     @Test
     fun whatChangesDuringTheLookupStillCounts() = runTest {

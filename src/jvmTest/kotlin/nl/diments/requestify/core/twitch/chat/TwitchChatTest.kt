@@ -217,6 +217,19 @@ class TwitchChatTest {
     }
 
     @Test
+    fun aViewerWhoFloodsChatWithSongsThatDoNotExistIsAnsweredOnceMore() = runTest {
+        val h = harness()
+        repeat(8) { h.message("m$it", "!sr asdf $it", viewer = "u1") }
+        h.message("probe", "!song", viewer = "u2")
+
+        awaitUntil("probe reply") { h.twitch.sends.any { it.replyTo == "probe" } }
+        settle()
+        assertEquals(listOf("m0", "m1", "m2", "m3", "m4", "probe"), h.twitch.sends.map { it.replyTo })
+        assertEquals("Wait 1:00 before your next request.", h.twitch.sends[4].message)
+        assertEquals(4, h.catalog.calls.size)
+    }
+
+    @Test
     fun srWithShortLinkIsFollowedToItsTrack() = runTest {
         val h = harness()
         h.shortLinks.leadsTo("https://spotify.link/abc", "${link(idB)}?si=x")

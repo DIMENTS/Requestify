@@ -55,7 +55,8 @@ sealed interface IntakeOutcome {
     data class Accepted(val request: Request, val position: Int, val waitMs: Long?) : IntakeOutcome
 
     /**
-     * [listed]: it is in the Rejected list (false for free requests of blocked viewers, and while [notSaved]).
+     * [listed]: it is in the Rejected list (false for free requests of blocked viewers and of a viewer who is held back
+     * ([LookupLimit]), of which only the Log hears, and while [notSaved]).
      * [notSaved]: a free request that belongs in the list, which cannot take it now (its file could not be read at
      * start). Its viewer is no blocked one, so they are told why like anybody else.
      */
@@ -143,6 +144,7 @@ class RequestIntake(
 
     /** Viewer id to when their last request was accepted. In memory only: a cooldown paces a stream, not restarts. */
     private val lastAccepted = ConcurrentHashMap<String, Long>()
+    private val lookupLimit = LookupLimit(clock)
     private val retrying = ConcurrentHashMap.newKeySet<String>()
 
     /** Paid requests that wait to be listed ([saveRejectionLater]), by id. */
@@ -239,16 +241,24 @@ class RequestIntake(
     /**
      * What needs no song is looked at before Spotify is asked for it, so a free request that is refused anyway costs no
      * call; [process] looks at everything again. One that is here already is left alone, also when requests closed since.
+     * A viewer who keeps asking in chat for what is not let in is held back ([LookupLimit]): told so once, then ignored.
      */
     private suspend fun decideFree(incoming: IncomingRequest): IntakeOutcome {
-        if (needsLookup(incoming)) {
+        // Never who redeemed Channel Points: they are always answered, and get their points back.
+        val chatter = incoming.requester.twitchUserId?.takeIf { incoming.source == RequestSource.CHAT }
+        chatter?.let(lookupLimit::heldMs)?.let { return IntakeOutcome.Rejected(RejectReason.Cooldown(it), null, listed = false) }
+        val needsLookup = needsLookup(incoming)
+        if (needsLookup) {
             val snapshot = controller.loadedSnapshot()
             if (!snapshot.has(incoming.id)) {
                 RuleEngine.decideWithoutSong(incoming.requester, ruleContext(snapshot, incoming.requester))
                     ?.let { return reject(incoming, it, null) }
+                chatter?.let(lookupLimit::holdBack)?.let { return reject(incoming, RejectReason.Cooldown(it), null) }
             }
         }
-        return answer(incoming) ?: reject(incoming, RejectReason.SpotifyUnavailable, null)
+        val outcome = answer(incoming) ?: reject(incoming, RejectReason.SpotifyUnavailable, null)
+        if (needsLookup && chatter != null) lookupLimit.lookedUp(chatter, accepted = outcome is IntakeOutcome.Accepted)
+        return outcome
     }
 
     /** What becomes of [incoming] now; null while Spotify cannot be reached. */
