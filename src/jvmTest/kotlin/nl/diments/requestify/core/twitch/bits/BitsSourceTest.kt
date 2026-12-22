@@ -344,7 +344,7 @@ class BitsSourceTest {
         assertEquals("c2", h.rig.rejectedEntries.single().id)
     }
 
-    /** Nothing runs between the stop and the checks, like at Quit, which holds the thread these coroutines need. */
+    /** Nothing runs between the stop and the checks, like after a fatal error, which blocks the thread these coroutines need. */
     @Test
     fun cheersNotHandledYetAreKeptWhenTheSourceStops() = runTest {
         val h = harness()

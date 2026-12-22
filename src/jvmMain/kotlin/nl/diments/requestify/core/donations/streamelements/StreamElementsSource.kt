@@ -56,7 +56,7 @@ class StreamElementsSource(
     private val clock: () -> Long,
     /** A tip StreamElements rejected (moderation) or failed: no request, but the Log hears of it. */
     private val ignore: suspend (Donation, IgnoredReason) -> Unit = { _, _ -> },
-    /** Where tips are handled: not on the UI thread, which Quit blocks while it waits for them ([awaitHandled]). */
+    /** Where tips are handled: not on the UI thread, which a fatal error blocks while it waits for them ([awaitHandled]). */
     private val handling: CoroutineDispatcher = Dispatchers.Default,
 ) : DonationSource {
     private val lock = Any()

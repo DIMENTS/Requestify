@@ -109,7 +109,7 @@ private const val SLOW_DOWN_MS = 5_000L
  *
  * Twitch takes a refresh token once, so its answer to a refresh holds the only login that still works. A refresh
  * therefore runs in [background], apart from whoever asked for the token, and is finished and saved also when they give
- * up waiting. Never on the UI thread: Quit blocks that one.
+ * up waiting. Never on the UI thread: a fatal error blocks that one while everything stops.
  */
 class TwitchAuth(
     private val http: HttpClient,

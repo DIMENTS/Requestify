@@ -629,7 +629,7 @@ class AppGraph(
 
     /**
      * The Log: it listens to what the app already reports. Not on the UI thread: what becomes of the last tips is
-     * reported while Quit blocks that.
+     * reported while a fatal error blocks that.
      */
     val logbook = Logbook(
         store = logStore,
@@ -776,10 +776,12 @@ class AppGraph(
      * being saved. The pause and the tips get [EXIT_PAUSE_TIMEOUT_MS] at most, and so do the Log and the saves together:
      * a file that keeps failing never holds the exit up longer. Tips that take longer are kept for the next start.
      *
-     * Quit blocks the UI thread with this, so nothing it waits for may need [scope]: the tips and the Log run elsewhere.
+     * A fatal error blocks the UI thread with this (Quit and an update do not), so nothing it waits for may need
+     * [scope]: the tips and the Log run elsewhere.
      */
     suspend fun stopGracefully() {
-        // Quit holds the thread that hears Twitch during the pause: a cheer from now on is in the gap of the next start.
+        // After a fatal error nothing hears Twitch during the pause: a cheer from now on is in the gap of the next start.
+        // (At Quit it still is heard: that gap then only begins a few seconds early.)
         val heardUntilMs = System.currentTimeMillis()
         donationSources.stop()
         coroutineScope {

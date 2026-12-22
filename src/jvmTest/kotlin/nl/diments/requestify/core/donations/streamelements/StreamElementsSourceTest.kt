@@ -373,7 +373,7 @@ class StreamElementsSourceTest {
         assertEquals(listOf("se-t0"), r.sink.kept.map { it.id }, "not handled as well")
     }
 
-    /** Quit blocks the UI thread, the app scope's only one, until the tips are handled. */
+    /** A fatal error blocks the UI thread, the app scope's only one, until the tips are handled. */
     @Test
     fun tipsAreHandledWhileTheAppsOwnThreadWaitsForThem() = runBlocking {
         val ui = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
