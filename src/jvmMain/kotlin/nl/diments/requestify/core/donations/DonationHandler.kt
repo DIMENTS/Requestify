@@ -129,7 +129,7 @@ class DonationHandler(
     /**
      * For a source that stops with [donations] it did not get to and will not hear of again: keeps them without asking
      * Spotify, so the app can close. What [decide] would hand to the rules waits for the next start, and what it would
-     * refuse is listed, without its track.
+     * refuse is listed, without its track, unless it was from its arrival.
      */
     suspend fun keepForLater(donations: List<Donation>) {
         // What closes can hold the queue: then one that is here already is kept again, which is harmless (the same id).
@@ -139,8 +139,9 @@ class DonationHandler(
         for (d in donations.distinctBy { it.id } - known.toSet()) {
             val kept = arrived.remove(d.id)
             val incoming = kept?.incoming ?: incomingOf(d)
-            val refusal = if (kept != null) kept.refused?.reason else refusalOf(d)
+            val refusal = if (kept == null) refusalOf(d) else null
             when {
+                kept?.refused != null -> intake.recordRefused(incoming, kept.refused)
                 !hasLink(d) -> intake.submit(incoming)
                 refusal != null -> intake.listRefused(incoming, refusal)
                 else -> intake.keepForLater(incoming)

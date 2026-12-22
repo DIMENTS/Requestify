@@ -229,11 +229,13 @@ class RequestIntake(
 
     /**
      * [keepUntilSubmitted]'s counterpart for a request its source refuses before the rules: lists [incoming] from its
-     * arrival, without its track. The source hands what this returns to [finishRefused] when it is its turn, or calls
-     * [listRefused] when it stops first.
+     * arrival, without its track. The source hands what this returns to [finishRefused] when it is its turn, or to
+     * [recordRefused] when it stops first. It is known from now on ([isKnown]), so once dismissed it stays gone.
      */
-    fun listUntilFinished(incoming: IncomingRequest, reason: RejectReason): IntakeOutcome.Rejected =
-        reject(incoming, reason, null)
+    fun listUntilFinished(incoming: IncomingRequest, reason: RejectReason): IntakeOutcome.Rejected {
+        taken.add(incoming.id)
+        return reject(incoming, reason, null)
+    }
 
     /**
      * True when the request with [id], which [keepUntilSubmitted] keeps, was here already after all ([isKnownNow] could
@@ -282,6 +284,12 @@ class RequestIntake(
         }
         return outcome
     }
+
+    /**
+     * [finishRefused] for a source that stops: only the Log hears of it, as Spotify may not answer before the app has
+     * closed. It is not listed again: the streamer may have dismissed it.
+     */
+    fun recordRefused(incoming: IncomingRequest, listed: IntakeOutcome.Rejected) = recorded(incoming, listed)
 
     /**
      * Returns once everything decided so far is on disk: the queue, the Rejected list and the requests waiting for

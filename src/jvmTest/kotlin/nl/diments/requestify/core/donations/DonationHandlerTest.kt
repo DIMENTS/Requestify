@@ -468,21 +468,43 @@ class DonationHandlerTest {
         val h = tipHarness()
         val seen = mutableListOf<String>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { h.rig.intake.records.collect { seen += it.incoming.id } }
-        val others = listOf(tip("se-2"), tip("se-3", cents = 150), tip("se-4", "leuk!"))
+        val others = listOf(tip("se-2"), tip("se-3", cents = 150), tip("se-4", "leuk!"), tip("se-5", cents = 150))
         val worker = behindASlowTip(h, *others.toTypedArray())
         h.rig.settings.tryUpdate { it.copy(donations = it.donations.copy(streamElementsMinimumCents = 500)) }
+        h.rig.intake.dismiss("se-5")
         worker.cancel()
         settle()
 
+        keptForLater(h, listOf(tip("se-1", link(idA))) + others)
+        assertEquals(listOf("se-1", "se-2"), TwitchTestRig(this, dir).pending.pending.value.map { it.id })
+        assertEquals(listOf("se-3"), h.rig.rejectedEntries.map { it.id }, "what the streamer dismissed stays gone")
+        assertEquals(listOf("se-3", "se-4", "se-5"), seen, "in the Log; the others are once they are looked up")
+    }
+
+    @Test
+    fun aTipDismissedWhileItsTrackIsLookedUpStaysGoneWhenTheAppCloses() = runTest {
+        val h = tipHarness()
+        h.rig.catalog.trackGates[idB] = CompletableDeferred()
+        val low = tip("se-1", cents = 150)
+        h.handler.arrive(low)
+        val worker = backgroundScope.launch { h.handler.decide(low) }
+        awaitUntil("looking up") { h.rig.catalog.calls.isNotEmpty() }
+        h.rig.intake.dismiss("se-1")
+        worker.cancel()
+        settle()
+
+        keptForLater(h, listOf(low))
+        assertEquals(emptyList(), h.rig.rejectedEntries.map { it.id })
+    }
+
+    /** The app closes with [donations] the source did not finish. */
+    private fun TestScope.keptForLater(h: Harness, donations: List<Donation>) {
         val kept = CompletableDeferred<Unit>()
         backgroundScope.launch {
-            h.handler.keepForLater(listOf(tip("se-1", link(idA))) + others)
+            h.handler.keepForLater(donations)
             kept.complete(Unit)
         }
         awaitUntil("kept") { kept.isCompleted }
-        assertEquals(listOf("se-1", "se-2"), TwitchTestRig(this, dir).pending.pending.value.map { it.id })
-        assertEquals(listOf("se-3"), h.rig.rejectedEntries.map { it.id })
-        assertEquals(listOf("se-3", "se-4"), seen, "in the Log; the others are once they are looked up")
     }
 
     /** The app closes before the source got to them: Spotify may not answer in time any more. */
