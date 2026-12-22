@@ -46,6 +46,9 @@ class OverlayTest {
 
     /** The art each palette was asked for. */
     private val paletteCalls = CopyOnWriteArrayList<String?>()
+
+    /** What time it is: just when [playing] was heard. */
+    private var clock: () -> Long = { 1_000_000 }
     private var palette: suspend (String?, ThemeMode) -> OverlayPalette = { art, _ -> testPalette(art ?: "no art") }
 
     @BeforeTest fun setUp() { scope = CoroutineScope(SupervisorJob() + Dispatchers.Default) }
@@ -55,7 +58,7 @@ class OverlayTest {
     private fun overlay(port: Int = 0, io: CoroutineDispatcher = Dispatchers.IO) = Overlay(
         settings, nowPlaying, handedOver, queue, gateOpen,
         palette = { art, mode -> paletteCalls += art; palette(art, mode) },
-        scope = scope, port = port, words = { testWords }, ioDispatcher = io,
+        scope = scope, port = port, words = { testWords }, ioDispatcher = io, clock = { clock() },
     )
 
     private fun within(block: suspend () -> Unit) = runBlocking { withTimeout(20.seconds) { block() } }
@@ -122,6 +125,26 @@ class OverlayTest {
         nowPlaying.value = playing(testRequest("a")).copy(progressMs = 61_000)
         until(port) { "\"progressMs\":61000" in it }
         assertEquals(1, paletteCalls.count { it != null })
+        overlay.stop()
+    }
+
+    /** Spotify can be silent for hours; the song it named last then goes by itself, and the next answer shows again. */
+    @Test
+    fun aSongThatEndedWhileSpotifyIsSilentLeavesThePage() = within {
+        clock = System::currentTimeMillis
+        val overlay = overlay()
+        overlay.start()
+        page(overlay.runningPort()) {
+            state { "\"song\":null" in it }
+            val song = playing(testRequest("a"))
+            val overAt = clock() + 1_500
+            nowPlaying.value = song.copy(sampledAtEpochMs = overAt - OVERLAY_SONG_GRACE_MS - (song.track.durationMs - song.progressMs))
+            state { "Song t-a" in it }
+            state { "\"song\":null" in it }
+            assertTrue(clock() >= overAt, "not before its time")
+            nowPlaying.value = playing(testRequest("b")).copy(sampledAtEpochMs = clock())
+            state { "Song t-b" in it }
+        }
         overlay.stop()
     }
 

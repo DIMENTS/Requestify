@@ -14,6 +14,7 @@ import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.playback.NowPlaying
 import nl.diments.requestify.core.playback.NowPlayingKind
+import nl.diments.requestify.core.playback.PlaybackConfig
 import nl.diments.requestify.core.settings.OverlayLayout
 import nl.diments.requestify.core.settings.OverlaySettings
 import nl.diments.requestify.core.settings.OverlayVisibility
@@ -33,7 +34,8 @@ class OverlayStateTest {
         queue: List<Request> = emptyList(),
         settings: OverlaySettings = OverlaySettings(enabled = true, showNext = true),
         queuePlays: Boolean = true,
-    ) = overlayState(settings, nowPlaying, handedOver, queue, queuePlays, testPalette(), testWords)
+        nowEpochMs: Long = 1_000_000,
+    ) = overlayState(settings, nowPlaying, handedOver, queue, queuePlays, testPalette(), testWords, nowEpochMs)
 
     private fun requesterOf(request: Request, settings: OverlaySettings = OverlaySettings()) =
         state(playing(request), settings = settings).song?.requester
@@ -82,6 +84,27 @@ class OverlayStateTest {
 
     @Test
     fun nothingPlayingShowsNothing() = assertNull(state().song)
+
+    /** While Spotify gives no answer the app still knows the song as playing, for hours perhaps. */
+    @Test
+    fun aSongThatMustHaveEndedLongAgoShowsNothing() {
+        val song = playing(testRequest("a"))
+        val end = 1_000_000L + 200_000 - 60_000
+        fun shownAt(ms: Long) = state(song, handedOver = testRequest("b"), nowEpochMs = ms)
+        assertEquals("Song t-a", shownAt(end).song?.title)
+        assertEquals("Song t-a", shownAt(end + OVERLAY_SONG_GRACE_MS - 1).song?.title, "the next answer can still be on its way")
+        assertNull(shownAt(end + OVERLAY_SONG_GRACE_MS).song)
+        assertEquals(end + OVERLAY_SONG_GRACE_MS, shownAt(end).song?.overAtEpochMs)
+        assertNull(state().orExample(testWords).song?.overAtEpochMs, "the example never ends")
+    }
+
+    /** Else a song would go and come back between two answers. */
+    @Test
+    fun aSongStaysLongerThanAnyUsualWaitForSpotify() {
+        val config = PlaybackConfig()
+        val answer = 20_000 // a slow one
+        assertTrue(OVERLAY_SONG_GRACE_MS > maxOf(config.quietPlayingPollMs, config.playingPollMs) + answer)
+    }
 
     @Test
     fun hiddenDonorNamesNeverReachThePage() {

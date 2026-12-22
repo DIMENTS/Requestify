@@ -7,6 +7,7 @@ import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.playback.NowPlaying
 import nl.diments.requestify.core.playback.NowPlayingKind
+import nl.diments.requestify.core.playback.PlaybackConfig
 import nl.diments.requestify.core.settings.OverlayLayout
 import nl.diments.requestify.core.settings.OverlaySettings
 import nl.diments.requestify.core.settings.OverlayVisibility
@@ -29,6 +30,12 @@ import org.jetbrains.compose.resources.getString
 
 /** The most next requests the page gets; the compact layout shows only the first. */
 const val OVERLAY_NEXT_LIMIT = 3
+
+/**
+ * How long a song may stay after its end while nothing new is heard from Spotify. Longer than the longest usual wait
+ * for news ([PlaybackConfig.quietPlayingPollMs]), so a song never goes and comes back between two answers.
+ */
+const val OVERLAY_SONG_GRACE_MS = 90_000L
 
 /** Names and titles longer than this are cut off before they go to the page, which has room for far less. */
 private const val MAX_TEXT = 200
@@ -77,7 +84,11 @@ data class OverlaySong(
     val sampledAtEpochMs: Long?,
     /** Null when it is not known who asked: the page then claims nothing. */
     val requester: OverlayRequester?,
-)
+) {
+    /** From when it no longer shows, unless Spotify says something new before then. Null for the example. */
+    val overAtEpochMs: Long?
+        get() = sampledAtEpochMs?.let { it + (durationMs - progressMs).coerceAtLeast(0) + OVERLAY_SONG_GRACE_MS }
+}
 
 @Serializable
 data class OverlayNext(
@@ -135,10 +146,12 @@ suspend fun overlayWords() = OverlayWords(
 )
 
 /**
- * What the page shows of what plays and waits. Only a song that really plays shows: not a paused one, and not the last
- * one played. The next requests are the one already with Spotify, then the queue as it stands (nothing is left out, the
- * streamer's own adds neither); while the queue does not go to Spotify ([queuePlays] false) only the first of those
- * will play, so only that one shows. A hidden donor's name never reaches the page.
+ * What the page shows of what plays and waits at [nowEpochMs]. Only a song that really plays shows: not a paused one,
+ * not the last one played, and not one that must have ended long ago while Spotify gives no answer (its limit is used
+ * up, the login stopped working): something else plays by then. The next requests are the one already with Spotify,
+ * then the queue as it stands (nothing is left out, the streamer's own adds neither); while the queue does not go to
+ * Spotify ([queuePlays] false) only the first of those will play, so only that one shows. A hidden donor's name never
+ * reaches the page.
  */
 fun overlayState(
     settings: OverlaySettings,
@@ -148,6 +161,7 @@ fun overlayState(
     queuePlays: Boolean,
     palette: OverlayPalette,
     words: OverlayWords,
+    nowEpochMs: Long,
 ): OverlayState {
     val playing = nowPlaying?.takeIf { it.kind == NowPlayingKind.Live && it.isPlaying }
     val coming = if (settings.showNext) listOfNotNull(handedOver) + (if (queuePlays) queue else emptyList()) else emptyList()
@@ -158,7 +172,8 @@ fun overlayState(
         nowPlayingLabel = words.nowPlaying,
         nextLabel = words.next,
         palette = palette,
-        song = playing?.let { song(it, settings.hideDonorNames, words) },
+        song = playing?.let { song(it, settings.hideDonorNames, words) }
+            ?.takeIf { song -> song.overAtEpochMs.let { it == null || nowEpochMs < it } },
         next = coming.take(OVERLAY_NEXT_LIMIT).map { request ->
             OverlayNext(
                 key = request.id,

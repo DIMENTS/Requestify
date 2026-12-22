@@ -71,6 +71,7 @@ class Overlay(
     private val words: suspend () -> OverlayWords = ::overlayWords,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val _status = MutableStateFlow<OverlayStatus>(OverlayStatus.Off)
     val status: StateFlow<OverlayStatus> = _status.asStateFlow()
@@ -133,12 +134,18 @@ class Overlay(
         val content = combine(
             settings.map { it.overlay }.distinctUntilChanged(), nowPlaying, handedOver, queue, queuePlays,
         ) { overlay, now, sent, waiting, plays ->
-            { colours: OverlayPalette -> overlayState(overlay, now, sent, waiting.items, plays, colours, words) }
+            { colours: OverlayPalette -> overlayState(overlay, now, sent, waiting.items, plays, colours, words, clock()) }
         }
-        combine(content, palettes()) { show, colours -> show(colours) }.collectLatest { shown ->
+        combine(content, palettes()) { show, colours -> { show(colours) } }.collectLatest { show ->
             delay(SETTLE_MS)
-            preview.value = json(shown.orExample(words))
-            state.value = json(shown)
+            while (true) {
+                val shown = show()
+                preview.value = json(shown.orExample(words))
+                state.value = json(shown)
+                // Nothing new until then: it takes itself off the page.
+                val overAt = shown.song?.overAtEpochMs ?: break
+                delay((overAt - clock()).coerceAtLeast(1))
+            }
         }
     }
 
