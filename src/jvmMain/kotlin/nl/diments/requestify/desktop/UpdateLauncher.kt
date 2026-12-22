@@ -6,6 +6,12 @@ import nl.diments.requestify.core.update.PendingUpdate
 import nl.diments.requestify.core.update.UpdateStore
 import nl.diments.requestify.core.update.sha256Of
 
+/** What PowerShell takes as a single quote: the straight one and the four curly ones (U+2018 to U+201B). */
+private val PowerShellSingleQuotes = Regex("['\u2018\u2019\u201A\u201B]")
+
+/** [text] in single quotes for PowerShell, taken as it is: every quote in it is doubled, a curly one as itself. */
+internal fun powerShellQuoted(text: String): String = "'" + text.replace(PowerShellSingleQuotes, "$0$0") + "'"
+
 /**
  * The command for the install helper: a hidden PowerShell that waits for Requestify ([waitForPids]: the app, and the
  * launcher that started it) to end, installs
@@ -18,7 +24,7 @@ import nl.diments.requestify.core.update.sha256Of
  * - The marker goes just before that start, so the new start does not take the helper for an install still running.
  * - The script is readable (`-Command`, not encoded: an unsigned app starting an encoded PowerShell looks suspicious to
  *   virus scanners). It has no double quote of its own (msiexec's are made from `$q`) and every path is in single
- *   quotes with its quotes doubled, so neither Java's argument quoting nor a path can break it.
+ *   quotes with its quotes doubled ([powerShellQuoted]), so neither Java's argument quoting nor a path can break it.
  */
 fun updateHelperCommand(
     msi: Path,
@@ -29,7 +35,7 @@ fun updateHelperCommand(
     launcher: Path,
     hidden: Boolean,
 ): List<String> {
-    fun quoted(path: Path) = "'" + path.toString().replace("'", "''") + "'"
+    fun quoted(path: Path) = powerShellQuoted(path.toString())
     // msiexec wants its paths in double quotes: added in PowerShell from $q, so the command line itself carries none.
     fun inArgs(path: Path) = "\$q + ${quoted(path)} + \$q"
     val ui = if (hidden) "/qn" else "/passive"

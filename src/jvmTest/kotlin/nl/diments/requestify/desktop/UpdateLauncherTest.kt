@@ -67,6 +67,13 @@ class UpdateLauncherTest {
     }
 
     @Test
+    fun aCurlyQuoteInAPathIsDoubled() {
+        // PowerShell ends a single-quoted text at any of these too, not only at the straight quote.
+        assertEquals("'C:\\Users\\O\u2019\u2019Neil'", powerShellQuoted("C:\\Users\\O\u2019Neil"))
+        assertEquals("'\u2018\u2018 \u2019\u2019 \u201A\u201A \u201B\u201B '''", powerShellQuoted("\u2018 \u2019 \u201A \u201B '"))
+    }
+
+    @Test
     fun aHiddenAppComesBackHidden() {
         assertTrue(script(hidden = true).trimEnd().endsWith("-ArgumentList '--autostart'"), "started by Windows: back in the tray")
         assertFalse("--autostart" in script(hidden = false), "opened by the streamer: back with the window")
