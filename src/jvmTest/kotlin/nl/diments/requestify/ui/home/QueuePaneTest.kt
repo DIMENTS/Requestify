@@ -489,6 +489,21 @@ class QueuePaneTest {
         }
     }
 
+    @Test
+    fun anOpenRowMenuStaysInPlaceWhenItsRowMovesDown() = runDesktopComposeUiTest(width = 800, height = 500) {
+        val upcoming = spotifyTracks(15) // more rows than the window has room for
+        var state by mutableStateOf(stateWith(listOf(chatRequest(1), chatRequest(2)), upcoming))
+        setContent { Pane(state) }
+        openMenu("Song 1")
+        val row = top("Song 1")
+        val remove = onNodeWithText("Remove").fetchSemanticsNode().boundsInWindow
+
+        state = stateWith(listOf(paid, chatRequest(1), chatRequest(2)), upcoming)
+        waitForIdle()
+        assertTrue(top("Song 1") > row, "the paid request went first")
+        assertEquals(remove, onNodeWithText("Remove").fetchSemanticsNode().boundsInWindow)
+    }
+
     private fun rejectedEntry(id: String, payment: Payment?, request: Request? = r1) = nl.diments.requestify.core.intake.RejectedEntry(
         id, request, input = "in", requester = Requester("Viewer"), source = RequestSource.BITS, payment = payment,
         reason = nl.diments.requestify.core.model.RejectReason.TooLong(420_000), atEpochMs = 1L, refunded = false,

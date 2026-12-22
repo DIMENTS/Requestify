@@ -78,4 +78,21 @@ class ActionMenuTest {
             close()
         }
     }
+
+    @Test
+    fun anOpenMenuStaysWhereItOpenedWhenItsButtonMoves() = runDesktopComposeUiTest(width = 720, height = 640) {
+        showMenuButton()
+        button = DpOffset(400.dp, 40.dp)
+        waitForIdle()
+        open()
+        val opened = menuBounds()
+
+        button = DpOffset(400.dp, 108.dp)
+        waitForIdle()
+        assertEquals(opened, menuBounds())
+
+        close()
+        open()
+        assertEquals(opened.translate(0f, 68f), menuBounds(), "opened again, it is at the button's new place")
+    }
 }

@@ -296,7 +296,8 @@ internal fun TrackDetails(
  * A queue row's last column: the menu button with Move up and Move down (the drag handle's way for a keyboard or a
  * screen reader, each only when there is a place to go to), Remove, Block song, Block artist and (for a request from a
  * Twitch viewer) Block viewer. Blocking sweeps the queue and takes this row's request out too (refunded when free).
- * An open menu keeps the items it opened with, so none slides under the pointer when the queue moves on.
+ * An open menu keeps the items it opened with and, like every [ActionMenu], its place, so no other item slides under
+ * the pointer when the queue moves on.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable

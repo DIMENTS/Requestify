@@ -10,6 +10,7 @@ import androidx.compose.material3.MenuAnchorPosition
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,8 +28,8 @@ class MenuAction(val label: String, val icon: ImageVector, val onClick: () -> Un
 
 /**
  * An Expressive menu: one group of connected items (rounded outside, tighter between them), each with its icon.
- * Place it inside the box of the button that opens it: it never covers that button. Picking an item closes the menu,
- * then runs its action.
+ * Place it inside the box of the button that opens it: it never covers that button, and stays where it opened when the
+ * button moves. Picking an item closes the menu, then runs its action.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -37,6 +38,7 @@ fun ActionMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuActio
     val beside = MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Left)
     val position = remember(belowOrAbove, beside) { ActionMenuPosition(belowOrAbove, beside) }
     DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss, popupPositionProvider = position) {
+        DisposableEffect(position) { onDispose(position::forget) }
         DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
             actions.forEachIndexed { index, action ->
                 DropdownMenuItem(
@@ -55,7 +57,8 @@ fun ActionMenu(expanded: Boolean, onDismiss: () -> Unit, actions: List<MenuActio
 
 /**
  * Where an [ActionMenu] opens: [belowOrAbove] its button and, without the room for that, [beside] it. Never over the
- * button, where the second click of a double-click would pick an item.
+ * button, where the second click of a double-click would pick an item. An open menu stays where it is when its button
+ * moves, so no other item slides under the pointer; only a window with another size places it anew.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private class ActionMenuPosition(
@@ -63,6 +66,9 @@ private class ActionMenuPosition(
     private val beside: DropdownMenuPopupPositionProvider,
 ) : DropdownMenuPopupPositionProvider {
     private var used by mutableStateOf(belowOrAbove)
+    private var opened: Opened? = null
+
+    private class Opened(val windowSize: IntSize, val menu: IntRect)
 
     override val transformOrigin: TransformOrigin get() = used.transformOrigin
 
@@ -72,11 +78,19 @@ private class ActionMenuPosition(
         layoutDirection: LayoutDirection,
         popupContentSize: IntSize,
     ): IntOffset {
+        opened?.let { if (it.windowSize == windowSize && it.menu.size == popupContentSize) return it.menu.topLeft }
         fun place(at: DropdownMenuPopupPositionProvider): IntRect {
             used = at
             return IntRect(at.calculatePosition(anchorBounds, windowSize, layoutDirection, popupContentSize), popupContentSize)
         }
-        return (place(belowOrAbove).takeUnless { it.overlaps(anchorBounds) } ?: place(beside)).topLeft
+        val menu = place(belowOrAbove).takeUnless { it.overlaps(anchorBounds) } ?: place(beside)
+        opened = Opened(windowSize, menu)
+        return menu.topLeft
+    }
+
+    /** The menu is closed: it opens at its button's place of that moment. */
+    fun forget() {
+        opened = null
     }
 }
 
