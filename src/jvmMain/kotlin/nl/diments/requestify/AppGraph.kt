@@ -38,6 +38,7 @@ import nl.diments.requestify.core.intake.IncomingRequest
 import nl.diments.requestify.core.intake.PendingResolveStore
 import nl.diments.requestify.core.intake.RejectedEntry
 import nl.diments.requestify.core.intake.RejectedStore
+import nl.diments.requestify.core.intake.RememberingCatalog
 import nl.diments.requestify.core.intake.RequestIntake
 import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.RequestSource
@@ -303,7 +304,7 @@ class AppGraph(
 
     val intake = RequestIntake(
         controller = controller,
-        catalog = spotify,
+        catalog = RememberingCatalog(spotify, clock = System::currentTimeMillis),
         settings = settings,
         blacklist = blacklist,
         rejected = rejected,
