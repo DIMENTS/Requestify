@@ -197,7 +197,7 @@
     <string name="requests_menu_closed_hint">The queue waits</string>
     <string name="requests_tip_follows_open">Requests are open because you’re live. Click to close them for now.</string>
     <string name="requests_tip_follows_closed">Requests are closed because your stream is offline. Click to open them for now.</string>
-    <string name="requests_tip_manual">You set this by hand. Requests follow your stream again the next time it goes live or offline.</string>
+    <string name="requests_tip_manual">This was set by hand, by you or a moderator. Requests follow your stream again the next time it goes live or offline.</string>
     <string name="requests_tip_last_round">Last round: no new free requests, but the queue plays on. Click to open requests again.</string>
     <string name="requests_tip_plain_open">Requests are open. Click to close them.</string>
     <string name="requests_tip_plain_closed">Requests are closed. Click to open them.</string>

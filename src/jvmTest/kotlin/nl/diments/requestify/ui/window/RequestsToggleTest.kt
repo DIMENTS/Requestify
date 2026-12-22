@@ -166,10 +166,11 @@ class RequestsToggleTest {
         assertEquals(false, text.contains("Free requests clear at"))
     }
 
+    /** A moderator can do it too, with `!requests`: the tooltip never says it was the streamer. */
     @Test
     fun tooltipExplainsAManualOverrideAndHasNoClearLineWithoutAGrace() {
         assertEquals(
-            "You set this by hand. Requests follow your stream again the next time it goes live or offline.",
+            "This was set by hand, by you or a moderator. Requests follow your stream again the next time it goes live or offline.",
             tip(status(open = true, twitch = true).copy(manual = true)),
         )
         assertEquals("Requests are closed. Click to open them.", tip(status(open = false, twitch = false)))

@@ -57,7 +57,7 @@ data class GateStatus(
     /** Logged in to Twitch: requests follow the stream. */
     val twitch: Boolean,
     val live: Boolean,
-    /** With Twitch, a choice by hand decides, not the stream. */
+    /** With Twitch, a choice by hand decides, not the stream: the streamer's, or a moderator's in chat. */
     val manual: Boolean,
     /** When the free requests will be cleared, while in the grace after the stream went offline. */
     val clearAtEpochMs: Long?,
