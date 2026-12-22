@@ -237,10 +237,10 @@ class TwitchSetupViewModelTest {
     }
 
     @Test
-    fun loggingInWithAnotherAccountSavesItBeforeItsProfileIsKnown() = runTest {
-        // The Twitch session connects as soon as the login works: on the old channel's id nothing would be heard.
+    fun aLoginSavesTheAccountBeforeItsProfileIsKnown() = runTest {
+        // The Twitch session connects as soon as the login works: without the channel's id nothing would be heard.
         val gate = CompletableDeferred<Unit>()
-        val p = parts(account = TwitchAccount("99", "other", "Other", "partner")) { usersGate = gate }
+        val p = parts { usersGate = gate }
         p.vm.onLogin()
         runCurrent()
         advanceTimeBy(10.seconds) // approved; the profile request is now waiting

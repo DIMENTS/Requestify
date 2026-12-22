@@ -164,7 +164,7 @@ class WelcomeWizardTest {
     fun withoutSpotifyItEndsOnConnections() = runDesktopComposeUiTest(width = 1180, height = 760) {
         setContent { AppScaffold(graph()) }
         click("Skip")
-        onNodeWithText("Connect Requestify to Spotify and Twitch. You only need to do this once.").assertIsDisplayed()
+        onNodeWithText("Connect Requestify to Spotify and Twitch, and to your donation platform if you use one. You only need to do this once.").assertIsDisplayed()
     }
 
     @Test
