@@ -58,6 +58,9 @@ body {
     text-overflow: ellipsis;
     text-align: left;
     min-width: 0;
+    /* Segoe UI reaches further down than these lines are high: room for the g and the y, without moving what is below. */
+    padding-bottom: .1em;
+    margin-bottom: -.1em;
 }
 
 .title { font-weight: 700; letter-spacing: -.01em; }
@@ -212,7 +215,9 @@ html[data-layout="large"] .title {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
-    margin: .2rem 0 .1rem;
+    /* As above, but no more than it needs: in more of it, a third line would begin to show. */
+    padding-bottom: .08em;
+    margin: .2rem 0 calc(.1rem - .08em);
     font-size: 2.7rem;
     line-height: 1.18;
     white-space: normal;
