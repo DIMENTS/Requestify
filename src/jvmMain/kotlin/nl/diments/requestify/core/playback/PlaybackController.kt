@@ -625,15 +625,24 @@ class PlaybackController(
     /**
      * [skip], but only while [trackId] is still the track playing: a block that took a moment never skips the song after
      * it. The last poll can be a while ago, so Spotify is asked (when it does not answer, that poll decides); right after
-     * a skip it can still report the song from before it, so that one is not skipped again. Without [alsoPaused] a
-     * paused song is left alone: a skip would start the music again. True when Spotify skipped it.
+     * a skip it can still report the song from before it, so that one is not skipped again. True when Spotify skipped it.
+     *
+     * [byVotes] it takes more, as votes never cut off another song, which somebody may have paid for: without Spotify's
+     * own answer nothing is skipped, nor when the song ends in a moment anyway. A paused song is left alone as well: a
+     * skip would start the music again.
      */
-    suspend fun skipIfPlaying(trackId: String, alsoPaused: Boolean = true): Boolean = spotifyMutex.withLock {
+    suspend fun skipIfPlaying(trackId: String, byVotes: Boolean = false): Boolean = spotifyMutex.withLock {
         if (liveTrackId() != trackId || skipped?.isFor(trackId) == true) return@withLock false
-        if (!alsoPaused && _nowPlaying.value?.isPlaying != true) return@withLock false
+        if (byVotes && _nowPlaying.value?.isPlaying != true) return@withLock false
         val now = player.currentlyPlaying()
-        if (now is SpotifyResult.Ok && now.value?.let { it.track?.id == trackId && (alsoPaused || it.isPlaying) } != true) {
-            wake.trySend(Unit) // what is shown is out of date
+        if (now is SpotifyResult.Ok) {
+            val plays = now.value?.takeIf { it.track?.id == trackId && (it.isPlaying || !byVotes) }
+            if (plays == null) {
+                wake.trySend(Unit) // what is shown is out of date
+                return@withLock false
+            }
+            if (byVotes && (plays.durationMs ?: 0) - plays.progressMs < VOTED_SKIP_MIN_LEFT_MS) return@withLock false
+        } else if (byVotes) {
             return@withLock false
         }
         skipLocked(trackId)
@@ -1342,6 +1351,9 @@ private const val SAVE_RETRY_MS = 1_000L
 
 /** How often a skip asks Spotify again while it still reports the song skipped before it. */
 private const val SKIP_ASKS_AGAIN = 2
+
+/** With less than this left of a song it is not voted away: the skip could come once the next one plays. */
+private const val VOTED_SKIP_MIN_LEFT_MS = 5_000L
 
 /** How long after a skip a `!skip` is still for the song that skip ended. */
 internal const val CHAT_SKIP_GAP_MS = 5_000L

@@ -351,7 +351,8 @@ class TwitchChat(
     /**
      * A vote against the song that plays, which counts for a free viewer request only: what was paid for, the
      * streamer's own music and their own adds cannot be voted away. Nor can a paused song: the streamer stopped the
-     * music, and a skip would start it again. Right after a skip a vote was meant for the song that is over, like [skip].
+     * music, and a skip would start it again. Nor one that must be over by now, while Spotify gives no answer. Right after
+     * a skip a vote was meant for the song that is over, like [skip].
      * Chat hears the first vote and the result; a vote that does not count gets no answer either, or chat would be full
      * of them. When Spotify does not take the skip nothing is said, and the next vote tries again.
      */
@@ -360,15 +361,14 @@ class TwitchChat(
         val state = controller.loadedSnapshot()
         val playing = state.playing?.takeIf { it.isFreeViewerRequest } ?: return
         // The request can be left from before the app was closed, while Spotify has nothing active.
-        val now = state.nowPlaying?.takeIf { it.kind == NowPlayingKind.Live && it.track.id == playing.track.id }
-        if (now?.isPlaying != true) return
+        if (state.nowPlaying?.track?.id != playing.track.id || (state.restOfTrackMs(clock()) ?: 0) <= 0) return
         val voter = Requester(message.chatterName, message.chatterLogin, message.chatterId)
         if (intake.isBlocked(voter) || mayRequest(message, twitch.chatPermission) != true) return
         val needed = twitch.voteSkipVotes.coerceIn(TwitchSettings.MIN_SKIP_VOTES, TwitchSettings.MAX_SKIP_VOTES)
         when (skipVotes.add(playing.id, message.chatterId, needed)) {
             SkipVotes.Vote.First -> reply(message, replies.firstSkipVote(playing.track, needed, twitch.commands.voteSkip, null))
             SkipVotes.Vote.Decisive ->
-                if (controller.skipIfPlaying(playing.track.id, alsoPaused = false)) {
+                if (controller.skipIfPlaying(playing.track.id, byVotes = true)) {
                     reply(message, replies.votedAway(playing.track, null))
                 } else {
                     skipVotes.skipFailed(playing.id)

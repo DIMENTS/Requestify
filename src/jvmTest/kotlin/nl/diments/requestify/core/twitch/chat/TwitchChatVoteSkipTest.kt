@@ -217,6 +217,46 @@ class TwitchChatVoteSkipTest {
         assertEquals(listOf(firstVote), h.said)
     }
 
+    /** The free song of the last poll can be over by now, and what plays then may be paid for. */
+    @Test
+    fun votesSkipNothingWhileSpotifyDoesNotSayWhatPlays() = runTest {
+        for (noAnswer in listOf(SpotifyResult.RateLimited(600_000, quota = true), SpotifyResult.Failed("HTTP 503"))) {
+            val h = harness(request("r1"), handedOver = request("r2", RequestSource.BITS, Payment.Bits(500), trackId = idB))
+            h.rig.player.currentlyPlayingResult = noAnswer
+            h.vote("u1", "u2", "u3")
+            awaitUntil("the first vote") { h.said.isNotEmpty() }
+            settle()
+            assertEquals(0, h.skips, "$noAnswer")
+            assertEquals(listOf(firstVote), h.said, "$noAnswer")
+            h.rig.controller.stop()
+        }
+    }
+
+    @Test
+    fun aSongThatIsOverTakesNoVotesWhileSpotifyGivesNoAnswer() = runTest {
+        val h = harness(request("r1"), handedOver = request("r2", RequestSource.BITS, Payment.Bits(500), trackId = idB))
+        h.rig.player.currentlyPlayingResult = SpotifyResult.Failed("HTTP 503")
+        advanceTimeBy(190_000)
+        h.vote("u1", "u2", "u3")
+        settle()
+        assertEquals(emptyList(), h.said)
+        assertEquals(0, h.skips)
+    }
+
+    /** By the time Spotify gets the skip it can play the request after it. */
+    @Test
+    fun aSongThatEndsInAMomentIsNotVotedAway() = runTest {
+        val h = harness(request("r1"), handedOver = request("r2", RequestSource.BITS, Payment.Bits(500), trackId = idB))
+        h.vote("u1", "u2")
+        awaitUntil("the first vote") { h.said.isNotEmpty() }
+        settle()
+        h.rig.player.plays(request().track, progressMs = 196_000)
+        h.vote("u3")
+        settle()
+        assertEquals(0, h.skips)
+        assertEquals(listOf(firstVote), h.said)
+    }
+
     /**
      * Spotify gave no answer to the skip: "voted away" would be wrong. There are enough votes, so any next one tries it
      * again, also from a viewer who voted before: perhaps nobody else watches.
