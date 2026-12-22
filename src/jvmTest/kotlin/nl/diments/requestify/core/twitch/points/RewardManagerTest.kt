@@ -359,8 +359,10 @@ class RewardManagerTest {
         old.manager.start()
         eventually("asked") { old.points.rewardRemoved }
         assertEquals(emptyMap(), old.points.rewardOwners)
+        old.manager.stop() // it may not have seen the removal yet, and would then not see that it is undone either
         old.helix.updateStatus = 200
         old.settings.setForTest { it.copy(twitch = it.twitch.copy(channelPoints = managedPoints)) }
+        old.manager.start()
         eventually("remembered") { old.points.rewardOwners == mapOf("rw-1" to "42") }
         old.manager.stop()
     }
