@@ -16,7 +16,7 @@ class ChatCommandTest {
         assertEquals(ChatCommand.Queue, parseChatCommand("  !queue  ", names))
         assertEquals(ChatCommand.WrongSong, parseChatCommand("!wrongsong", names))
         assertEquals(ChatCommand.Skip, parseChatCommand("!skip", names))
-        assertEquals(ChatCommand.Blacklist, parseChatCommand("!blacklist", names))
+        assertEquals(ChatCommand.Blacklist(BlacklistTarget.PlayingSong), parseChatCommand("!blacklist", names))
         assertEquals(ChatCommand.Request(""), parseChatCommand("!sr", names))
         assertEquals(ChatCommand.Request("x"), parseChatCommand("!play x", names.copy(request = "play")))
         assertNull(parseChatCommand("!sr x", names.copy(request = "play")))
@@ -57,7 +57,29 @@ class ChatCommandTest {
     fun aNameInUseStaysWithTheCommandThatHadIt() {
         assertEquals(ChatCommand.Request("open"), parseChatCommand("!requests open", names.copy(request = "requests")))
         assertEquals(ChatCommand.Queue, parseChatCommand("!requests", names.copy(queue = "requests")))
-        assertEquals(ChatCommand.Blacklist, parseChatCommand("!requests", names.copy(blacklist = "Requests")))
+        assertEquals(ChatCommand.Blacklist(BlacklistTarget.PlayingSong), parseChatCommand("!requests", names.copy(blacklist = "Requests")))
+    }
+
+    @Test
+    fun blacklistTakesAPositionOrAViewer() {
+        fun target(rest: String) = (parseChatCommand("!blacklist$rest", names) as ChatCommand.Blacklist).target
+        assertEquals(BlacklistTarget.PlayingSong, target("  "))
+        assertEquals(BlacklistTarget.Position(3), target(" 3"))
+        assertEquals(BlacklistTarget.Position(3), target(" #3"))
+        assertEquals(BlacklistTarget.Viewer("Some_Viewer"), target(" @Some_Viewer"))
+        for (unclear in listOf("3 doors down", "@viewer now", "viewer", "this song", "#", "99999999999")) {
+            assertEquals(BlacklistTarget.Unclear, target(" $unclear"), unclear)
+        }
+    }
+
+    /** Chatterino and 7TV end a repeated message with an invisible character, or Twitch would drop it. */
+    @Test
+    fun theInvisibleCharacterOfARepeatedMessageIsNoText() {
+        val mark = " \uDB40\uDC00"
+        assertEquals(ChatCommand.Blacklist(BlacklistTarget.PlayingSong), parseChatCommand("!blacklist$mark", names))
+        assertEquals(ChatCommand.Blacklist(BlacklistTarget.Position(3)), parseChatCommand("!blacklist 3$mark", names))
+        assertEquals(ChatCommand.Request("never gonna"), parseChatCommand("!sr never gonna$mark", names))
+        assertEquals(ChatCommand.Request(""), parseChatCommand("!sr$mark", names))
     }
 
     @Test

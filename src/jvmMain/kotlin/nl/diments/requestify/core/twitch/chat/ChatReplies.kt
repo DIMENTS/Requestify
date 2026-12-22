@@ -14,8 +14,11 @@ import nl.diments.requestify.resources.chat_added
 import nl.diments.requestify.resources.chat_added_no_time
 import nl.diments.requestify.resources.chat_added_soon
 import nl.diments.requestify.resources.chat_already_next
+import nl.diments.requestify.resources.chat_blacklist_broadcaster
 import nl.diments.requestify.resources.chat_blacklist_failed
+import nl.diments.requestify.resources.chat_blacklist_usage
 import nl.diments.requestify.resources.chat_blacklisted
+import nl.diments.requestify.resources.chat_blocked_and_removed
 import nl.diments.requestify.resources.chat_blocked_not_skipped
 import nl.diments.requestify.resources.chat_denied_followers
 import nl.diments.requestify.resources.chat_denied_moderators
@@ -63,6 +66,9 @@ import nl.diments.requestify.resources.chat_song_plain
 import nl.diments.requestify.resources.chat_song_requested
 import nl.diments.requestify.resources.chat_skipped
 import nl.diments.requestify.resources.chat_usage
+import nl.diments.requestify.resources.chat_viewer_blacklist_failed
+import nl.diments.requestify.resources.chat_viewer_blacklisted
+import nl.diments.requestify.resources.chat_viewer_not_found
 import nl.diments.requestify.resources.chat_wrongsong_none
 import nl.diments.requestify.resources.chat_wrongsong_removed
 import nl.diments.requestify.resources.spotify_kind_album
@@ -191,8 +197,31 @@ class ChatReplies(private val lastRound: () -> Boolean = { false }) {
     suspend fun blockedNotSkipped(track: Track, mention: String?): String =
         mentioned(mention, getString(Res.string.chat_blocked_not_skipped, track.name, artistsOf(track)))
 
+    /** A moderator's `!blacklist <position>`: the song that was blocked, and its request taken out. */
+    suspend fun blockedAndRemoved(track: Track, mention: String?): String =
+        mentioned(mention, getString(Res.string.chat_blocked_and_removed, track.name, artistsOf(track)))
+
     /** A moderator's `!blacklist` that could not be saved: nothing was blocked or skipped. */
     suspend fun blacklistFailed(mention: String?): String = mentioned(mention, getString(Res.string.chat_blacklist_failed))
+
+    /** A moderator's `!blacklist @viewer`. */
+    suspend fun viewerBlacklisted(viewer: String, mention: String?): String =
+        mentioned(mention, getString(Res.string.chat_viewer_blacklisted, viewer))
+
+    /** Twitch knows no [viewer]. */
+    suspend fun viewerNotFound(viewer: String, mention: String?): String =
+        mentioned(mention, getString(Res.string.chat_viewer_not_found, viewer.take(MAX_NAME_CHARS)))
+
+    /** Twitch gave no answer, or the block could not be saved: that viewer is not blocked. */
+    suspend fun viewerBlacklistFailed(mention: String?): String =
+        mentioned(mention, getString(Res.string.chat_viewer_blacklist_failed))
+
+    suspend fun broadcasterNotBlocked(mention: String?): String =
+        mentioned(mention, getString(Res.string.chat_blacklist_broadcaster))
+
+    /** How `!blacklist`, configured as [commandName], is used. */
+    suspend fun blacklistUsage(commandName: String, mention: String?): String =
+        mentioned(mention, getString(Res.string.chat_blacklist_usage, "!$commandName"))
 
     /**
      * A moderator's `!remove`: the removed request, or "No position n". Without a number ([position] null) it says how
@@ -203,7 +232,7 @@ class ChatReplies(private val lastRound: () -> Boolean = { false }) {
         when {
             removed != null -> getString(Res.string.chat_wrongsong_removed, removed.track.name, artistsOf(removed.track))
             position == null -> getString(Res.string.chat_remove_usage, "!$commandName")
-            else -> getString(Res.string.chat_remove_none, position.toString())
+            else -> return noPosition(position, mention)
         },
     )
 
@@ -220,6 +249,10 @@ class ChatReplies(private val lastRound: () -> Boolean = { false }) {
     /** `!requests` with another word than the ones it knows; it is configured as [commandName]. */
     suspend fun requestsUsage(commandName: String, mention: String?): String =
         mentioned(mention, getString(Res.string.chat_requests_usage, "!$commandName"))
+
+    /** The queue has no [position]. */
+    suspend fun noPosition(position: Int, mention: String?): String =
+        mentioned(mention, getString(Res.string.chat_remove_none, position.toString()))
 
     private suspend fun accepted(outcome: IntakeOutcome.Accepted): String {
         val track = outcome.request.track

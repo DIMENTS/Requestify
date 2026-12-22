@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import nl.diments.requestify.core.intake.IncomingRequest
+import nl.diments.requestify.core.model.RejectReason
 import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.model.Track
@@ -32,8 +33,8 @@ import nl.diments.requestify.core.twitch.eventsub.EventSubEvent
 /**
  * Turns the broadcaster's chat into requests and answers: `!sr`, `!song`, `!queue` and `!wrongsong`, each answered as
  * a reply to the viewer's message through [sender]. Moderators and the broadcaster also have `!skip`, `!remove n`
- * and `!blacklist`; anyone else using them is ignored. So it is with `!requests`, which opens and closes requests, but a
- * moderator can only use that during a stream.
+ * and `!blacklist` (the playing song, a position in the queue or a @viewer); anyone else using them is ignored. So it
+ * is with `!requests`, which opens and closes requests, but a moderator can only use that during a stream.
  *
  * Ignored: everything while chat is switched off, messages from another channel in a shared chat (their
  * `sourceBroadcasterId` is not the broadcaster's), and the app's own replies. A `!sr` in a cheer or a redemption that
@@ -141,7 +142,7 @@ class TwitchChat(
             // Moderator commands: anyone else is ignored without a word.
             ChatCommand.Skip -> if (isModerator(message)) skip(message)
             is ChatCommand.Remove -> if (isModerator(message)) remove(message, command.position, twitch.commands.remove)
-            ChatCommand.Blacklist -> if (isModerator(message)) blacklist(message)
+            is ChatCommand.Blacklist -> if (isModerator(message)) blacklist(message, command.target, twitch.commands.blacklist)
             is ChatCommand.Requests -> gate?.let { requests(message, command.word, it, twitch.commands.requests) }
         }
     }
@@ -261,12 +262,22 @@ class TwitchChat(
         reply(message, replies.removed(removed.firstOrNull(), position, commandName, null))
     }
 
+    private suspend fun blacklist(message: EventSubEvent.ChatMessage, target: BlacklistTarget, commandName: String) {
+        when (target) {
+            BlacklistTarget.PlayingSong -> blacklistPlaying(message)
+            is BlacklistTarget.Position -> blacklistPosition(message, target.position)
+            is BlacklistTarget.Viewer -> blacklistViewer(message, target.name)
+            BlacklistTarget.Unclear -> reply(message, replies.blacklistUsage(commandName, null))
+        }
+    }
+
     /**
      * Blocks the playing track (by the moderator's login) and skips it, while it is still the one playing (otherwise the
-     * reply says it was blocked only). A block
-     * that cannot be saved skips nothing and says so.
+     * reply says it was blocked only). A block that cannot be saved skips nothing and says so. Right after a skip it does
+     * nothing, without a word, like [skip]: two moderators at once meant the same song, not the one after it.
      */
-    private suspend fun blacklist(message: EventSubEvent.ChatMessage) {
+    private suspend fun blacklistPlaying(message: EventSubEvent.ChatMessage) {
+        if (controller.justSkipped()) return
         val track = playingNow() ?: return reply(message, replies.song(controller.snapshot(), null))
         if (!intake.blockTrack(track, by = message.chatterLogin)) return reply(message, replies.blacklistFailed(null))
         val skipped = controller.skipIfPlaying(track.id)
@@ -289,10 +300,47 @@ class TwitchChat(
         reply(message, replies.requests(gate.status.value.mode, null))
     }
 
+    /**
+     * Blocks the song at queue position [position], numbered as `!queue` does, and takes that request out, also one the
+     * rules do not apply to. One that Spotify takes at that very moment plays after all: the reply then says only that
+     * the song is blocked.
+     */
+    private suspend fun blacklistPosition(message: EventSubEvent.ChatMessage, position: Int) {
+        val request = controller.snapshot().queue.getOrNull(position - 1)
+            ?: return reply(message, replies.noPosition(position, null))
+        if (!intake.blockTrack(request.track, by = message.chatterLogin)) return reply(message, replies.blacklistFailed(null))
+        intake.removeBlocked(request.id, RejectReason.TrackBlocked)
+        val after = controller.loadedSnapshot()
+        val removed = (after.queue + listOfNotNull(after.handedOver, after.playing)).none { it.id == request.id }
+        reply(message, if (removed) replies.blockedAndRemoved(request.track, null) else replies.blockedNotSkipped(request.track, null))
+    }
+
+    /** Blocks the viewer called [name], whom Twitch looks up by login. Never the broadcaster. */
+    private suspend fun blacklistViewer(message: EventSubEvent.ChatMessage, name: String) {
+        val login = name.lowercase()
+        val answer = if (LOGIN.matches(login)) api.userByLogin(login) else TwitchResult.NotFound
+        val text = when {
+            answer is TwitchResult.Ok && answer.value != null -> {
+                val viewer = answer.value
+                when {
+                    viewer.id == broadcasterId() -> replies.broadcasterNotBlocked(null)
+                    intake.blockViewer(viewer.id, viewer.login, by = message.chatterLogin) -> replies.viewerBlacklisted(viewer.displayName, null)
+                    else -> replies.viewerBlacklistFailed(null)
+                }
+            }
+            answer is TwitchResult.Ok || answer == TwitchResult.NotFound -> replies.viewerNotFound(name, null)
+            else -> replies.viewerBlacklistFailed(null)
+        }
+        reply(message, text)
+    }
+
     private fun reply(message: EventSubEvent.ChatMessage, text: String) = sender.send(text, message.messageId)
 
     private companion object {
         /** How long "not following" is believed: a viewer told "followers only" may follow right after. */
         const val NOT_FOLLOWING_FOR_MS = 60_000L
+
+        /** What a Twitch login looks like. */
+        val LOGIN = Regex("[a-z0-9_]{1,25}")
     }
 }

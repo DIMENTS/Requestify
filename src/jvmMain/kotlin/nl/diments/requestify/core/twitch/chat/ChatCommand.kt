@@ -18,10 +18,25 @@ sealed interface ChatCommand {
     /** `!remove <n>`; [position] is null without a number. */
     data class Remove(val position: Int?) : ChatCommand
 
-    data object Blacklist : ChatCommand
+    data class Blacklist(val target: BlacklistTarget) : ChatCommand
 
     /** `!requests <word>`; [word] is what they are set to, null without one: how do they stand? */
     data class Requests(val word: RequestsWord?) : ChatCommand
+}
+
+/** What `!blacklist` is about. */
+sealed interface BlacklistTarget {
+    /** Nothing behind the command: the song that plays now. */
+    data object PlayingSong : BlacklistTarget
+
+    /** `!blacklist 3`: the song at that `!queue` position. */
+    data class Position(val position: Int) : BlacklistTarget
+
+    /** `!blacklist @viewer`; [name] is without the `@`. */
+    data class Viewer(val name: String) : BlacklistTarget
+
+    /** Anything else blocks nothing: a song may start with a number, and a name can be anyone's. */
+    data object Unclear : BlacklistTarget
 }
 
 /** What follows `!requests`. */
@@ -42,7 +57,7 @@ fun parseChatCommand(text: String, names: ChatCommandNames): ChatCommand? {
     if (!trimmed.startsWith("!")) return null
     val word = trimmed.substring(1).takeWhile { !it.isWhitespace() }
     if (word.isEmpty()) return null
-    val rest = trimmed.substring(1 + word.length).trim()
+    val rest = trimmed.substring(1 + word.length).replace(REPEAT_MARK, "").trim()
     fun named(name: String) = name.isNotBlank() && word.equals(name.trim().removePrefix("!"), ignoreCase = true)
     return when {
         named(names.request) -> ChatCommand.Request(rest)
@@ -52,7 +67,7 @@ fun parseChatCommand(text: String, names: ChatCommandNames): ChatCommand? {
         named(names.skip) -> ChatCommand.Skip
         named(names.remove) ->
             ChatCommand.Remove(rest.takeWhile { !it.isWhitespace() }.removePrefix("#").toIntOrNull())
-        named(names.blacklist) -> ChatCommand.Blacklist
+        named(names.blacklist) -> ChatCommand.Blacklist(blacklistTarget(rest))
         named(names.requests) -> ChatCommand.Requests(requestsWord(rest))
         else -> null
     }
@@ -65,6 +80,16 @@ private fun requestsWord(rest: String): RequestsWord? = when (rest.takeWhile { !
     "close", "dicht" -> RequestsWord.Choose(RequestsMode.Closed)
     else -> RequestsWord.Unknown
 }
+
+private fun blacklistTarget(text: String): BlacklistTarget = when {
+    text.isEmpty() -> BlacklistTarget.PlayingSong
+    text.any { it.isWhitespace() } -> BlacklistTarget.Unclear
+    text.startsWith("@") -> BlacklistTarget.Viewer(text.drop(1))
+    else -> text.removePrefix("#").toIntOrNull()?.let(BlacklistTarget::Position) ?: BlacklistTarget.Unclear
+}
+
+/** The invisible character (U+E0000) chat programs add to a message that is sent again, as Twitch drops an equal one. */
+private const val REPEAT_MARK = "\uDB40\uDC00"
 
 /** What a chatter is in the broadcaster's channel, from their badges; a higher role may do what a lower one may. */
 enum class ChatRole { Viewer, Subscriber, Vip, Moderator, Broadcaster }

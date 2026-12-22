@@ -15,6 +15,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import nl.diments.requestify.core.blacklist.Blacklist
+import nl.diments.requestify.core.model.RejectReason
+import nl.diments.requestify.core.model.Request
+import nl.diments.requestify.core.model.RequestSource
+import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.spotify.SpotifyResult
 import nl.diments.requestify.core.twitch.eventsub.EventSubEvent
 
@@ -47,6 +52,8 @@ class TwitchChatModTest {
                 EventSubEvent.ChatMessage(id, viewer, "login_$viewer", "Name $viewer", text, badges, null),
             )
         }
+
+        fun mod(id: String, text: String, moderator: String = "mod1") = message(id, text, moderator, setOf("moderator"))
 
         val sends get() = rig.twitch.sends
     }
@@ -244,6 +251,150 @@ class TwitchChatModTest {
         assertEquals(idA, h.rig.blacklist.blacklist.value.tracks.single().track.id, "applied at once, saving retried")
         assertEquals(1, h.rig.player.callsTo("skipNext").size)
         assertTrue("Alpha" in h.sends.single().message, h.sends.single().message)
+    }
+
+    /** The second moderator meant Alpha too: the song after it is neither blocked nor skipped. */
+    @Test
+    fun twoModsBlacklistingTheSameSongBlockOnlyThatSong() = runTest {
+        val h = harness(playing = true)
+        h.message("a", "!sr ${link(idB)}", viewer = "u1")
+        awaitUntil("queued") { h.sends.size == 1 }
+        h.mod("m1", "!blacklist")
+        awaitUntil("blocked") { h.sends.size == 2 }
+
+        h.rig.player.plays(h.rig.track(idB, "Bravo"))
+        testScheduler.advanceTimeBy(3_000)
+        awaitUntil("Bravo shows") { h.rig.controller.snapshot().nowPlaying?.track?.id == idB }
+        h.mod("m2", "!blacklist", moderator = "mod2")
+        h.message("probe", "!queue", viewer = "u2")
+        awaitUntil("probe reply") { h.sends.any { it.replyTo == "probe" } }
+        settle()
+        assertEquals(listOf(idA), h.rig.blacklist.blacklist.value.tracks.map { it.track.id })
+        assertEquals(1, h.rig.player.callsTo("skipNext").size)
+        assertEquals(listOf("a", "m1", "probe"), h.sends.map { it.replyTo })
+
+        testScheduler.advanceTimeBy(2_000)
+        h.mod("m3", "!blacklist", moderator = "mod2")
+        awaitUntil("meant for Bravo by now") { h.sends.size == 4 }
+        assertEquals(listOf(idA, idB), h.rig.blacklist.blacklist.value.tracks.map { it.track.id })
+    }
+
+    @Test
+    fun blacklistAPositionBlocksThatSongAndTakesItOut() = runTest {
+        val h = harness(playing = true)
+        h.message("a", "!sr ${link(idB)}", viewer = "u1")
+        h.message("b", "!sr ${link(idC)}", viewer = "u2")
+        awaitUntil("two replies") { h.sends.size == 2 }
+
+        h.mod("m1", "!blacklist 2")
+        awaitUntil("reply") { h.sends.size == 3 }
+        assertEquals("Blocked and removed: Charlie – Artist Charlie", h.sends.last().message)
+        assertEquals("m1", h.sends.last().replyTo)
+        val blocked = h.rig.blacklist.blacklist.value.tracks.single()
+        assertEquals(idC to "login_mod1", blocked.track.id to blocked.by)
+        assertEquals(listOf("Bravo"), h.rig.queued.map { it.track.name })
+        assertEquals(RejectReason.TrackBlocked, h.rig.rejectedEntries.single().reason, "the streamer can still add it")
+        assertTrue(h.rig.player.callsTo("skipNext").isEmpty(), "what plays goes on")
+
+        h.mod("m2", "!blacklist 2")
+        awaitUntil("no such position") { h.sends.size == 4 }
+        assertEquals("No position 2.", h.sends.last().message)
+        assertEquals(1, h.rig.blacklist.blacklist.value.tracks.size)
+    }
+
+    /** The rules leave the streamer's own songs alone, but a moderator points at this one. */
+    @Test
+    fun blacklistAPositionAlsoTakesOutAnOwnAdd() = runTest {
+        val h = harness()
+        val own = Request("own", h.rig.track(idB, "Bravo"), Requester("Streamer"), RequestSource.MANUAL, null, 0)
+        h.rig.intake.addOwn(own)
+        awaitUntil("queued") { h.rig.queued.isNotEmpty() }
+
+        h.mod("m1", "!blacklist #1")
+        awaitUntil("reply") { h.sends.isNotEmpty() }
+        assertEquals("Blocked and removed: Bravo – Artist Bravo", h.sends.single().message)
+        assertTrue(h.rig.queued.isEmpty())
+    }
+
+    @Test
+    fun blacklistAViewerBlocksThemAndTheirRequests() = runTest {
+        val h = harness(playing = true)
+        h.rig.twitch.users["troll"] = "u1" to "TrOll"
+        h.message("a", "!sr ${link(idB)}", viewer = "u1")
+        h.message("b", "!sr ${link(idC)}", viewer = "u2")
+        awaitUntil("two replies") { h.sends.size == 2 }
+
+        h.mod("m1", "!blacklist @TrOll")
+        awaitUntil("reply") { h.sends.size == 3 }
+        assertEquals("Blocked: TrOll can’t request songs anymore.", h.sends.last().message)
+        val blocked = h.rig.blacklist.blacklist.value.viewers.single()
+        assertEquals(Triple("u1", "troll", "login_mod1"), Triple(blocked.twitchUserId, blocked.login, blocked.by))
+        assertEquals(listOf("Charlie"), h.rig.queued.map { it.track.name })
+        assertTrue(h.rig.blacklist.blacklist.value.tracks.isEmpty())
+        assertTrue(h.rig.player.callsTo("skipNext").isEmpty())
+    }
+
+    @Test
+    fun theBroadcasterCannotBeBlacklisted() = runTest {
+        val h = harness()
+        h.rig.twitch.users["streamer"] = RecordingTwitchApi.BROADCASTER_ID to "Streamer"
+        h.mod("m1", "!blacklist @streamer")
+
+        awaitUntil("reply") { h.sends.isNotEmpty() }
+        assertEquals("The streamer can’t be blocked.", h.sends.single().message)
+        assertTrue(h.rig.blacklist.blacklist.value.viewers.isEmpty())
+    }
+
+    @Test
+    fun aViewerTwitchDoesNotKnowOrCannotLookUpIsNotBlacklisted() = runTest {
+        val h = harness()
+        h.mod("m1", "!blacklist @nobody")
+        awaitUntil("not found") { h.sends.size == 1 }
+        assertEquals("There’s no viewer named nobody.", h.sends.last().message)
+
+        h.mod("m2", "!blacklist @no-login")
+        awaitUntil("no login") { h.sends.size == 2 }
+        assertEquals("There’s no viewer named no-login.", h.sends.last().message)
+
+        h.rig.twitch.usersStatus = 503
+        h.mod("m3", "!blacklist @nobody")
+        awaitUntil("no answer") { h.sends.size == 3 }
+        assertEquals("Couldn’t block that viewer right now. Try again in a moment.", h.sends.last().message)
+        assertTrue(h.rig.blacklist.blacklist.value.viewers.isEmpty())
+    }
+
+    @Test
+    fun blacklistWithOtherTextBlocksNothingAndExplainsTheCommand() = runTest {
+        val h = harness(playing = true)
+        h.message("a", "!sr ${link(idB)}", viewer = "u1")
+        awaitUntil("queued") { h.sends.size == 1 }
+        for ((i, text) in listOf("this song", "1 more time", "viewer").withIndex()) {
+            h.mod("m$i", "!blacklist $text")
+            awaitUntil("usage for $text") { h.sends.size == i + 2 }
+            assertEquals(
+                "Usage: !blacklist for the song that plays now, !blacklist <position> or !blacklist @viewer",
+                h.sends.last().message,
+            )
+        }
+        assertEquals(Blacklist(), h.rig.blacklist.blacklist.value)
+        assertEquals(listOf("Bravo"), h.rig.queued.map { it.track.name })
+        assertTrue(h.rig.player.callsTo("skipNext").isEmpty())
+    }
+
+    @Test
+    fun viewerCannotBlacklist() = runTest {
+        val h = harness(playing = true)
+        h.rig.twitch.users["troll"] = "u9" to "Troll"
+        h.message("a", "!sr ${link(idB)}", viewer = "u1")
+        awaitUntil("queued") { h.sends.size == 1 }
+        for (text in listOf("!blacklist", "!blacklist 1", "!blacklist @troll", "!blacklist what")) {
+            h.message(text, text, viewer = "u1", badges = setOf("vip", "subscriber"))
+        }
+        h.message("probe", "!song", viewer = "u2")
+        awaitUntil("probe reply") { h.sends.size == 2 }
+        settle()
+        assertEquals(listOf("a", "probe"), h.sends.map { it.replyTo })
+        assertEquals(Blacklist(), h.rig.blacklist.blacklist.value)
     }
 
     @Test

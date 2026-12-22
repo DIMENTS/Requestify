@@ -37,6 +37,12 @@ class RecordingTwitchApi(
     /** The HTTP status the follower lookups answer. */
     @Volatile var followersStatus = 200
 
+    /** Who `users?login=` finds, by login: the id and display name. */
+    val users = ConcurrentHashMap<String, Pair<String, String>>()
+
+    /** The HTTP status the user lookups answer. */
+    @Volatile var usersStatus = 200
+
     /** HTTP statuses for the next chat sends, in order; 200 once used up. */
     val sendStatuses = ConcurrentLinkedQueue<Int>()
 
@@ -79,6 +85,12 @@ class RecordingTwitchApi(
                         followerLookups += user
                         if (followersStatus != 200) return@MockEngine respond("{}", HttpStatusCode.fromValue(followersStatus), json)
                         val data = if (user in followers) "[{\"user_id\":\"$user\"}]" else "[]"
+                        respond("{\"data\":$data}", HttpStatusCode.OK, json)
+                    }
+                    request.url.encodedPath.endsWith("/users") -> {
+                        val login = request.url.parameters["login"].orEmpty()
+                        if (usersStatus != 200) return@MockEngine respond("{}", HttpStatusCode.fromValue(usersStatus), json)
+                        val data = users[login]?.let { (id, name) -> "[{\"id\":\"$id\",\"login\":\"$login\",\"display_name\":\"$name\"}]" } ?: "[]"
                         respond("{\"data\":$data}", HttpStatusCode.OK, json)
                     }
                     else -> respond("{}", HttpStatusCode.NotFound, json)

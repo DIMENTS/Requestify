@@ -460,6 +460,12 @@
     <string name="chat_blacklisted">Blocked and skipped: %1$s – %2$s</string>
     <string name="chat_blocked_not_skipped">Blocked: %1$s – %2$s</string>
     <string name="chat_blacklist_failed">Couldn’t block that song right now.</string>
+    <string name="chat_blocked_and_removed">Blocked and removed: %1$s – %2$s</string>
+    <string name="chat_blacklist_usage">Usage: %1$s for the song that plays now, %1$s &lt;position&gt; or %1$s @viewer</string>
+    <string name="chat_viewer_blacklisted">Blocked: %1$s can’t request songs anymore.</string>
+    <string name="chat_viewer_not_found">There’s no viewer named %1$s.</string>
+    <string name="chat_viewer_blacklist_failed">Couldn’t block that viewer right now. Try again in a moment.</string>
+    <string name="chat_blacklist_broadcaster">The streamer can’t be blocked.</string>
     <string name="chat_remove_none">No position %1$s.</string>
     <string name="chat_remove_usage">Usage: %1$s &lt;position&gt;</string>
     <string name="chat_requests_open">Requests are open.</string>

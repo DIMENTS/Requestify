@@ -605,6 +605,12 @@ class PlaybackController(
     }
 
     /**
+     * True within [CHAT_SKIP_GAP_MS] of a skip from anyone. The stream runs behind, so what chat says about "this song"
+     * then was meant for the one that is over ([skipFromChat]). Waits for a skip that is under way.
+     */
+    suspend fun justSkipped(): Boolean = spotifyMutex.withLock { skipped?.isWithin(CHAT_SKIP_GAP_MS) == true }
+
+    /**
      * What a skip ends now. While a request is handed over Spotify is asked: when it started since the last poll it is
      * settled as started, so it does not count as gone (and come back to the queue) once it is skipped, and the next
      * request can go. Right after a skip Spotify can still report the song from before it: then it is asked again,
