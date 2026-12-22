@@ -8,6 +8,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -70,6 +71,8 @@ data class HomeUiState(
     val rejectedBadge: Int = 0,
     /** The last block could not be saved to the blacklist; it clears with the next block that is saved. */
     val blockFailing: Boolean = false,
+    /** What was removed last, as long as that can be undone. */
+    val undo: Undo? = null,
 ) {
     /** Something can be skipped: the song shown, or a local file or a podcast, which Spotify plays without a song to show. */
     val canSkip: Boolean get() = nowPlaying != null || health == SpotifyHealth.Ok
@@ -107,10 +110,15 @@ class HomeViewModel(
 
     private class Storage(val persistError: String?, val loadError: String?, val blockFailed: Boolean)
 
+    /** What only this screen knows: the add field, and what was removed last. */
+    private class Own(val add: AddState, val undo: Undo?)
+
     private class Rejections(val entries: List<RejectedEntry>, val paidCount: Int)
 
     private val add = MutableStateFlow(AddState())
     private val blockFailed = MutableStateFlow(false)
+    private val undo = MutableStateFlow<Undo?>(null)
+    private val undoHeld = MutableStateFlow(false)
     private var lookup: Job? = null
 
     val settings: StateFlow<Settings> = settings.settings
@@ -127,9 +135,19 @@ class HomeViewModel(
         controller.health,
         combine(controller.persistError, controller.loadError, blockFailed, ::Storage),
         combine(rejected.entries, rejected.paidCount, ::Rejections),
-        add,
+        combine(add, undo, ::Own),
         ::uiState,
     ).stateIn(scope, SharingStarted.Eagerly, initialState())
+
+    init {
+        scope.launch {
+            combine(undo, undoHeld, ::Pair).collectLatest { (offered, held) ->
+                if (offered == null || held) return@collectLatest
+                delay(UNDO_MS)
+                undo.compareAndSet(offered, null)
+            }
+        }
+    }
 
     /**
      * A track link is looked up at once, search text after a [SEARCH_DEBOUNCE_MS] pause in typing. Until the
@@ -195,15 +213,40 @@ class HomeViewModel(
         )
     }
 
-    fun onRemove(id: String) = controller.remove(id)
+    /** The X on a request: it leaves the queue, and can be put back for a while ([HomeUiState.undo]). */
+    fun onRemove(id: String) = controller.remove(id) { removed ->
+        undo.value = Undo(removed.request.track.name) { intake.putBack(removed) }
+    }
+
+    /** Puts back what was removed, once: it does nothing when [undo] is not offered any more. */
+    fun onUndo(undo: Undo) {
+        if (this.undo.compareAndSet(undo, null)) undo.restore()
+    }
+
+    /** What was removed stays removed. */
+    fun onUndoClose(undo: Undo) {
+        this.undo.compareAndSet(undo, null)
+    }
+
+    /** While [held] (the pointer is on it, or the focus in it) the offer to undo stays; then its time starts again. */
+    fun onUndoHeld(held: Boolean) {
+        undoHeld.value = held
+    }
+
+    /** A request that has [played] goes first in the queue, to play again. */
+    fun onPlayAgain(played: Request) = intake.playAgain(played)
 
     fun onMove(id: String, toIndex: Int) = controller.move(id, toIndex)
 
     /** "Add anyway" on a rejected request: it is queued past the rules and leaves the Rejected list. */
     fun onAddAnyway(id: String) = intake.addAnyway(id)
 
-    /** Takes a rejected request off the list. */
-    fun onDismiss(id: String) = intake.dismiss(id)
+    /** Takes a rejected request off the list; it can be put back for a while ([HomeUiState.undo]). */
+    fun onDismiss(id: String) {
+        val dismissed = intake.dismiss(id) ?: return
+        val entry = dismissed.entry
+        undo.value = Undo(entry.request?.track?.name ?: entry.input) { intake.restore(dismissed) }
+    }
 
     /** Blocks [target] for good: the queue is swept of what it now matches. Nothing is skipped. */
     fun onBlock(target: BlockTarget) {
@@ -313,7 +356,7 @@ class HomeViewModel(
         controller.health.value,
         Storage(controller.persistError.value, controller.loadError.value, blockFailed.value),
         Rejections(rejected.entries.value, rejected.paidCount.value),
-        add.value,
+        Own(add.value, undo.value),
     )
 
     private fun playback(
@@ -329,28 +372,32 @@ class HomeViewModel(
         health: SpotifyHealth,
         storage: Storage,
         rejections: Rejections,
-        add: AddState,
+        own: Own,
     ) = HomeUiState(
         queue = playback.queue,
         queueDurationMs = playback.queueDurationMs,
         history = playback.history.take(QueueStore.MAX_HISTORY),
         nowPlaying = playback.nowPlaying,
         health = health,
-        results = add.results,
-        addMessage = add.message,
+        results = own.add.results,
+        addMessage = own.add.message,
         handedOver = playback.handedOver.request,
         handedOverRemovable = playback.handedOver.removable,
-        lookingUp = add.lookingUp,
+        lookingUp = own.add.lookingUp,
         loadFailing = storage.loadError != null,
         blockFailing = storage.blockFailed,
         upcoming = playback.upcoming,
         rejected = rejections.entries,
         rejectedBadge = rejections.paidCount,
+        undo = own.undo,
     )
 
     private companion object {
         const val SEARCH_DEBOUNCE_MS = 300L
         const val SEARCH_LIMIT = 5
+
+        /** How long a removal can be undone: Material's long snackbar. */
+        const val UNDO_MS = 10_000L
     }
 }
 

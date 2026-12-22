@@ -417,6 +417,25 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun aRemovedRequestThatSpotifyDidNotListGoesBackToTheFront() = runTest {
+        val player = fakePlayer()
+        val controller = startWithR1BehindOwnSongs(player)
+        val removed = mutableListOf<RemovedRequest>()
+        listOf("r2", "r3").forEach { controller.enqueue(request(it)) }
+        controller.remove(r1.id) { removed += it }
+        controller.remove(r1.id) { removed += it } // a double click
+        runCurrent()
+        assertEquals(listOf(RemovedRequest(r1, place = null)), removed)
+        assertEquals("r2", controller.handedOver.value?.id)
+
+        val back = r1.copy(id = "n1", originId = r1.id)
+        controller.putBack(back, removed.single().place)
+        runCurrent()
+        assertEquals("r2", controller.handedOver.value?.id, "Spotify has that one now")
+        assertEquals(listOf("n1", "r3"), controller.queue.value.items.map { it.id }, "the first of the others again")
+    }
+
+    @Test
     fun aHandedOverRequestThatCameIntoSightStays() = runTest {
         val player = fakePlayer()
         val controller = startWithR1BehindOwnSongs(player)

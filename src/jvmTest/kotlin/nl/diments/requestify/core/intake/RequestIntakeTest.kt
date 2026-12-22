@@ -10,6 +10,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +42,7 @@ import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.playback.FakeSpotifyPlayer
 import nl.diments.requestify.core.playback.PlaybackController
 import nl.diments.requestify.core.playback.RemoveReason
+import nl.diments.requestify.core.playback.RemovedRequest
 import nl.diments.requestify.core.playback.RequestEvent
 import nl.diments.requestify.core.queue.PersistedPlayback
 import nl.diments.requestify.core.queue.PlayedEntry
@@ -66,6 +69,7 @@ class RequestIntakeTest {
         SettingsStore(JsonFileStore(dir.resolve("settings.json"), Settings.serializer()) { Settings() }, inCallerSaveContext())
     }
     private val open = MutableStateFlow(true)
+    private var newIds = 0
 
     private val idA = "A".repeat(22)
     private val idB = "B".repeat(22)
@@ -119,6 +123,7 @@ class RequestIntakeTest {
             controller, catalog, settings, blacklist, rejected, pending, open,
             CoroutineScope(backgroundScope.coroutineContext + job),
             clock = { testScheduler.currentTime }, shortLinks = shortLinks, retryDelaysMs = listOf(5_000, 15_000),
+            newId = { "new-${++newIds}" },
         )
         return Parts(player, controller, blacklist, rejected, pending, intake, job)
     }
@@ -1170,6 +1175,150 @@ class RequestIntakeTest {
         pass(30_000)
         assertTrue(p.controller.queue.value.items.isEmpty())
         assertEquals(listOf("p1"), rejectedOnDisk(), "in Rejected, not in neither")
+    }
+
+    private fun Parts.queued(): List<Request> = controller.queue.value.items
+
+    /** What [Parts.controller] took out of the queue for the streamer's X. */
+    private fun Parts.remove(id: String): RemovedRequest {
+        val removed = mutableListOf<RemovedRequest>()
+        controller.remove(id) { removed += it }
+        return removed.single()
+    }
+
+    private val redeemed get() = paidRequest("red1").copy(
+        track = track(idA), source = RequestSource.CHANNEL_POINTS, payment = null, sourceRef = "cp:reward:red1",
+    )
+
+    @Test
+    fun aRemovedRequestComesBackWithoutItsRedemption() = runTest {
+        val p = parts()
+        val records = recordsOf(p)
+        val other = paidRequest("p2").copy(payment = null)
+        listOf(redeemed, other).forEach(p.controller::enqueue)
+        runCurrent()
+        val removed = p.remove("red1")
+        p.intake.putBack(removed)
+        p.intake.putBack(removed) // a double click
+        runCurrent()
+
+        val back = redeemed.copy(id = "new-1", originId = "red1", sourceRef = null)
+        assertEquals(listOf(back, other), p.queued(), "its viewer, source and place; the points went back already")
+        val record = records.single()
+        assertEquals("red1", record.incoming.id, "one row in the Log, and one payment")
+        assertEquals(IntakeOutcome.Accepted(back, 1, waitMs = 0), record.outcome)
+
+        // Removed and put back once more: still that one request.
+        p.intake.putBack(p.remove("new-1"))
+        runCurrent()
+        assertEquals(listOf("red1", null), p.queued().map { it.originId })
+        assertEquals("red1", records.last().incoming.id)
+    }
+
+    @Test
+    fun aRequestPutBackStaysTheSamePayment() = runTest {
+        val p = parts()
+        p.controller.enqueue(paidRequest("p1"))
+        runCurrent()
+        p.intake.putBack(p.remove("p1"))
+        runCurrent()
+        assertTrue(p.intake.isKnown("p1"), "its service reports it again: no second one")
+        assertIs<IntakeOutcome.Accepted>(p.intake.submit(cheer("p1").also { catalog.tracks[idA] = track(idA) }))
+        assertEquals(listOf("new-1"), p.queued().map { it.id })
+    }
+
+    @Test
+    fun aRequestPutBackWhileTheQueueCannotBeSavedReachesTheLogOnceItCan() = runTest {
+        val p = parts()
+        p.controller.enqueue(paidRequest("p1"))
+        runCurrent()
+        val records = recordsOf(p)
+        breakWrites("queue.json")
+        p.intake.putBack(p.remove("p1"))
+        runCurrent()
+        assertEquals(listOf("new-1"), p.queued().map { it.id })
+        assertEquals(emptyList(), records)
+        assertEquals(listOf("p1"), queueOnDisk().queue.items.map { it.id })
+
+        healWrites("queue.json")
+        pass(5_000)
+        assertEquals(listOf("p1"), records.map { it.incoming.id })
+        assertEquals(listOf("new-1"), queueOnDisk().queue.items.map { it.id })
+    }
+
+    @Test
+    fun aRequestPutBackIsStillUnderTheRules() = runTest {
+        val p = parts()
+        p.controller.enqueue(paidRequest("p1"))
+        runCurrent()
+        p.intake.putBack(p.remove("p1"))
+        p.intake.blockArtist("bad", "Bad", null)
+        assertTrue(p.queued().isEmpty(), "a block takes it out, as before it was removed")
+        assertEquals(listOf("new-1"), p.rejected.entries.value.map { it.id })
+
+        p.intake.addAnyway("new-1")
+        runCurrent()
+        assertEquals(listOf("p1"), p.queued().map { it.origin })
+    }
+
+    @Test
+    fun aPlayedRequestPlaysAgainFirstWhateverIsBlocked() = runTest {
+        val p = parts()
+        pass(60_000)
+        val records = recordsOf(p)
+        p.controller.enqueue(paidRequest("p2", artistId = "good"))
+        p.intake.playAgain(redeemed)
+        p.intake.playAgain(redeemed) // a double click
+        runCurrent()
+        val again = redeemed.copy(id = "new-1", originId = "red1", sourceRef = null, rulesWaived = true, createdAtEpochMs = 60_000)
+        assertEquals(listOf(again, paidRequest("p2", artistId = "good")), p.queued())
+        assertEquals(listOf("red1"), records.map { it.incoming.id })
+
+        p.intake.blockTrack(track(idA), null)
+        assertEquals(2, p.queued().size, "the streamer asked for it")
+    }
+
+    @Test
+    fun aDismissedRejectionComesBackOnce() = runTest {
+        val p = partsWithARejectedCheer()
+        val entry = p.rejected.entries.value.single()
+        val dismissed = assertNotNull(p.intake.dismiss("p1"))
+        assertNull(p.intake.dismiss("p1"))
+        assertTrue(p.rejected.entries.value.isEmpty())
+        p.intake.restore(dismissed)
+        p.intake.restore(dismissed)
+        runCurrent()
+        assertEquals(listOf(entry), p.rejected.entries.value)
+        assertEquals(listOf("p1"), rejectedOnDisk())
+    }
+
+    @Test
+    fun dismissingARequestThatWasJustAddedAnywayHasNothingToUndo() = runTest {
+        val p = partsWithARejectedCheer()
+        breakWrites("queue.json")
+        p.intake.addAnyway("p1")
+        runCurrent()
+        assertNull(p.intake.dismiss("p1"), "it is in the queue: back in the list too, it could be added twice")
+        healWrites("queue.json")
+        pass(5_000)
+        assertEquals(listOf("p1"), p.queued().map { it.id })
+        assertTrue(p.rejected.entries.value.isEmpty())
+    }
+
+    @Test
+    fun addAnywayAfterARefundNoLongerRefersToTheRedemption() = runTest {
+        val p = parts()
+        fun entry(refunded: Boolean, request: Request) = RejectedEntry(
+            request.id, request, "x", request.requester, request.source, request.payment, RejectReason.Closed, 1L, refunded,
+        )
+        p.rejected.add(entry(refunded = true, redeemed))
+        p.rejected.add(entry(refunded = false, redeemed.copy(id = "red2", sourceRef = "cp:reward:red2")))
+        val records = recordsOf(p)
+        p.intake.addAnyway("red1")
+        p.intake.addAnyway("red2")
+        runCurrent()
+        assertEquals(listOf(null, "cp:reward:red2"), p.queued().map { it.sourceRef })
+        assertEquals(listOf("cp:reward:red1", "cp:reward:red2"), records.map { it.incoming.sourceRef }, "the Log knows which it was")
     }
 
     /** [request] is being sent to Spotify, which does not answer until the gate opens. */

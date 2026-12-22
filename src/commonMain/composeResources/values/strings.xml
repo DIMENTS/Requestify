@@ -236,6 +236,10 @@
     <string name="home_row_move_up">Move up</string>
     <string name="home_row_move_down">Move down</string>
     <string name="home_row_remove">Remove</string>
+    <string name="home_row_back_in_queue">Back in the queue</string>
+    <string name="home_removed">Removed: %1$s</string>
+    <string name="home_undo">Undo</string>
+    <string name="home_undo_close">Close</string>
     <string name="block_song">Block song</string>
     <string name="block_artist">Block artist</string>
     <string name="block_viewer">Block viewer</string>

@@ -31,6 +31,7 @@ import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.queue.PersistedPlayback
 import nl.diments.requestify.core.queue.PlayedEntry
+import nl.diments.requestify.core.queue.QueuePlace
 import nl.diments.requestify.core.queue.QueueStore
 import nl.diments.requestify.core.queue.RequestQueue
 import nl.diments.requestify.core.spotify.CurrentlyPlaying
@@ -397,21 +398,39 @@ class PlaybackController(
      * Takes the request with [id] out of the queue; one playing stays, and one handed over too unless Spotify does not
      * list it ([handedOverOutOfSight]): then the next request can go, though Spotify may still play this one some day.
      * [RequestEvent.Removed] tells [why]. While it is being handed over ([handingOver]) the removal waits for Spotify's
-     * answer: when Spotify took it, it stays handed over and nothing is removed.
+     * answer: when Spotify took it, it stays handed over and nothing is removed. [onRemoved] hears of it as soon as it is
+     * out, before that is saved, with what [putBack] needs; it must return at once.
      */
-    fun remove(id: String, why: RemoveReason = RemoveReason.Streamer) {
+    fun remove(id: String, why: RemoveReason = RemoveReason.Streamer, onRemoved: (RemovedRequest) -> Unit = {}) {
         change {
+            val removal = Removal(why, onRemoved)
             val sending = handingOver
             val sent = _handedOver.value
             when {
                 sending != null && sending.request.id == id -> {
-                    if (sending.removal == null) sending.removal = why // the first removal asked for counts
+                    if (sending.removal == null) sending.removal = removal // the first removal asked for counts
                 }
                 sent != null && sent.id == id && _handedOverOutOfSight.value -> {
                     clearHandedOver()
-                    unsentEvents += RequestEvent.Removed(sent, why)
+                    removed(sent, place = null, removal)
                 }
-                else -> removeQueued(id, why)
+                else -> removeQueued(id, removal)
+            }
+        }
+    }
+
+    /**
+     * Puts [request] in the queue: in [place], or first without one. Does nothing when it waits there, or with Spotify,
+     * already, also under the id it came in under or another one it was put back under ([Request.origin]): however often it is
+     * asked, it waits once. One that plays right now can wait to play again.
+     */
+    fun putBack(request: Request, place: QueuePlace?) {
+        change {
+            val waiting = _queue.value.items + listOfNotNull(_handedOver.value)
+            if (waiting.none { it.origin == request.origin }) {
+                val queue = _queue.value
+                _queue.value = if (place == null) queue.addFirst(request) else queue.putBack(request, place, paidPriority())
+                askToLookAgain()
             }
         }
     }
@@ -464,13 +483,20 @@ class PlaybackController(
 
     /** Caller holds [stateMutex]. */
     private fun isKnown(id: String): Boolean =
-        _queue.value.items.any { it.id == id } || _handedOver.value?.id == id || playing?.id == id
+        _queue.value.items.any { it.hasId(id) } || _handedOver.value?.hasId(id) == true || playing?.hasId(id) == true
 
-    /** Takes the queued request with [id] out, with a [RequestEvent.Removed] for [why]. Caller holds [stateMutex]. */
-    private fun removeQueued(id: String, why: RemoveReason) {
+    /** Takes the queued request with [id] out for [removal]. Caller holds [stateMutex]. */
+    private fun removeQueued(id: String, removal: Removal) {
         val request = _queue.value.items.firstOrNull { it.id == id } ?: return
+        val place = _queue.value.placeOf(id)
         _queue.value = _queue.value.remove(id)
-        unsentEvents += RequestEvent.Removed(request, why)
+        removed(request, place, removal)
+    }
+
+    /** [request] is out, for [removal]. Caller holds [stateMutex]. */
+    private fun removed(request: Request, place: QueuePlace?, removal: Removal) {
+        unsentEvents += RequestEvent.Removed(request, removal.why)
+        removal.onRemoved(RemovedRequest(request, place))
     }
 
     /** What [decide][submit] sees: the state with the request playing now. Caller holds [stateMutex]. */
@@ -483,11 +509,11 @@ class PlaybackController(
      * Caller holds [stateMutex].
      */
     private fun whereIs(id: String): SubmitOutcome.Accepted {
-        if (playing?.id == id) return SubmitOutcome.Accepted(0, 0)
+        if (playing?.hasId(id) == true) return SubmitOutcome.Accepted(0, 0)
         val live = _nowPlaying.value?.takeIf { it.kind == NowPlayingKind.Live }
         val restOfTrackMs = live?.let { it.track.durationMs - it.positionAt(clock()) } ?: 0
-        if (_handedOver.value?.id == id) return SubmitOutcome.Accepted(0, restOfTrackMs)
-        val index = _queue.value.items.indexOfFirst { it.id == id }
+        if (_handedOver.value?.hasId(id) == true) return SubmitOutcome.Accepted(0, restOfTrackMs)
+        val index = _queue.value.items.indexOfFirst { it.hasId(id) }
         check(index >= 0) { "request $id is not known" }
         val handedOverMs = _handedOver.value?.track?.durationMs ?: 0
         val queuedBeforeMs = _queue.value.items.take(index).sumOf { it.track.durationMs }
@@ -1174,8 +1200,11 @@ class PlaybackController(
 
     /** [request] is being sent to Spotify's queue; [removal] is the first removal asked for meanwhile. */
     private class HandingOver(val request: Request) {
-        var removal: RemoveReason? = null
+        var removal: Removal? = null
     }
+
+    /** A removal that was asked for: [why], and who hears of it once the request is out. */
+    private class Removal(val why: RemoveReason, val onRemoved: (RemovedRequest) -> Unit)
 }
 
 /** How often [PlaybackController.awaitSaved] tries queue.json again while it cannot be saved. */

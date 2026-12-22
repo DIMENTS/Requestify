@@ -124,6 +124,27 @@ class LogbookTest {
     }
 
     @Test
+    fun aRequestThatIsPutBackKeepsItsRow() = runTest {
+        val log = logbook()
+        emit(IntakeOutcome.Accepted(request("a"), 1, 0), "a")
+        requests.tryEmit(RequestEvent.Removed(request("a"), RemoveReason.Streamer))
+        val back = request("n1").copy(originId = "a")
+        emit(IntakeOutcome.Accepted(back, 1, 0), "a")
+        assertEquals(LogStep.Queued(1), log.rows.value.single().latestStep)
+        requests.tryEmit(RequestEvent.HandedOver(back))
+        requests.tryEmit(RequestEvent.Started(back))
+        runCurrent()
+
+        val row = log.rows.value.single()
+        assertEquals("a", row.id)
+        assertEquals(
+            listOf(LogStep.Queued(1), LogStep.Removed(RemoveReason.Streamer), LogStep.Queued(1), LogStep.HandedOver, LogStep.Played),
+            row.records.mapNotNull { (it as? LogRecord.RequestStep)?.step }.filterNot { it is LogStep.Resolved },
+        )
+        assertEquals(1, row.records.count { it is LogRecord.RequestReceived }, "one request, one payment")
+    }
+
+    @Test
     fun aRequestTheLogNeverSawComingStillGetsARow() = runTest {
         val log = logbook()
         requests.tryEmit(RequestEvent.Removed(request("old"), RemoveReason.Streamer)) // queued before the Log existed

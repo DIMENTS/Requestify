@@ -1,5 +1,6 @@
 package nl.diments.requestify.core.storage
 
+import kotlinx.serialization.json.encodeToJsonElement
 import java.nio.file.Path
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
@@ -131,6 +132,23 @@ class SavedFormatCompatTest {
         assertEquals(emptyList(), request.track.artistIds)
         assertEquals(null, request.requester.twitchUserId)
         assertEquals(false, request.rulesWaived)
+        assertEquals(null, request.originId)
+        assertNothingMovedAside()
+    }
+
+    @Test
+    fun aRequestThatWasPutBackIsPinned() {
+        val file = dir.resolve("queue.json")
+        file.writeText(
+            """{"queue":{"items":[{"id":"n1","track":{"id":"t1","uri":"spotify:track:t1","name":"S","artists":["A"],""" +
+                """"durationMs":1000,"explicit":false,"albumArtUrl":null},"requester":{"displayName":"V","login":"v"},""" +
+                """"source":"CHAT","payment":null,"createdAtEpochMs":5,"originId":"r1"}]}}""",
+        )
+        val request = QueueStore(JsonFileStore(file, PersistedPlayback.serializer()) { PersistedPlayback() }).load().queue.items.single()
+        assertEquals("r1", request.originId)
+        assertEquals("r1", request.origin)
+        val json = AppJson.instance.encodeToJsonElement(Request.serializer(), request).jsonObject
+        assertEquals("r1", json.getValue("originId").jsonPrimitive.content)
         assertNothingMovedAside()
     }
 

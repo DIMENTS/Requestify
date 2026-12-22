@@ -43,6 +43,7 @@ import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.queue.LastPlayed
 import nl.diments.requestify.core.queue.PersistedPlayback
 import nl.diments.requestify.core.queue.PlayedEntry
+import nl.diments.requestify.core.queue.QueuePlace
 import nl.diments.requestify.core.queue.QueueStore
 import nl.diments.requestify.core.queue.RequestQueue
 import nl.diments.requestify.core.spotify.SpotifyResult
@@ -450,6 +451,117 @@ class PlaybackControllerSubmitTest {
         advance(3_000)
         assertEquals(1, player.callsTo("addToQueue").size, "not sent again")
         assertEquals(1, seen.size, "removed once")
+    }
+
+    /** The removed request under a new id, as the intake puts it back. */
+    private fun RemovedRequest.again(id: String) = request.copy(id = id, originId = request.origin)
+
+    @Test
+    fun aRemovedRequestGoesBackOnceWhereItWas() = runTest {
+        val controller = controller(fakePlayer())
+        val r3 = request("r3")
+        listOf(r1, r2, r3).forEach(controller::enqueue)
+        runCurrent()
+        val removed = mutableListOf<RemovedRequest>()
+        controller.remove("r2") { removed += it }
+        controller.remove("r2") { removed += it } // a double click
+        runCurrent()
+        val back = removed.single().again("n1")
+
+        controller.putBack(back, removed.single().place)
+        controller.putBack(back, removed.single().place)
+        controller.putBack(removed.single().again("n2"), removed.single().place)
+        controller.enqueue(r2) // the same payment, reported again by its service
+        runCurrent()
+        assertEquals(listOf(r1, back, r3), controller.queue.value.items)
+        assertEquals(listOf(r1, back, r3), store().load().queue.items)
+    }
+
+    @Test
+    fun aRemovedRequestIsNotPutBackBesideTheOneSpotifyHas() = runTest {
+        val player = fakePlayer()
+        player.plays(trackA, progressMs = 185_000)
+        val controller = controller(player)
+        controller.enqueue(r1)
+        runCurrent()
+        val removed = mutableListOf<RemovedRequest>()
+        controller.remove("r1") { removed += it }
+        controller.putBack(removed.single().again("n1"), removed.single().place)
+        controller.start()
+        runCurrent()
+        assertEquals("n1", controller.handedOver.value?.id)
+
+        controller.putBack(removed.single().again("n2"), removed.single().place)
+        runCurrent()
+        assertTrue(controller.queue.value.items.isEmpty())
+    }
+
+    @Test
+    fun aPlayingRequestCanBeQueuedToPlayAgain() = runTest {
+        val player = fakePlayer()
+        val controller = startWithR1HandedOver(player)
+        player.plays(r1.track, progressMs = 1_000)
+        advance(1_000)
+        controller.enqueue(r2)
+        val again = r1.copy(id = "n1", originId = "r1")
+        controller.putBack(again, place = null)
+        runCurrent()
+        assertEquals(listOf(again, r2), controller.queue.value.items)
+    }
+
+    @Test
+    fun aRemovalAskedForDuringTheHandOverCanBeUndoneOnlyWhenItHappened() = runTest {
+        val player = fakePlayer()
+        player.addToQueueResults.add(SpotifyResult.Failed("HTTP 503"))
+        val controller = controller(player)
+        val removed = mutableListOf<RemovedRequest>()
+        val gate = startHandingOverR1(player, controller, behind = listOf(r2))
+        controller.remove("r1") { removed += it }
+        runCurrent()
+        assertEquals(emptyList(), removed, "Spotify may still take it")
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(RemovedRequest(r1, QueuePlace(before = emptyList(), after = listOf("r2")))), removed)
+    }
+
+    @Test
+    fun nothingIsRemovedToUndoWhenSpotifyTookTheRequest() = runTest {
+        val player = fakePlayer()
+        val controller = controller(player)
+        val removed = mutableListOf<RemovedRequest>()
+        val gate = startHandingOverR1(player, controller)
+        controller.remove("r1") { removed += it }
+        gate.complete(Unit)
+        runCurrent()
+        controller.remove("r1") { removed += it } // Spotify has it
+        controller.remove("unknown") { removed += it }
+        runCurrent()
+        assertEquals(emptyList(), removed)
+        assertEquals(r1, controller.handedOver.value)
+    }
+
+    @Test
+    fun aRequestPutBackWhileNothingCanBeSavedIsSavedOnceItCan() = runTest {
+        val controller = controller(fakePlayer())
+        val seen = eventsOf(controller)
+        controller.enqueue(r1)
+        controller.enqueue(r2)
+        runCurrent()
+        val blocker = dir.resolve("queue.json.tmp").createDirectory()
+        val removed = mutableListOf<RemovedRequest>()
+        controller.remove("r1") { removed += it }
+        val back = removed.single().again("n1")
+        controller.putBack(back, removed.single().place)
+        runCurrent()
+        assertEquals(listOf(back, r2), controller.queue.value.items)
+        assertEquals(listOf(r1, r2), store().load().queue.items, "a restart now finds R1 as it was")
+
+        blocker.deleteExisting()
+        controller.move("r2", 0) // the next change saves everything
+        runCurrent()
+        assertEquals(listOf(r2, back), store().load().queue.items)
+        assertEquals(listOf<RequestEvent>(RequestEvent.Removed(r1, RemoveReason.Streamer)), seen.map { it.event }, "R1 itself is gone, once")
     }
 
     @Test

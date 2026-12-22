@@ -7,6 +7,8 @@ import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.model.Track
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 class RequestQueueTest {
     private fun req(id: String, paid: Boolean = false, at: Long = 0) = Request(
@@ -64,6 +66,37 @@ class RequestQueueTest {
 
     @Test fun addFirstPutsAtHead() =
         assertEquals("x", RequestQueue(listOf(req("a"))).addFirst(req("x")).head?.id)
+
+    private fun queueOf(vararg ids: String) = RequestQueue(ids.map { req(it, paid = it.startsWith("p")) })
+
+    @Test fun aRequestGoesBackWhereItWas() {
+        val q = queueOf("a", "b", "c")
+        for (id in listOf("a", "b", "c")) {
+            val place = assertNotNull(q.placeOf(id))
+            assertEquals(q, q.remove(id).putBack(req(id), place, true))
+        }
+        assertNull(q.placeOf("x"))
+    }
+
+    @Test fun aRequestGoesBackBetweenItsNeighboursThatAreLeft() {
+        val place = assertNotNull(queueOf("a", "b", "x", "c", "d").placeOf("x"))
+        fun back(vararg now: String) = queueOf(*now).putBack(req("x"), place, true).ids()
+        assertEquals(listOf("a", "x", "d"), back("a", "d"), "the ones next to it are gone")
+        assertEquals(listOf("x", "c", "d"), back("c", "d"), "everything before it played")
+        assertEquals(listOf("b", "x", "n"), back("b", "n"), "everything behind it is gone: not behind what came later")
+        assertEquals(listOf("x"), back(), "nothing is left")
+        assertEquals(listOf("x", "n"), back("n"), "nothing it knew is left")
+        assertEquals(listOf("d", "c", "b", "x", "a"), back("d", "c", "b", "a"), "moved about meanwhile: behind the one that was right before it")
+    }
+
+    @Test fun paidRequestsThatCameMeanwhileStayAheadOfAFreeOne() {
+        val place = QueuePlace(before = listOf("p1"), after = listOf("b"))
+        fun back(id: String, paidPriority: Boolean) =
+            queueOf("p1", "p2", "p3", "b").putBack(req(id, paid = id.startsWith("p")), place, paidPriority).ids()
+        assertEquals(listOf("p1", "p2", "p3", "x", "b"), back("x", true))
+        assertEquals(listOf("p1", "x", "p2", "p3", "b"), back("x", false))
+        assertEquals(listOf("p1", "px", "p2", "p3", "b"), back("px", true), "it was there first")
+    }
 
     @Test fun totalDuration() =
         assertEquals(400_000, RequestQueue(listOf(req("a"), req("b"))).totalDurationMs)

@@ -33,6 +33,9 @@ data class RejectedEntry(
     val refunded: Boolean,
 )
 
+/** An entry that [RejectedStore.take] took off the list, for [RejectedStore.putBack]: it was above the ones in [older] (ids). */
+class DismissedEntry(val entry: RejectedEntry, internal val older: Set<String>)
+
 /**
  * The Rejected list, newest first, capped at [MAX] entries: past the cap the oldest free entries go first, and paid
  * ones are never dropped (so the list can grow past [MAX] with paid entries only). Unreadable file at start: empty
@@ -80,6 +83,26 @@ class RejectedStore(file: JsonFileStore<List<RejectedEntry>>, context: SaveConte
 
     @Synchronized
     fun remove(id: String): Boolean = change { list -> list.filterNot { it.id == id } }
+
+    /** [remove], and returns the entry for [putBack]; null when it is not listed. */
+    @Synchronized
+    fun take(id: String): DismissedEntry? {
+        val list = entries.value
+        val index = list.indexOfFirst { it.id == id }
+        if (index < 0 || !remove(id)) return null
+        return DismissedEntry(list[index], older = list.drop(index + 1).mapTo(HashSet()) { it.id })
+    }
+
+    /** Lists a [dismissed] entry again where it was, unless it is there. The streamer asked for it, so it may be one over [MAX]. */
+    @Synchronized
+    fun putBack(dismissed: DismissedEntry): Boolean = change { list ->
+        if (list.any { it.id == dismissed.entry.id }) {
+            list
+        } else {
+            val index = list.indexOfFirst { it.id in dismissed.older }.takeIf { it >= 0 } ?: list.size
+            list.toMutableList().apply { add(index, dismissed.entry) }
+        }
+    }
 
     @Synchronized
     private fun change(f: (List<RejectedEntry>) -> List<RejectedEntry>): Boolean {

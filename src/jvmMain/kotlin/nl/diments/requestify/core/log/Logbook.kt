@@ -232,10 +232,11 @@ class Logbook(
             is RequestEvent.Removed -> event.request to LogStep.Removed(event.why)
         }
         val at = clock()
+        val row = request.origin // one that was put back keeps its row
         // A request queued before the Log existed (or the app updated) still gets its row.
-        received(request.id, at, request.source, request.requester, request.track.uri, request.payment, request.sourceRef)
-        resolved(request.id, at, request.track)
-        add(LogRecord.RequestStep(request.id, at, step))
+        received(row, at, request.source, request.requester, request.track.uri, request.payment, request.sourceRef)
+        resolved(row, at, request.track)
+        add(LogRecord.RequestStep(row, at, step))
     }
 
     private fun onRefund(result: OutboxResult) {

@@ -124,6 +124,29 @@ class HomeScreenTest {
         assertTrue(nowPlayingIsAboveTheQueue(), "880 dp for Home: Now Playing above the queue")
     }
 
+    @Test
+    fun undoInTheSmallestWindowCoversNoneOfNowPlaying() {
+        val width = (MinimumWindowSize.width - CollapsedRailWidth).value.toInt()
+        val height = (MinimumWindowSize.height - TitleBarHeight).value.toInt()
+        runDesktopComposeUiTest(width = width, height = height) {
+            val controller = controller(FakeSpotifyPlayer { 0L })
+            val track = Track("t1", "spotify:track:t1", "A song with a title that goes on and on, and then on some more after that", listOf("Artist"), 200_000, false, null)
+            listOf("r1", "r2").forEach { controller.enqueue(Request(it, track, Requester("V"), RequestSource.CHAT, null, 1L)) }
+            val vm = viewModelWith(controller)
+            setContent { HomeScreen(vm, albumSeed = null) }
+            waitForIdle()
+            vm.onRemove("r1")
+            waitUntil(timeoutMillis = 5_000) { vm.state.value.undo != null }
+            waitForIdle()
+            val snackbar = onNodeWithTag(UNDO_SNACKBAR_TAG).getBoundsInRoot()
+            assertTrue(snackbar.top > onNodeWithTag(NOW_PLAYING_PANE_TAG).getBoundsInRoot().bottom, "$snackbar")
+            assertTrue(snackbar.top > onNode(hasSetTextAction()).getBoundsInRoot().bottom, "the add field stays free too: $snackbar")
+            assertTrue(snackbar.bottom < height.dp, "$snackbar")
+            onNodeWithText("Undo").performClick()
+            waitUntil(timeoutMillis = 5_000) { vm.state.value.queue.size == 2 }
+        }
+    }
+
     // Home at a 1180×760 dp window: the window minus the 96 dp rail and the 40 dp title bar.
     private val wideWidth = 1084.dp
     private val wideHeight = 720.dp

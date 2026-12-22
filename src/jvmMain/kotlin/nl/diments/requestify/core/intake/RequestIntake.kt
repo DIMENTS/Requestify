@@ -1,5 +1,6 @@
 package nl.diments.requestify.core.intake
 
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -32,7 +33,9 @@ import nl.diments.requestify.core.model.isViewerRequest
 import nl.diments.requestify.core.playback.PlaybackController
 import nl.diments.requestify.core.playback.PlaybackSnapshot
 import nl.diments.requestify.core.playback.RemoveReason
+import nl.diments.requestify.core.playback.RemovedRequest
 import nl.diments.requestify.core.playback.SubmitOutcome
+import nl.diments.requestify.core.queue.QueuePlace
 import nl.diments.requestify.core.rules.RuleContext
 import nl.diments.requestify.core.rules.RuleEngine
 import nl.diments.requestify.core.settings.SettingsStore
@@ -101,6 +104,7 @@ class RequestIntake(
     /** Follows `spotify.link/…` short links to the Spotify link behind them. */
     private val shortLinks: ShortLinkResolver,
     private val retryDelaysMs: List<Long> = listOf(5_000, 15_000, 30_000, 60_000), // then every 60 s
+    private val newId: () -> String = { UUID.randomUUID().toString() },
 ) {
     private val _pendingResolved =
         MutableSharedFlow<Pair<IncomingRequest, IntakeOutcome>>(extraBufferCapacity = Int.MAX_VALUE)
@@ -111,8 +115,8 @@ class RequestIntake(
     private val _records = MutableSharedFlow<IntakeRecord>(extraBufferCapacity = Int.MAX_VALUE)
 
     /**
-     * Every outcome, for the Log: each [submit] and [rejectBeforeRules], each pending request when it settles, and
-     * each "Add anyway". It never drops or waits; it does not replay, so a listener subscribes before [start].
+     * Every outcome, for the Log: each [submit] and [rejectBeforeRules], each pending request when it settles, each
+     * "Add anyway" and each request put back in the queue. It never drops or waits; it does not replay, so a listener subscribes before [start].
      */
     val records: SharedFlow<IntakeRecord> = _records.asSharedFlow()
 
@@ -183,7 +187,7 @@ class RequestIntake(
                 when {
                     !taken.add(left.id) -> Unit
                     // Settled, but the app ended before it left the file.
-                    s.has(left.id) || rejected.entries.value.any { it.id == left.id } -> pending.remove(left.id)
+                    s.has(left.id) || isRejected(left.id) -> pending.remove(left.id)
                     else -> retryLater(left)
                 }
             }
@@ -355,15 +359,18 @@ class RequestIntake(
 
     /** The intake's own side of [isKnown]. */
     private fun isKnownHere(id: String): Boolean =
-        id in taken || savingRejection.containsKey(id) || rejected.entries.value.any { it.id == id } ||
+        id in taken || savingRejection.containsKey(id) || isRejected(id) ||
             pending.pending.value.any { it.id == id }
 
+    private fun isRejected(id: String): Boolean =
+        rejected.entries.value.any { it.id == id || it.request?.hasId(id) == true }
+
     /** The queue's side of [isKnown]. */
-    private fun PlaybackSnapshot.has(id: String): Boolean = queue.any { it.id == id } || isWithSpotify(id)
+    private fun PlaybackSnapshot.has(id: String): Boolean = queue.any { it.hasId(id) } || isWithSpotify(id)
 
     /** Handed over, playing or played: it cannot be taken back. */
     private fun PlaybackSnapshot.isWithSpotify(id: String): Boolean =
-        handedOver?.id == id || playing?.id == id || history.any { it.request.id == id }
+        handedOver?.hasId(id) == true || playing?.hasId(id) == true || history.any { it.request.hasId(id) }
 
     /**
      * True when the rejection is in the Rejected list, or is a paid one that will be (it is saved again on the retry
@@ -415,11 +422,13 @@ class RequestIntake(
     /**
      * "Add anyway": queues the rejected request past the rules, and takes it off the list once the queue is saved, so
      * it is always in one of the two files. A block still waiting to take it out of the queue leaves it alone, and so do
-     * later ones. Asked again before the entry is gone, it does nothing.
+     * later ones. Points that went back stay with the viewer: it no longer refers to its redemption. Asked again before the
+     * entry is gone, it does nothing.
      */
     fun addAnyway(entryId: String) {
         val entry = rejected.entries.value.firstOrNull { it.id == entryId } ?: return
-        val request = entry.request?.copy(rulesWaived = true) ?: return
+        val listed = entry.request ?: return
+        val request = listed.copy(rulesWaived = true, sourceRef = listed.sourceRef.takeUnless { entry.refunded })
         if (!synchronized(addedAnyway) { addedAnyway.add(entryId) }) return
         leaving.remove(entryId) // before the add: what a block took out just before this is added again
         controller.enqueue(request)
@@ -429,8 +438,8 @@ class RequestIntake(
         }
         recordAdded(
             IncomingRequest(
-                id = entry.id, input = entry.input, linkOnly = false, requester = entry.requester, source = entry.source,
-                payment = entry.payment, sourceRef = request.sourceRef, receivedAtEpochMs = entry.atEpochMs,
+                id = request.origin, input = entry.input, linkOnly = false, requester = entry.requester, source = entry.source,
+                payment = entry.payment, sourceRef = listed.sourceRef, receivedAtEpochMs = entry.atEpochMs,
             ),
             request,
         )
@@ -439,15 +448,38 @@ class RequestIntake(
     /** The streamer's own add from Home: queued at the end, past the rules, and reported like any other request. */
     fun addOwn(request: Request) {
         controller.enqueue(request)
-        recordAdded(
-            IncomingRequest(
-                id = request.id, input = request.track.uri, linkOnly = false, requester = request.requester,
-                source = request.source, payment = request.payment, sourceRef = request.sourceRef,
-                receivedAtEpochMs = request.createdAtEpochMs,
-            ),
-            request,
-        )
+        recordAdded(incomingOf(request), request)
     }
+
+    /** Undoes a removal: [removed] goes back to its place in the queue. */
+    fun putBack(removed: RemovedRequest) = putBack(removed.request, removed.place)
+
+    /**
+     * A request that has [played] goes first in the queue, to play again. The streamer asks for it, so no rule or block
+     * takes it out, as after "Add anyway".
+     */
+    fun playAgain(played: Request) = putBack(played.copy(rulesWaived = true, createdAtEpochMs = clock()), place = null)
+
+    /**
+     * Queues [request] again with its requester, source and payment, but under a new id and without its redemption: that was
+     * settled when it left the queue or played, which is final. Nothing changes when it waits already.
+     */
+    private fun putBack(request: Request, place: QueuePlace?) {
+        val back = request.copy(id = newId(), originId = request.origin, sourceRef = null)
+        controller.putBack(back, place)
+        scope.launch {
+            awaitQueueSaved() // the Log hears of the removal once that is saved: this comes after it
+            val position = controller.loadedSnapshot().queue.indexOfFirst { it.id == back.id } + 1
+            if (position > 0) recorded(incomingOf(back), IntakeOutcome.Accepted(back, position, waitMs = 0))
+        }
+    }
+
+    /** [request] as it came in, for the Log: under the id of its row. */
+    private fun incomingOf(request: Request) = IncomingRequest(
+        id = request.origin, input = request.track.uri, linkOnly = false, requester = request.requester,
+        source = request.source, payment = request.payment, sourceRef = request.sourceRef,
+        receivedAtEpochMs = request.createdAtEpochMs,
+    )
 
     /** Reports [request], just enqueued, with where it went (a later read of the same lock-guarded state). */
     private fun recordAdded(incoming: IncomingRequest, request: Request) {
@@ -457,8 +489,17 @@ class RequestIntake(
         }
     }
 
-    fun dismiss(entryId: String) {
-        rejected.remove(entryId)
+    /**
+     * Takes a rejected request off the list. Returns it for [restore]; null when there is nothing to undo: it was gone, or it
+     * is in the queue already ("Add anyway").
+     */
+    fun dismiss(entryId: String): DismissedEntry? = synchronized(addedAnyway) {
+        rejected.take(entryId)?.takeUnless { entryId in addedAnyway }
+    }
+
+    /** Undoes a [dismiss]: the entry is back in its place in the Rejected list. */
+    fun restore(dismissed: DismissedEntry) {
+        rejected.putBack(dismissed)
     }
 
     /**

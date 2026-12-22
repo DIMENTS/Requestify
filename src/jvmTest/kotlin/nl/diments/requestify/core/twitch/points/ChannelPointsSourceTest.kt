@@ -623,6 +623,31 @@ class ChannelPointsSourceTest {
     }
 
     @Test
+    fun aRemovedRedemptionThatIsPutBackIsRefundedOnce() = runTest {
+        val h = harness()
+        h.redeem("red1", link(idA))
+        awaitUntil("queued") { h.rig.queued.isNotEmpty() }
+        h.rig.controller.remove("red1") { h.rig.intake.putBack(it) } // undone at once
+        awaitUntil("refunded") { h.outboxed.isNotEmpty() }
+        val back = h.rig.queued.single()
+        assertEquals("red1", back.originId)
+        assertNull(back.sourceRef)
+
+        playHead(h, back.id)
+        h.rig.player.plays(track(idZ, "Zulu"), progressMs = 500) // and it ends
+        settle()
+        h.rig.intake.playAgain(back)
+        settle()
+        h.rig.controller.remove(h.rig.queued.single().id) // out once more
+        settle()
+        assertEquals(listOf(OutboxEntry(REWARD, "red1", CANCELED)), h.outboxed, "the viewer has the points: nothing more to settle")
+
+        h.freshSessions.emit(Unit) // the catch-up
+        settle()
+        assertEquals(listOf(OutboxEntry(REWARD, "red1", CANCELED)), h.outboxed)
+    }
+
+    @Test
     fun lifecycleRunsWhileTheSessionIsStopped() = runTest {
         saveQueue(PersistedPlayback(queue = RequestQueue(listOf(cp("redQ", "q".repeat(22), "v1")))))
         val h = harness(start = false)

@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -78,8 +79,8 @@ private enum class QueueTab { Queue, Played, Rejected }
 
 /**
  * Left side of Home: the queue (drag to reorder, X to remove) with the request Spotify already has on top and
- * what Spotify itself plays after the requests below, the played history and the field to add a track. Spotify's
- * status is in the title bar.
+ * what Spotify itself plays after the requests below, the played history and the field to add a track. A removal can be
+ * undone from a snackbar at the bottom of the list ([HomeUiState.undo]). Spotify's status is in the title bar.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -94,11 +95,16 @@ fun QueuePane(
     onDismiss: (String) -> Unit,
     onMove: (id: String, toIndex: Int) -> Unit,
     modifier: Modifier = Modifier,
+    onPlayAgain: (Request) -> Unit = {},
+    onUndo: (Undo) -> Unit = {},
+    onUndoClose: (Undo) -> Unit = {},
+    onUndoHeld: (Boolean) -> Unit = {},
     addFieldFocus: FocusRequester = remember { FocusRequester() },
     /** The narrow layout: problem banners take one line, so the queue keeps its room. */
     compact: Boolean = false,
 ) {
     var tab by rememberSaveable { mutableStateOf(QueueTab.Queue) }
+    var typing by remember { mutableStateOf(false) }
     val motion = MaterialTheme.motionScheme
     Column(modifier, verticalArrangement = Arrangement.spacedBy(Spacing.l)) {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
@@ -138,26 +144,37 @@ fun QueuePane(
             onSubmit = onAddSubmit,
             onPick = onAddTrack,
             focusRequester = addFieldFocus,
+            modifier = Modifier.onFocusChanged { typing = it.hasFocus },
         )
-        AnimatedContent(
-            targetState = tab,
-            transitionSpec = { motion.fadeThrough() using motion.sizeTransform(clip = true) },
-            modifier = Modifier.weight(1f),
-        ) { shown ->
-            when (shown) {
-                QueueTab.Queue -> QueueList(
-                    queue = state.queue,
-                    handedOver = state.handedOver,
-                    handedOverRemovable = state.handedOverRemovable,
-                    upcoming = state.upcoming,
-                    onRemove = onRemove,
-                    onBlock = onBlock,
-                    onMove = onMove,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                QueueTab.Played -> PlayedList(state.history, Modifier.fillMaxSize())
-                QueueTab.Rejected -> RejectedList(state.rejected, onAddAnyway, onDismiss, Modifier.fillMaxSize())
+        Box(Modifier.weight(1f)) {
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = { motion.fadeThrough() using motion.sizeTransform(clip = true) },
+                modifier = Modifier.fillMaxSize(),
+            ) { shown ->
+                when (shown) {
+                    QueueTab.Queue -> QueueList(
+                        queue = state.queue,
+                        handedOver = state.handedOver,
+                        handedOverRemovable = state.handedOverRemovable,
+                        upcoming = state.upcoming,
+                        onRemove = onRemove,
+                        onBlock = onBlock,
+                        onMove = onMove,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    QueueTab.Played -> PlayedList(state.history, onPlayAgain, Modifier.fillMaxSize())
+                    QueueTab.Rejected -> RejectedList(state.rejected, onAddAnyway, onDismiss, Modifier.fillMaxSize())
+                }
             }
+            UndoSnackbar(
+                undo = state.undo,
+                onUndo = onUndo,
+                onClose = onUndoClose,
+                onHeld = onUndoHeld,
+                typing = typing,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(Spacing.l),
+            )
         }
     }
 }
@@ -424,9 +441,10 @@ private fun ThenInSpotify(modifier: Modifier = Modifier) {
     }
 }
 
+/** What was played, newest first. Its menu puts a request back in the queue. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun PlayedList(history: List<PlayedEntry>, modifier: Modifier = Modifier) {
+private fun PlayedList(history: List<PlayedEntry>, onPlayAgain: (Request) -> Unit, modifier: Modifier = Modifier) {
     if (history.isEmpty()) {
         EmptyState(stringResource(Res.string.home_played_empty), modifier)
         return
@@ -446,7 +464,13 @@ private fun PlayedList(history: List<PlayedEntry>, modifier: Modifier = Modifier
                 shape = connectedShape(index, history.size, dragging = false),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
-                RequestDetails(entry.request, Modifier.padding(horizontal = Spacing.l, vertical = Spacing.s))
+                Row(
+                    Modifier.padding(start = Spacing.l, end = Spacing.xs, top = Spacing.s, bottom = Spacing.s),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RequestDetails(entry.request, Modifier.weight(1f))
+                    PlayedMenu(entry.request, onPlayAgain)
+                }
             }
         }
     }

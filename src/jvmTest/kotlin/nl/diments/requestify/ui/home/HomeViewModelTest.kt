@@ -13,6 +13,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -25,6 +26,8 @@ import kotlinx.coroutines.test.runTest
 import nl.diments.requestify.core.storage.SaveHealth
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.intake.FakeShortLinks
+import nl.diments.requestify.core.intake.RejectedEntry
+import nl.diments.requestify.core.model.RejectReason
 import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.Requester
@@ -416,6 +419,129 @@ class HomeViewModelTest {
         home.vm.onRemove("a")
         settle()
         assertEquals(listOf("c", "b"), home.vm.state.value.queue.map { it.id })
+    }
+
+    private val Home.undo get() = vm.state.value.undo
+    private fun Home.tracks() = vm.state.value.queue.map { it.track.name }
+
+    @Test
+    fun aRemovalCanBeUndoneOnce() = runTest {
+        val home = home()
+        listOf("a", "b", "c").forEach { home.controller.enqueue(request(it)) }
+        settle()
+        assertNull(home.undo)
+        home.vm.onRemove("b")
+        settle()
+        val undo = assertNotNull(home.undo)
+        assertEquals("Song t-b", undo.title)
+
+        home.vm.onUndo(undo)
+        home.vm.onUndo(undo) // a double click
+        settle()
+        assertEquals(listOf("Song t-a", "Song t-b", "Song t-c"), home.tracks())
+        assertNull(home.undo)
+    }
+
+    @Test
+    fun theOfferToUndoPassesAndAnExpiredOneDoesNothing() = runTest {
+        val home = home()
+        home.controller.enqueue(request("a"))
+        settle()
+        home.vm.onRemove("a")
+        settle()
+        val undo = assertNotNull(home.undo)
+        advanceTimeBy(8_900)
+        runCurrent()
+        assertNotNull(home.undo)
+        advanceTimeBy(200)
+        runCurrent()
+        assertNull(home.undo)
+
+        home.vm.onUndo(undo) // clicked while it fades out
+        settle()
+        assertEquals(emptyList(), home.tracks())
+    }
+
+    @Test
+    fun aSecondRemovalReplacesTheFirstWhichStaysRemoved() = runTest {
+        val home = home()
+        listOf("a", "b", "c").forEach { home.controller.enqueue(request(it)) }
+        settle()
+        home.vm.onRemove("a")
+        advanceTimeBy(9_000)
+        val first = assertNotNull(home.undo)
+        home.vm.onRemove("c")
+        advanceTimeBy(9_000)
+        runCurrent()
+        assertEquals("Song t-c", home.undo?.title, "it has its own time")
+        home.vm.onUndo(first)
+        settle()
+        assertEquals(listOf("Song t-b"), home.tracks())
+    }
+
+    @Test
+    fun theOfferStaysWhileItIsPointedAt() = runTest {
+        val home = home()
+        home.controller.enqueue(request("a"))
+        settle()
+        home.vm.onRemove("a")
+        settle()
+        home.vm.onUndoHeld(true)
+        advanceTimeBy(60_000)
+        assertNotNull(home.undo)
+        home.vm.onUndoHeld(false)
+        advanceTimeBy(9_900)
+        val undo = assertNotNull(home.undo)
+        home.vm.onUndoClose(undo) // its X
+        runCurrent()
+        assertNull(home.undo)
+        assertEquals(emptyList(), home.tracks())
+    }
+
+    @Test
+    fun aRejectedRequestTakenOffTheListCanBeUndone() = runTest {
+        val home = home()
+        fun entry(id: String, request: Request?) =
+            RejectedEntry(id, request, "asked for $id", Requester("V"), RequestSource.CHAT, null, RejectReason.Duplicate, 1L, refunded = false)
+        listOf(entry("a", request("a")), entry("b", null)).forEach { home.parts.rejected.add(it) }
+        settle()
+        home.vm.onDismiss("a")
+        settle()
+        assertEquals("Song t-a", home.undo?.title)
+        home.vm.onDismiss("b")
+        settle()
+        val undo = assertNotNull(home.undo)
+        assertEquals("asked for b", undo.title, "no song was found for it")
+        home.vm.onUndo(undo)
+        settle()
+        assertEquals(listOf("b"), home.vm.state.value.rejected.map { it.id })
+
+        home.vm.onDismiss("a") // gone already
+        settle()
+        assertNull(home.undo)
+    }
+
+    @Test
+    fun aRequestTakenOutByABlockIsNotOfferedToUndo() = runTest {
+        val home = home()
+        val request = viewerRequest("a")
+        home.controller.enqueue(request)
+        settle()
+        home.vm.onBlockFromRow(request, BlockTarget.Song(request.track))
+        settle()
+        assertEquals(emptyList(), home.tracks())
+        assertNull(home.undo, "the song is blocked, and the request is in Rejected")
+    }
+
+    @Test
+    fun aPlayedRequestGoesFirstInTheQueueAgain() = runTest {
+        val home = home()
+        home.controller.enqueue(request("a"))
+        settle()
+        home.vm.onPlayAgain(request("played"))
+        settle()
+        assertEquals(listOf("Song t-played", "Song t-a"), home.tracks())
+        assertEquals("Viewer played", home.vm.state.value.queue.first().requester.displayName)
     }
 
     @Test

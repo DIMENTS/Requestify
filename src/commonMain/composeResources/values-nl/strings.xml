@@ -236,6 +236,10 @@
     <string name="home_row_move_up">Omhoog</string>
     <string name="home_row_move_down">Omlaag</string>
     <string name="home_row_remove">Verwijderen</string>
+    <string name="home_row_back_in_queue">Terug in de wachtrij</string>
+    <string name="home_removed">Verwijderd: %1$s</string>
+    <string name="home_undo">Ongedaan maken</string>
+    <string name="home_undo_close">Sluiten</string>
     <string name="block_song">Nummer blokkeren</string>
     <string name="block_artist">Artiest blokkeren</string>
     <string name="block_viewer">Kijker blokkeren</string>

@@ -48,6 +48,7 @@ import nl.diments.requestify.resources.block_artist
 import nl.diments.requestify.resources.block_song
 import nl.diments.requestify.resources.block_viewer
 import nl.diments.requestify.resources.home_row_actions
+import nl.diments.requestify.resources.home_row_back_in_queue
 import nl.diments.requestify.resources.home_row_move_down
 import nl.diments.requestify.resources.home_row_move_up
 import nl.diments.requestify.resources.home_row_play_next
@@ -301,7 +302,6 @@ internal fun TrackDetails(
  * (refunded when free). An open menu keeps the items it opened with and, like every [ActionMenu], its place, so no other
  * item slides under the pointer when the queue moves on.
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun RowMenu(
     request: Request,
@@ -326,18 +326,33 @@ private fun RowMenu(
         }
     }
     Box {
-        IconButton(
-            onClick = {
-                shown = actions
-                expanded = true
-            },
-            shapes = IconButtonDefaults.shapes(),
-        ) {
-            Icon(
-                AppIcons.MoreVert,
-                contentDescription = stringResource(Res.string.home_row_actions, request.track.name),
-            )
+        MenuButton(request) {
+            shown = actions
+            expanded = true
         }
         ActionMenu(expanded, onDismiss = { expanded = false }, shown)
+    }
+}
+
+/** A played row's menu: Back in the queue. */
+@Composable
+internal fun PlayedMenu(request: Request, onPlayAgain: (Request) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        MenuButton(request) { expanded = true }
+        ActionMenu(
+            expanded,
+            onDismiss = { expanded = false },
+            listOf(MenuAction(stringResource(Res.string.home_row_back_in_queue), AppIcons.PlaylistAdd) { onPlayAgain(request) }),
+        )
+    }
+}
+
+/** The button that opens the menu of [request]'s row. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun MenuButton(request: Request, onClick: () -> Unit) {
+    IconButton(onClick = onClick, shapes = IconButtonDefaults.shapes()) {
+        Icon(AppIcons.MoreVert, contentDescription = stringResource(Res.string.home_row_actions, request.track.name))
     }
 }

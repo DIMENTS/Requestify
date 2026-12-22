@@ -6,6 +6,7 @@ import nl.diments.requestify.core.model.RejectReason
 import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.queue.PlayedEntry
+import nl.diments.requestify.core.queue.QueuePlace
 
 /**
  * The requests as [PlaybackController] holds them at one moment: what the rules decide on, and what `!song` and
@@ -58,6 +59,12 @@ enum class RemoveReason {
     /** A blacklist sweep moved it to the Rejected list. */
     @SerialName("blacklisted") Blacklisted,
 }
+
+/**
+ * A request that [PlaybackController.remove] took out, for [PlaybackController.putBack]. [place] is where it was; null when
+ * Spotify had it, so it goes first.
+ */
+data class RemovedRequest(val request: Request, val place: QueuePlace?)
 
 /** What happened to a request, emitted by [PlaybackController.events] once the change is saved. */
 sealed interface RequestEvent {

@@ -19,7 +19,7 @@ sealed interface LogRecord {
     val rowId: String
     val atEpochMs: Long
 
-    /** A request came in; [rowId] is its id. */
+    /** A request came in; [rowId] is the id it came in under. */
     @Serializable
     @SerialName("request_received")
     data class RequestReceived(
