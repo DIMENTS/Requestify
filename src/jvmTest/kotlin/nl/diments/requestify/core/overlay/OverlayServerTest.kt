@@ -2,12 +2,14 @@ package nl.diments.requestify.core.overlay
 
 import java.io.BufferedReader
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.time.Duration
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -33,9 +35,19 @@ class OverlayServerTest {
         }
 
     private fun OverlayServer.get(path: String, vararg headers: Pair<String, String>, method: String = "GET"): HttpResponse<String> {
-        val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$boundPort$path")).method(method, HttpRequest.BodyPublishers.noBody())
+        val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$boundPort$path"))
+            .method(method, HttpRequest.BodyPublishers.noBody()).timeout(Duration.ofSeconds(10))
         headers.forEach { (name, value) -> request.header(name, value) }
         return client.send(request.build(), HttpResponse.BodyHandlers.ofString())
+    }
+
+    /** Tries until [holds], for 10 s at most. */
+    private fun waitFor(what: String, holds: () -> Boolean) {
+        val deadline = System.nanoTime() + 10_000_000_000
+        while (!holds()) {
+            assertTrue(System.nanoTime() < deadline, "still no $what")
+            Thread.sleep(50)
+        }
     }
 
     /** A page that listens, line by line. */
@@ -162,11 +174,7 @@ class OverlayServerTest {
         assertEquals("404", Page(port, "/nothing").use { it.status }, "other requests still have room")
         first.close()
         // Noticed when the server next says something.
-        val deadline = System.nanoTime() + 10_000_000_000
-        while (Page(port).use { it.status } != "200") {
-            assertTrue(System.nanoTime() < deadline, "the page that went away kept its place")
-            Thread.sleep(50)
-        }
+        waitFor("the place of the page that went away") { Page(port).use { it.status } == "200" }
         second.close()
     }
 
@@ -181,6 +189,31 @@ class OverlayServerTest {
         }
         assertNull(server.boundPort)
         assertTrue(runCatching { Socket(InetAddress.getByName("127.0.0.1"), port).close() }.isFailure, "nobody listens any more")
+    }
+
+    /** Its thread hangs in the write. The exit stops the overlay before it saves the rest, so that may never wait for it. */
+    @Test
+    fun aPageThatStopsReadingHoldsUpNobody() {
+        val server = started()
+        val port = server.boundPort!!
+        fun threads() = Thread.getAllStackTraces().filterKeys { it.name.startsWith("overlay-") }
+        Socket().use { stuck ->
+            stuck.receiveBufferSize = 4_096
+            stuck.connect(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port))
+            stuck.getOutputStream().apply { write("GET /overlay/events HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n".toByteArray()); flush() }
+            state.value = "x".repeat(16_000_000) // far more than any socket buffer
+            var writing = 0
+            waitFor("a write that hangs") {
+                writing = if (threads().values.any { stack -> stack.any { it.methodName == "write" } }) writing + 1 else 0
+                writing == 10 // in a row: no write of a page that reads takes that long
+            }
+            assertEquals(200, server.get("/overlay").statusCode())
+            Page(port, "/overlay/events?preview=1").use { assertEquals(preview.value, it.nextState()) }
+            val before = System.nanoTime()
+            server.stop()
+            assertTrue(System.nanoTime() - before < 2_000_000_000, "stopping waited for the page")
+            waitFor("the end of every thread") { threads().isEmpty() }
+        }
     }
 
     @Test
