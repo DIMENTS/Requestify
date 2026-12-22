@@ -13,6 +13,7 @@
     <string name="home_queue_empty">De wachtrij is leeg. Nieuwe verzoeken verschijnen hier.</string>
     <string name="home_played_empty">Er is nog niets gespeeld.</string>
     <string name="home_up_next_in_spotify">Volgende in Spotify</string>
+    <string name="home_not_listed_by_spotify">Naar Spotify gestuurd, nog niet te zien</string>
     <string name="queue_then_in_spotify">Daarna in Spotify</string>
     <string name="queue_your_music">Je muziek</string>
     <string name="queue_no_requests_yet">Nog geen verzoeken — nieuwe verzoeken verschijnen hier</string>
@@ -36,7 +37,7 @@
 
     <!-- Request sources -->
     <string name="source_manual">Handmatig</string>
-    <string name="source_chat">!sr</string>
+    <string name="source_chat">Chat</string>
     <string name="source_channel_points">Kanaalpunten</string>
     <string name="source_bits">%1$d Bits</string>
     <string name="source_streamelements">SE %1$s</string>
@@ -71,9 +72,10 @@
     <string name="nav_home">Home</string>
     <string name="nav_connections">Koppelingen</string>
     <string name="nav_settings">Instellingen</string>
+    <string name="nav_settings_update_ready">Instellingen, update klaar</string>
 
     <!-- Connections: Spotify setup -->
-    <string name="connections_intro">Koppel Requestify aan Spotify en Twitch. Dat hoef je maar één keer te doen.</string>
+    <string name="connections_intro">Koppel Requestify aan Spotify en Twitch, en aan je donatieplatform als je er een gebruikt. Dat hoef je maar één keer te doen.</string>
     <string name="setup_spotify">Spotify</string>
     <string name="setup_status_connected">Gekoppeld</string>
     <string name="setup_status_not_connected">Niet gekoppeld</string>
@@ -110,7 +112,7 @@
     <string name="setup_premium_checking">Spotify Premium controleren…</string>
     <string name="setup_premium_ok">Je hebt Spotify Premium</string>
     <string name="setup_premium_missing">Requestify heeft Spotify Premium nodig</string>
-    <string name="setup_premium_unknown">Premium wordt gecontroleerd zodra het eerste nummer speelt</string>
+    <string name="setup_premium_unknown">Nog niet bekend of je Spotify Premium hebt. Dat is nodig om verzoeken af te spelen.</string>
     <string name="setup_device_ok">Verzoeken komen op het apparaat waarop Spotify speelt.</string>
     <string name="setup_device_hint">Open Spotify op deze pc of een ander apparaat. Requestify maakt er zelf verbinding mee en zet verzoeken op dat apparaat.</string>
 
@@ -135,6 +137,39 @@
     <string name="settings_start_hidden">Start verborgen in het systeemvak als je je aanmeldt bij Windows.</string>
     <string name="settings_start_only_installed">Alleen in de geïnstalleerde app.</string>
     <string name="settings_start_disabled_in_task_manager">Uitgezet in Taakbeheer → Opstart-apps. Zet hem hier aan om dat terug te draaien.</string>
+
+    <!-- Settings: the overlay for OBS, then the words on its page (viewers read those) -->
+    <string name="overlay_title">Overlay voor OBS</string>
+    <string name="overlay_enabled">Overlay gebruiken</string>
+    <string name="overlay_enabled_hint">Een doorzichtige pagina voor je stream, met het nummer dat speelt en wie het heeft aangevraagd.</string>
+    <string name="overlay_port_taken">Een ander programma gebruikt poort %1$d, dus de overlay kan niet starten. Sluit dat programma af; Requestify blijft het proberen.</string>
+    <string name="overlay_retry">Opnieuw proberen</string>
+    <string name="overlay_add">Toevoegen in OBS</string>
+    <string name="overlay_step_source">Klik in OBS bij Bronnen op + en kies Browser.</string>
+    <string name="overlay_step_link">Plak de link bij URL.</string>
+    <string name="overlay_step_size">Zet de breedte op %1$d en de hoogte op %2$d.</string>
+    <string name="overlay_add_hint">Zie je niets in OBS? Start eerst Requestify en ververs dan de bron in OBS.</string>
+    <string name="overlay_copy_link">Link kopiëren</string>
+    <string name="overlay_preview">Voorbeeld openen</string>
+    <string name="overlay_layout">Indeling</string>
+    <string name="overlay_layout_compact">Compact</string>
+    <string name="overlay_layout_large">Groot</string>
+    <string name="overlay_visibility">In beeld</string>
+    <string name="overlay_visibility_always">Altijd</string>
+    <string name="overlay_visibility_song">10 s per nummer</string>
+    <string name="overlay_visibility_always_hint">In beeld zolang er iets speelt; bij pauze verdwijnt hij.</string>
+    <string name="overlay_visibility_song_hint">Elk nieuw nummer komt 10 seconden in beeld.</string>
+    <string name="overlay_show_next">Volgende verzoeken tonen</string>
+    <string name="overlay_hide_donors">Namen van donateurs verbergen</string>
+    <string name="overlay_hide_donors_hint">Bij verzoeken via DonoLink en StreamElements staat dan ‘Anoniem’.</string>
+    <string name="overlay_next">HIERNA</string>
+    <string name="overlay_own_music">Eigen muziek van de streamer</string>
+    <string name="overlay_streamers_pick">Keuze van de streamer</string>
+    <string name="overlay_anonymous">Anoniem</string>
+    <string name="overlay_demo_title">Voorbeeldnummer</string>
+    <string name="overlay_demo_artist">Een artiest</string>
+    <string name="overlay_demo_viewer">kijker</string>
+
     <string name="save_failed">Dit kan nog niet worden gewijzigd: het bestand kan niet worden gelezen. Probeer het zo opnieuw.</string>
     <string name="settings_load_failed">Je instellingen konden niet worden gelezen, dus Requestify gebruikt de standaardinstellingen tot dat weer lukt.</string>
     <string name="save_problem">Kan %1$s niet opslaan. Je wijzigingen blijven staan; Requestify blijft het proberen.</string>
@@ -148,14 +183,22 @@
     <string name="connection_twitch_bot_blocked">Chat houdt de bot tegen</string>
     <string name="connection_reward_removed">Kanaalpunten-beloning verwijderd</string>
     <string name="requests_live_open">Live · verzoeken open</string>
+    <string name="requests_live_last_round">Live · laatste ronde</string>
     <string name="requests_live_closed">Live · verzoeken dicht</string>
     <string name="requests_offline_open">Offline · verzoeken open</string>
+    <string name="requests_offline_last_round">Offline · laatste ronde</string>
     <string name="requests_offline_closed">Offline · verzoeken dicht</string>
     <string name="requests_open">Verzoeken open</string>
+    <string name="requests_last_round">Laatste ronde</string>
     <string name="requests_closed">Verzoeken dicht</string>
+    <string name="requests_menu">Verzoeken: open, laatste ronde of dicht</string>
+    <string name="requests_menu_open_hint">Er kunnen verzoeken bij</string>
+    <string name="requests_menu_last_round_hint">De wachtrij speelt door</string>
+    <string name="requests_menu_closed_hint">De wachtrij wacht</string>
     <string name="requests_tip_follows_open">Verzoeken staan open omdat je live bent. Klik om ze voorlopig te sluiten.</string>
     <string name="requests_tip_follows_closed">Verzoeken zijn dicht omdat je stream offline is. Klik om ze voorlopig te openen.</string>
-    <string name="requests_tip_manual">Je hebt dit met de hand gezet. Verzoeken volgen je stream weer zodra die de volgende keer live of offline gaat.</string>
+    <string name="requests_tip_manual">Dit is met de hand gezet, door jou of een moderator. Verzoeken volgen je stream weer zodra die de volgende keer live of offline gaat.</string>
+    <string name="requests_tip_last_round">Laatste ronde: geen nieuwe gratis verzoeken, maar de wachtrij speelt door. Klik om verzoeken weer te openen.</string>
     <string name="requests_tip_plain_open">Verzoeken staan open. Klik om ze te sluiten.</string>
     <string name="requests_tip_plain_closed">Verzoeken zijn dicht. Klik om ze te openen.</string>
     <string name="requests_tip_clears_at">Gratis verzoeken worden gewist om %1$s</string>
@@ -166,11 +209,12 @@
     <string name="home_rejected_paid_badge">%1$d betaald</string>
     <string name="home_rejected_empty">Er is niets geweigerd.</string>
     <string name="rejected_add_anyway">Toch toevoegen</string>
+    <string name="rejected_looking_up">Nummer wordt opgezocht</string>
     <string name="rejected_dismiss">Weg</string>
     <string name="rejected_refunded">%1$s · punten terug</string>
     <string name="reject_not_a_track">Alleen nummers kunnen worden aangevraagd</string>
     <string name="reject_no_match">Geen nummer gevonden</string>
-    <string name="reject_unplayable">Kan in jouw land niet worden afgespeeld</string>
+    <string name="reject_unplayable">Spotify kan dit bij jou niet afspelen</string>
     <string name="reject_spotify_unavailable">Spotify was niet bereikbaar</string>
     <string name="reject_blacklisted">Op de blacklist</string>
     <string name="reject_explicit">Expliciete nummers zijn geblokkeerd</string>
@@ -178,15 +222,26 @@
     <string name="reject_too_long">Langer dan %1$s</string>
     <string name="reject_closed">Verzoeken waren dicht</string>
     <string name="reject_queue_full">De wachtrij is vol (%1$d)</string>
-    <string name="reject_viewer_limit">Al %1$d verzoeken in de wachtrij</string>
-    <string name="reject_cooldown">Cooldown, nog %1$s</string>
+    <plurals name="reject_viewer_limit">
+        <item quantity="one">Al %1$d verzoek in de wachtrij</item>
+        <item quantity="other">Al %1$d verzoeken in de wachtrij</item>
+    </plurals>
+    <string name="reject_cooldown">Wachttijd, nog %1$s</string>
+    <string name="reject_held_back">Te veel mislukte verzoeken, even wachten</string>
     <string name="reject_duplicate">Staat al in de wachtrij of is net gespeeld</string>
     <string name="reject_below_minimum">Onder minimum (%1$d Bits)</string>
     <string name="reject_short_link">Gebruik de open.spotify.com-link</string>
     <string name="reject_below_minimum_amount">Onder het minimum (%1$s)</string>
     <string name="reject_other_currency">Andere valuta (%1$s)</string>
     <string name="home_row_actions">Acties voor %1$s</string>
+    <string name="home_row_play_next">Als volgende</string>
+    <string name="home_row_move_up">Omhoog</string>
+    <string name="home_row_move_down">Omlaag</string>
     <string name="home_row_remove">Verwijderen</string>
+    <string name="home_row_back_in_queue">Terug in de wachtrij</string>
+    <string name="home_removed">Verwijderd: %1$s</string>
+    <string name="home_undo">Ongedaan maken</string>
+    <string name="home_undo_close">Sluiten</string>
     <string name="block_song">Nummer blokkeren</string>
     <string name="block_artist">Artiest blokkeren</string>
     <string name="block_viewer">Kijker blokkeren</string>
@@ -197,7 +252,7 @@
 
     <!-- Rules -->
     <string name="nav_rules">Regels</string>
-    <string name="rules_subtitle">Gelden voor elk verzoek uit chat, Kanaalpunten en Bits.</string>
+    <string name="rules_subtitle">Gelden voor verzoeken uit chat, Kanaalpunten, Bits en donaties.</string>
     <string name="rules_note">Betaalde verzoeken slaan de limieten over. Blacklist, lengte en expliciet gelden altijd.</string>
     <string name="rules_group_queue">Wachtrij</string>
     <string name="rules_group_songs">Nummers</string>
@@ -232,6 +287,7 @@
     <string name="twitch_code_expired">De code is verlopen. Probeer het opnieuw.</string>
     <string name="twitch_login_failed">Inloggen is niet gelukt. Probeer het opnieuw.</string>
     <string name="twitch_login_is_bot">Dat is je bot-account. Log in met je eigen account (log de bot in die browser eerst uit).</string>
+    <string name="twitch_login_other_account">Dat was een login voor %1$s, niet voor %2$s. Wissel in die browser naar %2$s en probeer het opnieuw. Wil je een ander account gebruiken, log hier dan eerst uit.</string>
     <string name="twitch_unreachable">Twitch is niet bereikbaar. Controleer je verbinding en probeer het opnieuw.</string>
     <string name="twitch_tag_affiliate">Affiliate</string>
     <string name="twitch_tag_partner">Partner</string>
@@ -239,6 +295,12 @@
     <string name="twitch_section_bits">Bits</string>
     <string name="twitch_chat_title">!%1$s in de chat</string>
     <string name="twitch_chat_hint">Link of zoektekst</string>
+    <string name="twitch_ping_title">Kijkers een seintje geven als hun nummer begint</string>
+    <string name="twitch_ping_hint">In de chat, als ze er vijf minuten of langer op wachtten</string>
+    <string name="twitch_vote_title">Nummers wegstemmen met !%1$s</string>
+    <string name="twitch_vote_hint">Alleen gratis verzoeken. Is een nummer begonnen, dan kan Twitch Kanaalpunten niet meer teruggeven.</string>
+    <string name="twitch_vote_name_taken">!%1$s is al een ander commando. Geef het wegstemmen een eigen naam bij Commando’s.</string>
+    <string name="twitch_vote_needed">Stemmen nodig</string>
     <string name="twitch_bot_title">Bot-account (optioneel)</string>
     <string name="twitch_bot_intro">Laat een apart Twitch-account, je bot, de antwoorden in de chat sturen.</string>
     <string name="twitch_bot_intro_compact">Optioneel: laat je bot de antwoorden sturen.</string>
@@ -256,6 +318,7 @@
     <string name="twitch_bot_login_expired">De bot moet opnieuw inloggen</string>
     <string name="twitch_bot_login_again">Opnieuw inloggen</string>
     <string name="twitch_permission_label">Wie mag aanvragen</string>
+    <string name="twitch_permission_label_value">%1$s: %2$s</string>
     <string name="twitch_permission_everyone">Iedereen</string>
     <string name="twitch_permission_followers">Volgers</string>
     <string name="twitch_permission_subscribers">Abonnees</string>
@@ -265,6 +328,8 @@
     <string name="twitch_bits_hint">Minimum aantal bits</string>
     <string name="twitch_bits_not_affiliate">Bits zijn alleen beschikbaar voor Twitch Affiliates en Partners.</string>
     <string name="twitch_commands_title">Commando’s</string>
+    <string name="twitch_commands_expanded">%1$s, uitgeklapt: %2$s</string>
+    <string name="twitch_commands_collapsed">%1$s, ingeklapt: %2$s</string>
     <string name="twitch_command_request">Aanvragen</string>
     <string name="twitch_command_song">Huidig nummer</string>
     <string name="twitch_command_queue">Wachtrij</string>
@@ -272,17 +337,20 @@
     <string name="twitch_command_skip">Overslaan</string>
     <string name="twitch_command_remove">Verwijderen</string>
     <string name="twitch_command_blacklist">Blacklist</string>
+    <string name="twitch_command_requests">Verzoeken open of dicht</string>
+    <string name="twitch_command_vote_skip">Wegstemmen</string>
     <string name="twitch_command_blank">Vul een naam in</string>
     <string name="twitch_command_duplicate">Een ander commando gebruikt deze naam al</string>
+    <string name="twitch_command_gives_way">Een ander commando heeft deze naam al. Kies hier een andere.</string>
     <string name="twitch_command_whitespace">Eén woord, zonder spaties</string>
     <string name="twitch_section_points">Kanaalpunten</string>
     <string name="twitch_points_title">Kanaalpunten-beloning</string>
     <string name="twitch_points_default_title">Nummerverzoek</string>
     <string name="twitch_points_default_prompt">Spotify-link of nummernaam</string>
-    <string name="twitch_points_hint_off">Kijkers geven kanaalpunten uit aan een nummerverzoek</string>
+    <string name="twitch_points_hint_off">Kijkers geven Kanaalpunten uit aan een nummerverzoek</string>
     <string name="twitch_points_hint_choose">Maak de beloning die kijkers inwisselen, of kies een bestaande</string>
-    <string name="twitch_points_hint_active">Open zolang verzoekjes open zijn</string>
-    <string name="twitch_points_paused">Gepauzeerd: verzoeken zijn dicht</string>
+    <string name="twitch_points_hint_active">Open zolang verzoeken open zijn</string>
+    <string name="twitch_points_paused">Gepauzeerd: er kunnen nu geen verzoeken bij</string>
     <string name="twitch_points_disabled">Uit: de beloning is verborgen op Twitch</string>
     <string name="twitch_points_unmanaged">Gekoppeld zonder beheer: Requestify kan geen punten terugbetalen</string>
     <string name="twitch_points_removed">De beloning is verwijderd op Twitch</string>
@@ -297,7 +365,7 @@
     <string name="twitch_points_duplicate">Een andere beloning in je kanaal heet al zo.</string>
     <string name="twitch_points_failed">Dat lukte niet. Controleer de naam en tekst, of probeer het zo nog eens.</string>
     <string name="twitch_points_out_of_sync">Twitch heeft nog de oude instelling. Requestify blijft het proberen.</string>
-    <string name="twitch_points_forbidden">Twitch staat kanaalpunten-beloningen alleen toe voor Affiliates en Partners.</string>
+    <string name="twitch_points_forbidden">Twitch staat Kanaalpunten-beloningen alleen toe voor Affiliates en Partners.</string>
     <string name="twitch_points_sheet_title">Beloning kiezen</string>
     <string name="twitch_points_sheet_create">Nieuwe beloning maken</string>
     <string name="twitch_points_sheet_create_button">Maken</string>
@@ -321,8 +389,8 @@
     <string name="twitch_points_link_confirm">Toch koppelen</string>
     <string name="twitch_points_link_title">Koppelen zonder beheer?</string>
     <string name="twitch_points_link_body">Twitch laat alleen de app die een beloning maakte die beheren. Direct gekoppeld werkt deze beloning met deze beperkingen:</string>
-    <string name="twitch_points_limit_refunds">Geen terugbetalingen en geen afhandelen: punten van afgewezen, verwijderde of gewiste verzoekjes gaan niet terug. Dat kun je met de hand doen in het Twitch-dashboard.</string>
-    <string name="twitch_points_limit_paused">Niet gepauzeerd als verzoekjes sluiten: inwisselingen terwijl verzoekjes gesloten zijn worden afgewezen, en hun punten gaan niet terug.</string>
+    <string name="twitch_points_limit_refunds">Geen terugbetalingen en geen afhandelen: punten van geweigerde, verwijderde of gewiste verzoeken gaan niet terug. Dat kun je met de hand doen in het Twitch-dashboard.</string>
+    <string name="twitch_points_limit_paused">Niet gepauzeerd als verzoeken dichtgaan: inwisselingen terwijl verzoeken dicht zijn worden geweigerd, en hun punten gaan niet terug.</string>
     <string name="twitch_points_limit_catchup">Geen inhaalslag na een herstart: inwisselingen terwijl Requestify uit stond of geen verbinding had, worden gemist.</string>
     <string name="twitch_points_limit_readonly">Naam, prijs en tekst zijn hier alleen-lezen. Wijzig ze in het Twitch-dashboard.</string>
     <string name="nav_blacklist">Blacklist</string>
@@ -350,6 +418,7 @@
     <!-- Chat replies (never start with an exclamation mark: the app's own messages are not read back as commands) -->
     <string name="chat_added">Toegevoegd: %1$s – %2$s op #%3$d (≈ %4$d min)</string>
     <string name="chat_added_soon">Toegevoegd: %1$s – %2$s op #%3$d (zo meteen)</string>
+    <string name="chat_added_no_time">Toegevoegd: %1$s – %2$s op #%3$d</string>
     <string name="chat_already_next">Komt al: %1$s – %2$s</string>
     <string name="chat_refunded">Je punten zijn teruggegeven.</string>
     <string name="chat_rejected_not_a_track">Alleen nummers kunnen worden aangevraagd, geen %1$s.</string>
@@ -363,8 +432,15 @@
     <string name="chat_rejected_too_short">Dat nummer is te kort (minimaal %1$s).</string>
     <string name="chat_rejected_too_long">Dat nummer is te lang (maximaal %1$s).</string>
     <string name="chat_rejected_closed">Verzoekjes zijn nu gesloten.</string>
-    <string name="chat_rejected_queue_full">De wachtrij is vol (%1$d verzoekjes).</string>
-    <string name="chat_rejected_viewer_limit">Je hebt al %1$d verzoekjes in de wachtrij.</string>
+    <plurals name="chat_rejected_queue_full">
+        <item quantity="one">De wachtrij is vol (%1$d verzoekje).</item>
+        <item quantity="other">De wachtrij is vol (%1$d verzoekjes).</item>
+    </plurals>
+    <plurals name="chat_rejected_viewer_limit">
+        <item quantity="one">Je hebt al %1$d verzoekje in de wachtrij.</item>
+        <item quantity="other">Je hebt al %1$d verzoekjes in de wachtrij.</item>
+    </plurals>
+    <string name="chat_rejected_last_round">Het is de laatste ronde: er kunnen geen verzoekjes meer bij.</string>
     <string name="chat_rejected_cooldown">Wacht %1$s voor je volgende verzoekje.</string>
     <string name="chat_rejected_duplicate">Dat nummer staat al in de wachtrij of is net gespeeld.</string>
     <string name="chat_rejected_below_minimum">Verzoekjes kosten minimaal %1$d Bits.</string>
@@ -382,18 +458,40 @@
     <string name="chat_song_own_music">Nu aan: %1$s – %2$s (de eigen muziek van de streamer)</string>
     <string name="chat_song_plain">Nu aan: %1$s – %2$s</string>
     <string name="chat_song_nothing">Er speelt niets.</string>
+    <string name="chat_song_unknown">Ik kan nu niet zien welk nummer er speelt.</string>
+    <string name="chat_song_started">je nummer speelt nu: %1$s – %2$s</string>
     <string name="chat_queue_next">Straks: %1$s – %2$s</string>
+    <string name="chat_queue_sent">Naar Spotify gestuurd: %1$s – %2$s</string>
     <string name="chat_queue_item">%1$d. %2$s – %3$s</string>
     <string name="chat_queue_you">Jij staat op %1$s</string>
+    <string name="chat_queue_wait">%1$s (≈ %2$d min)</string>
+    <string name="chat_queue_you_next">Jouw nummer is het volgende</string>
+    <string name="chat_queue_you_sent">Jouw nummer kan nog even duren</string>
     <string name="chat_queue_empty">De wachtrij is leeg.</string>
     <string name="chat_wrongsong_removed">Verwijderd: %1$s – %2$s</string>
     <string name="chat_wrongsong_none">Je hebt geen nummer in de wachtrij.</string>
+    <string name="chat_wrongsong_stays">De streamer heeft je nummer teruggezet in de wachtrij, dus dat blijft staan.</string>
     <string name="chat_skipped">Overgeslagen: %1$s – %2$s</string>
+    <string name="chat_skipped_no_name">Overgeslagen.</string>
+    <string name="chat_skip_failed">Kon dat nummer nu niet overslaan.</string>
+    <string name="chat_vote_first">1 van de %1$d stemmen om %2$s – %3$s over te slaan. Stem mee met %4$s.</string>
+    <string name="chat_voted_away">Weggestemd: %1$s – %2$s</string>
     <string name="chat_blacklisted">Geblokkeerd en overgeslagen: %1$s – %2$s</string>
     <string name="chat_blocked_not_skipped">Geblokkeerd: %1$s – %2$s</string>
     <string name="chat_blacklist_failed">Kon dat nummer nu niet blokkeren.</string>
+    <string name="chat_blacklist_too_late">Er is net een nummer overgeslagen, dus er is niets geblokkeerd.</string>
+    <string name="chat_blocked_and_removed">Geblokkeerd en verwijderd: %1$s – %2$s</string>
+    <string name="chat_blacklist_usage">Gebruik: %1$s voor het nummer dat nu speelt, %1$s &lt;positie&gt; of %1$s @kijker</string>
+    <string name="chat_viewer_blacklisted">Geblokkeerd: %1$s kan geen nummers meer aanvragen.</string>
+    <string name="chat_viewer_not_found">Er is geen kijker met de naam %1$s.</string>
+    <string name="chat_viewer_blacklist_failed">Kon die kijker nu niet blokkeren. Probeer het zo nog eens.</string>
+    <string name="chat_blacklist_broadcaster">De streamer kan niet worden geblokkeerd.</string>
     <string name="chat_remove_none">Geen positie %1$s.</string>
     <string name="chat_remove_usage">Gebruik: %1$s &lt;positie&gt;</string>
+    <string name="chat_requests_open">Verzoekjes zijn open.</string>
+    <string name="chat_requests_last_round">Laatste ronde: er kunnen geen verzoekjes meer bij, de wachtrij speelt nog door.</string>
+    <string name="chat_requests_closed">Verzoekjes zijn gesloten.</string>
+    <string name="chat_requests_usage">Gebruik: %1$s open, laatste of dicht</string>
     <string name="bits_anonymous">Anoniem</string>
     <!-- Logboek (plan 3) -->
     <string name="nav_log">Logboek</string>
@@ -431,8 +529,10 @@
     <string name="log_step_removed_mod">Door een moderator verwijderd</string>
     <string name="log_step_removed_stream_ended">Gewist na de stream</string>
     <string name="log_step_removed_blacklisted">Verwijderd: op de blacklist</string>
+    <string name="log_step_removed_not_played">Verwijderd: Spotify nam het aan maar speelde het niet</string>
     <string name="log_step_refund_pending">Terugbetaling loopt</string>
     <string name="log_step_refunded">Punten terugbetaald</string>
+    <string name="log_step_settled_elsewhere">Al afgehandeld op Twitch</string>
     <string name="log_step_refund_gave_up">Terugbetaling mislukt</string>
     <string name="log_step_fulfilled">Inwisseling afgerond</string>
     <string name="log_conn_lost">Verbinding verbroken</string>
@@ -442,6 +542,8 @@
     <string name="log_conn_limit_over_after">Spotify-limiet bereikt · na %1$s voorbij</string>
     <string name="log_conn_restored">Hersteld</string>
     <string name="log_conn_restored_after">Verbinding verbroken · na %1$s hersteld</string>
+    <string name="log_conn_messages_over_after">Berichten tegengehouden · na %1$s voorbij</string>
+    <string name="log_conn_solved_after">%1$s · na %2$s opgelost</string>
     <string name="log_conn_login_expired">Login verlopen</string>
     <string name="log_conn_key_refused">Sleutel geweigerd</string>
     <string name="log_conn_key_expiring">Sleutel verloopt binnenkort</string>
@@ -468,7 +570,7 @@
     <string name="notice_donolink_refused_title">DonoLink-sleutel geweigerd</string>
     <string name="notice_donolink_key_text">Maak een nieuwe sleutel in DonoLink en plak hem bij Koppelingen in Requestify.</string>
     <string name="notice_streamelements_refused_title">StreamElements-token geweigerd</string>
-    <string name="notice_streamelements_refused_text">Plak een nieuw token bij Koppelingen in Requestify.</string>
+    <string name="notice_streamelements_refused_text">Plak een nieuwe token bij Koppelingen in Requestify.</string>
     <string name="notice_key_expiring_days_title">DonoLink-sleutel verloopt over %1$d dagen</string>
     <string name="notice_key_expiring_one_day_title">DonoLink-sleutel verloopt over 1 dag</string>
     <string name="notice_key_expiring_hours_title">DonoLink-sleutel verloopt binnen 24 uur</string>
@@ -482,16 +584,22 @@
     <string name="notice_close_hint_text">Je vindt het in het systeemvak. Afsluiten doe je via het menu daar.</string>
     <string name="tray_tooltip">Requestify — %1$s</string>
     <string name="tray_cannot_save">Kan %1$s niet opslaan</string>
+    <string name="tray_open_requests">Verzoeken openen</string>
+    <string name="tray_close_requests">Verzoeken sluiten</string>
     <string name="tray_open">Openen</string>
     <string name="tray_quit">Afsluiten</string>
     <string name="crash_fatal">Requestify is gestopt door een fout. Start het opnieuw.</string>
-    <string name="log_stream_live">Live · verzoeken open</string>
+    <string name="log_stream_live">Je bent live</string>
     <string name="log_stream_offline">Offline · verzoeken dicht</string>
     <string name="log_stream_opened">Verzoeken met de hand geopend</string>
+    <string name="log_stream_opened_by">Verzoeken geopend door %1$s</string>
+    <string name="log_stream_last_round">Laatste ronde met de hand gestart</string>
+    <string name="log_stream_last_round_by">Laatste ronde gestart door %1$s</string>
     <string name="log_stream_closed">Verzoeken met de hand gesloten</string>
-    <string name="log_stream_ended">Stream voorbij · %1$d gratis verzoeken gewist, %2$d terugbetaald</string>
+    <string name="log_stream_closed_by">Verzoeken gesloten door %1$s</string>
+    <string name="log_stream_ended">Stream voorbij · gratis verzoeken gewist: %1$d, terugbetaald: %2$d</string>
     <string name="log_gap">Mogelijk gemiste %1$s tussen %2$s en %3$s</string>
-    <string name="log_gap_before">Mogelijk gemiste %1$s vóór %2$s (Requestify stond uit)</string>
+    <string name="log_gap_before">Mogelijk gemiste %1$s vóór %2$s (Requestify luisterde nog niet)</string>
     <string name="log_gap_bits">Bits</string>
     <string name="log_gap_tips">tips</string>
     <string name="log_details_timeline">Wat er gebeurde</string>
@@ -524,9 +632,12 @@
     <string name="donations_linked">Gekoppeld aan %1$s</string>
     <string name="donations_key_valid_until">Sleutel geldig tot %1$s</string>
     <string name="donations_key_expires_in">Sleutel verloopt over %1$d dagen: maak op tijd een nieuwe.</string>
+    <string name="donations_key_expires_in_one_day">Sleutel verloopt over 1 dag: maak op tijd een nieuwe.</string>
+    <string name="donations_key_expires_in_hours">Sleutel verloopt binnen 24 uur: maak nu een nieuwe.</string>
     <string name="donations_key_refused_donolink">DonoLink weigerde deze sleutel. Maak een nieuwe en plak die hier.</string>
     <string name="donations_key_refused_streamelements">StreamElements weigerde deze token. Kopieer hem opnieuw en plak hem hier.</string>
-    <string name="donations_test_failed">Kon %1$s niet bereiken: %2$s</string>
+    <string name="donations_test_failed">Kon %1$s niet bereiken. Je sleutel is opgeslagen; Requestify blijft het proberen.</string>
+    <string name="donations_test_rate_limited">%1$s heeft het nu druk. Je sleutel is opgeslagen; Requestify blijft het proberen.</string>
     <string name="donations_minimum">Minimum per verzoek</string>
     <string name="donations_minimum_hint_donolink">In euro</string>
     <string name="donations_minimum_hint_streamelements">In de valuta van je kanaal; een tip in een andere valuta wacht bij Geweigerd</string>
@@ -540,13 +651,14 @@
     <string name="about_up_to_date">Je hebt de nieuwste versie</string>
     <string name="about_check_failed">Kon niet zoeken naar updates</string>
     <string name="about_check_failed_note">Zoeken naar updates lukte nu niet.</string>
-    <string name="about_waiting_offline">Versie %1$s gevonden; hij wordt gedownload zodra je offline bent.</string>
+    <string name="about_waiting_offline">Versie %1$s gevonden; hij wordt gedownload zodra je stream echt voorbij is (tien minuten offline).</string>
     <string name="about_ready">Versie %1$s staat klaar</string>
     <string name="about_ready_hint">Hij wordt geïnstalleerd bij de volgende start, of nu meteen. Spotify speelt intussen gewoon door.</string>
     <string name="about_restart_pending">Herstart Windows om de update af te maken.</string>
     <string name="about_update_now">Nu bijwerken</string>
     <string name="about_update_when_offline">Bijwerken kan als je offline bent en de verzoeken dicht zijn</string>
     <string name="about_whats_new">Wat is er nieuw</string>
+    <string name="about_install_not_started">De update kon niet starten. Probeer het nog eens, of download hem zelf via Wat is er nieuw.</string>
     <string name="about_install_failed">Bijwerken mislukt</string>
     <string name="about_download_yourself">Download hem zelf</string>
     <string name="about_licence">Licentie</string>
@@ -573,5 +685,6 @@
     <string name="wizard_done_connected_plain">Verbonden</string>
     <string name="wizard_done_later">Kan later, in Koppelingen</string>
     <string name="wizard_done_tray">Requestify start voortaan met Windows en wacht in het systeemvak tot je live gaat.</string>
+    <string name="wizard_done_tray_no_autostart">Requestify wacht in het systeemvak tot je live gaat. Het start nu niet mee met Windows; dat zet je aan bij Instellingen.</string>
     <string name="wizard_open">Requestify openen</string>
 </resources>

@@ -4,6 +4,7 @@ import nl.diments.requestify.core.settings.setForTest
 import java.nio.file.Path
 import java.util.Locale
 import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
@@ -35,12 +36,16 @@ import nl.diments.requestify.core.intake.RejectedEntry
 import nl.diments.requestify.core.intake.RejectedStore
 import nl.diments.requestify.core.intake.RequestIntake
 import nl.diments.requestify.core.model.RejectReason
+import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.RequestSource
+import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.playback.FakeSpotifyPlayer
 import nl.diments.requestify.core.playback.PlaybackController
 import nl.diments.requestify.core.queue.PersistedPlayback
+import nl.diments.requestify.core.queue.PlayedEntry
 import nl.diments.requestify.core.queue.QueueStore
+import nl.diments.requestify.core.settings.ChannelPointsSettings
 import nl.diments.requestify.core.settings.ChatPermission
 import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.SettingsStore
@@ -94,8 +99,16 @@ class TwitchChatTest {
             viewer: String = "u1",
             badges: Set<String> = emptySet(),
             source: String? = null,
+            cheermote: String? = null,
+            reward: String? = null,
         ) {
-            events.tryEmit(EventSubEvent.ChatMessage(id, viewer, "login_$viewer", "Name $viewer", text, badges, source))
+            val withoutCheermotes = cheermote?.let { text.replace(it, "") } ?: text
+            events.tryEmit(
+                EventSubEvent.ChatMessage(
+                    id, viewer, "login_$viewer", "Name $viewer", text, badges, source,
+                    isCheer = cheermote != null, textWithoutCheermotes = withoutCheermotes, rewardId = reward,
+                ),
+            )
         }
 
         val queued get() = controller.queue.value.items
@@ -204,6 +217,19 @@ class TwitchChatTest {
         assertTrue("closed" in h.twitch.sends.single().message.lowercase(), h.twitch.sends.single().message)
         assertTrue(h.queued.isEmpty())
         assertEquals(1, h.rejectedEntries.size)
+    }
+
+    @Test
+    fun aViewerWhoFloodsChatWithSongsThatDoNotExistIsAnsweredOnceMore() = runTest {
+        val h = harness()
+        repeat(8) { h.message("m$it", "!sr asdf $it", viewer = "u1") }
+        h.message("probe", "!song", viewer = "u2")
+
+        awaitUntil("probe reply") { h.twitch.sends.any { it.replyTo == "probe" } }
+        settle()
+        assertEquals(listOf("m0", "m1", "m2", "m3", "m4", "probe"), h.twitch.sends.map { it.replyTo })
+        assertEquals("Wait 1:00 before your next request.", h.twitch.sends[4].message)
+        assertEquals(4, h.catalog.calls.size)
     }
 
     @Test
@@ -395,6 +421,83 @@ class TwitchChatTest {
         assertEquals(listOf("Bravo"), h.queued.map { it.track.name })
     }
 
+    /** Twitch sends such a cheer as a cheer too: Bits make a paid request of it, or refuse it below the minimum. */
+    @Test
+    fun aCheerWithALinkIsLeftToBits() = runTest {
+        val h = harness()
+        h.message("m1", "!sr ${link(idA)} Cheer100", cheermote = "Cheer100")
+        h.message("probe", "!song", viewer = "u2")
+
+        awaitUntil("probe reply") { h.twitch.sends.isNotEmpty() }
+        settle()
+        assertEquals(listOf("probe"), h.twitch.sends.map { it.replyTo })
+        assertTrue(h.queued.isEmpty())
+
+        h.settings.setForTest { it.copy(twitch = it.twitch.copy(bitsEnabled = false)) }
+        h.message("m2", "!sr ${link(idA)} Cheer100", cheermote = "Cheer100")
+        awaitUntil("a request like any other without Bits") { h.queued.isNotEmpty() }
+        assertEquals(RequestSource.CHAT, h.queued.single().source)
+    }
+
+    /** Bits are link-only, so chat takes it: with the name alone. */
+    @Test
+    fun aCheerWithASongNameSearchesWithoutTheCheermote() = runTest {
+        val h = harness()
+        h.message("m1", "!sr mr brightside Cheer100", cheermote = "Cheer100")
+
+        awaitUntil("reply") { h.twitch.sends.isNotEmpty() }
+        assertEquals(listOf("search:mr brightside:5"), h.catalog.calls)
+    }
+
+    @Test
+    fun aModeratorCommandInACheerStillCounts() = runTest {
+        val h = harness()
+        h.message("m1", "!sr ${link(idA)}")
+        awaitUntil("queued") { h.queued.isNotEmpty() }
+        h.message("m2", "!remove 1 Cheer100", viewer = "mod", badges = setOf("moderator"), cheermote = "Cheer100")
+        awaitUntil("removed") { h.queued.isEmpty() }
+    }
+
+    /** Twitch sends the text of a redemption as a chat message too: the redemption is the request. */
+    @Test
+    fun theTextOfARedemptionIsLeftToChannelPoints() = runTest {
+        val h = harness()
+        fun points(enabled: Boolean) = h.settings.setForTest {
+            it.copy(twitch = it.twitch.copy(channelPoints = ChannelPointsSettings(enabled = enabled, rewardId = "rw-1")))
+        }
+        points(enabled = true)
+        h.setPermission(ChatPermission.Subscribers) // no "subscribers only" for who paid points
+        h.message("m1", "!sr ${link(idA)}", reward = "rw-1")
+        h.message("m2", "!sr ${link(idB)}", reward = "rw-other", viewer = "u2", badges = setOf("subscriber"))
+
+        awaitUntil("reply") { h.twitch.sends.isNotEmpty() }
+        settle()
+        assertEquals(listOf("m2"), h.twitch.sends.map { it.replyTo }, "another reward is no request, so its text can be one")
+        assertEquals(listOf("Bravo"), h.queued.map { it.track.name })
+
+        points(enabled = false)
+        h.message("m3", "!sr ${link(idA)}", reward = "rw-1", viewer = "u3", badges = setOf("subscriber"))
+        awaitUntil("a request like any other without Channel Points") { h.queued.size == 2 }
+    }
+
+    /** A folder in the place of rejected.json cannot be read, like a file another program holds. */
+    @Test
+    fun aRefusedViewerIsToldWhyWhileTheRejectedListCannotBeRead() = runTest {
+        dir.resolve("rejected.json").resolve("blocker").createDirectories()
+        val h = harness()
+        assertTrue(h.rejected.loadFailed.value)
+        h.message("m1", "!sr ${link(idA)}", viewer = "u1")
+        awaitUntil("queued") { h.twitch.sends.size == 1 }
+        h.intake.blockViewer("u3", "login_u3", null)
+        h.message("m2", "!sr ${link(idA)}", viewer = "u3") // a blocked viewer still hears nothing
+        h.message("m3", "!sr ${link(idA)}", viewer = "u2")
+
+        awaitUntil("told why") { h.twitch.sends.size == 2 }
+        settle()
+        assertEquals(listOf("m1", "m3"), h.twitch.sends.map { it.replyTo })
+        assertTrue("already" in h.twitch.sends.last().message, h.twitch.sends.last().message)
+    }
+
     @Test
     fun ownRepliesAreIgnored() = runTest {
         val h = harness()
@@ -475,6 +578,15 @@ class TwitchChatTest {
         assertTrue("Own Song" in h.twitch.sends.last().message, h.twitch.sends.last().message)
         assertTrue("Artist Own Song" in h.twitch.sends.last().message, h.twitch.sends.last().message)
         assertEquals("s2", h.twitch.sends.last().replyTo)
+
+        // Now it can be told how long it takes: 190 s of that song, then Alpha and Bravo.
+        h.message("q2", "!queue", viewer = "u1")
+        awaitUntil("queue with times") { h.twitch.sends.size == 8 }
+        assertTrue(h.twitch.sends.last().message.endsWith("You are at #1 (≈ 4 min), #3 (≈ 10 min)"), h.twitch.sends.last().message)
+        h.open.value = false
+        h.message("q3", "!queue", viewer = "u1")
+        awaitUntil("queue while closed") { h.twitch.sends.size == 9 }
+        assertTrue(h.twitch.sends.last().message.endsWith("You are at #1, #3"), h.twitch.sends.last().message)
     }
 
     @Test
@@ -519,5 +631,55 @@ class TwitchChatTest {
         awaitUntil("none") { h.twitch.sends.size == 5 }
         assertEquals(listOf("Alpha", "Charlie"), h.queued.map { it.track.name })
         assertFalse("Alpha" in h.twitch.sends.last().message || "Charlie" in h.twitch.sends.last().message)
+    }
+
+    /** The streamer plays an earlier song again, which keeps its viewer as the requester: that is not what they ask to undo. */
+    @Test
+    fun wrongSongLeavesASongThatTheStreamerPlaysAgain() = runTest {
+        val alpha = Request("old", track(idA, "Alpha"), Requester("Name u1", "login_u1", "u1"), RequestSource.CHAT, null, 0)
+        QueueStore(JsonFileStore(dir.resolve("queue.json"), PersistedPlayback.serializer()) { PersistedPlayback() })
+            .save(PersistedPlayback(history = listOf(PlayedEntry(alpha, 0))))
+        val h = harness()
+        h.message("r1", "!sr ${link(idB)}", viewer = "u1")
+        awaitUntil("added") { h.twitch.sends.size == 1 }
+        advanceTimeBy(1_000)
+        h.intake.playAgain(alpha)
+        awaitUntil("both wait") { h.queued.map { it.track.name } == listOf("Alpha", "Bravo") }
+
+        h.message("w1", "!wrongsong", viewer = "u1")
+        awaitUntil("removed") { h.twitch.sends.size == 2 }
+        assertEquals("Removed: Bravo – Artist Bravo", h.twitch.sends.last().message)
+        h.message("w2", "!wrongsong", viewer = "u1")
+        awaitUntil("nothing of their own left") { h.twitch.sends.size == 3 }
+        assertEquals("The streamer put your song back in the queue, so it stays there.", h.twitch.sends.last().message)
+        assertEquals(listOf("Alpha"), h.queued.map { it.track.name })
+    }
+
+    /** The viewer did not ask for it again and cannot take it out, so nothing may tell them that it is in their way. */
+    @Test
+    fun aSongThatTheStreamerPlaysAgainLeavesTheViewerRoomForTheirOwn() = runTest {
+        val alpha = Request("old", track(idA, "Alpha"), Requester("Name u1", "login_u1", "u1"), RequestSource.CHAT, null, 0)
+        QueueStore(JsonFileStore(dir.resolve("queue.json"), PersistedPlayback.serializer()) { PersistedPlayback() })
+            .save(PersistedPlayback(history = listOf(PlayedEntry(alpha, 0))))
+        val h = harness()
+        h.settings.setForTest { it.copy(rules = it.rules.copy(maxPerViewer = 1)) }
+        h.intake.playAgain(alpha)
+        awaitUntil("waits") { h.queued.size == 1 }
+
+        val messages = listOf("!queue", "!wrongsong", "!sr ${link(idB)}", "!sr ${link(idC)}", "!wrongsong")
+        messages.forEachIndexed { i, text ->
+            h.message("m$i", text, viewer = "u1")
+            awaitUntil(text) { h.twitch.sends.size == i + 1 }
+        }
+        assertEquals(
+            listOf(
+                "1. Alpha – Artist Alpha; You are at #1",
+                "The streamer put your song back in the queue, so it stays there.",
+                "Added: Bravo – Artist Bravo at #2",
+                "You already have 1 request waiting.",
+                "Removed: Bravo – Artist Bravo",
+            ),
+            h.twitch.sends.map { it.message },
+        )
     }
 }

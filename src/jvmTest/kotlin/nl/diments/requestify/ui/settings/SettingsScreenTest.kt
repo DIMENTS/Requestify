@@ -1,6 +1,8 @@
 package nl.diments.requestify.ui.settings
 
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -19,6 +21,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.SettingsStore
+import nl.diments.requestify.core.settings.ThemeMode
+import nl.diments.requestify.core.settings.setForTest
 import nl.diments.requestify.core.storage.JsonFileStore
 import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.storage.inCallerSaveContext
@@ -71,6 +75,28 @@ class SettingsScreenTest {
         show(settings(), FakeAutostart(AutostartState.Unavailable))
         onNodeWithTag(START_WITH_WINDOWS_TAG).assertIsNotEnabled()
         onNodeWithText("Only in the installed app.").assertIsDisplayed()
+    }
+
+    @Test
+    fun aScreenReaderHearsWhatTheSwitchIsFor() = runDesktopComposeUiTest(width = 900, height = 1100) {
+        show(settings(), FakeAutostart(AutostartState.On))
+        onNodeWithTag(START_WITH_WINDOWS_TAG).assertContentDescriptionEquals("Start with Windows")
+    }
+
+    /** Also a colour from before Requestify remembered it: it is kept when the album takes over, not when it is picked. */
+    @Test
+    fun backToACustomColourIsTheColourPickedBefore() = runDesktopComposeUiTest(width = 900, height = 1100) {
+        val settings = settings()
+        val picked = ThemeMode.Custom(CustomSeedPresets[2].toArgb())
+        settings.setForTest { it.copy(themeMode = picked) }
+        show(settings, FakeAutostart(AutostartState.On))
+
+        onNodeWithText("Album art").performClick()
+        waitForIdle()
+        assertEquals(ThemeMode.Album, settings.settings.value.themeMode)
+        onNodeWithText("Custom").performClick()
+        waitForIdle()
+        assertEquals(picked, settings.settings.value.themeMode)
     }
 
     @Test

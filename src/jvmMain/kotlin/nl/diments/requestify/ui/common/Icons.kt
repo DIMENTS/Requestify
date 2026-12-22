@@ -74,6 +74,10 @@ object AppIcons {
     )
 
     val DoNotDisturb by icon("DoNotDisturb", "M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM17,13H7v-2h10v2z")
+    val HourglassBottom by icon(
+        "HourglassBottom",
+        "M18,22l-0.01,-6L14,12l3.99,-4.01L18,2H6v6l4,4l-4,3.99V22H18zM8,7.5V4h8v3.5l-4,4L8,7.5z",
+    )
     val Block by icon(
         "Block",
         "M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM4,12c0,-4.42 3.58,-8 8,-8 1.85,0 3.55,0.63 4.9,1.69" +
@@ -145,6 +149,9 @@ object AppIcons {
             "M19.26,8h-2.65l-1.5,-3h2.65L19.26,8zM6.24,5h2.65l-1.5,3H4.74L6.24,5z",
     )
     val ExpandMore by icon("ExpandMore", "M16.59,8.59L12,13.17 7.41,8.59 6,10l6,6 6,-6z")
+    val ArrowUpward by icon("ArrowUpward", "M4,12l1.41,1.41L11,7.83V20h2V7.83l5.58,5.59L20,12l-8,-8 -8,8z")
+    val ArrowDownward by icon("ArrowDownward", "M20,12l-1.41,-1.41L13,16.17V4h-2v12.17l-5.58,-5.59L4,12l8,8 8,-8z")
+    val VerticalAlignTop by icon("VerticalAlignTop", "M8,11h3v10h2V11h3l-4,-4 -4,4zM4,3v2h16V3H4z")
     val ArrowDropDown by icon("ArrowDropDown", "M7,10l5,5 5,-5z")
     val Check by icon("Check","M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z")
     val History by icon(

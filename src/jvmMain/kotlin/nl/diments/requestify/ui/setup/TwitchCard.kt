@@ -77,13 +77,18 @@ import nl.diments.requestify.resources.twitch_code_title
 import nl.diments.requestify.resources.twitch_command_blacklist
 import nl.diments.requestify.resources.twitch_command_blank
 import nl.diments.requestify.resources.twitch_command_duplicate
+import nl.diments.requestify.resources.twitch_command_gives_way
 import nl.diments.requestify.resources.twitch_command_whitespace
 import nl.diments.requestify.resources.twitch_command_queue
 import nl.diments.requestify.resources.twitch_command_remove
+import nl.diments.requestify.resources.twitch_command_requests
 import nl.diments.requestify.resources.twitch_command_request
 import nl.diments.requestify.resources.twitch_command_skip
 import nl.diments.requestify.resources.twitch_command_song
+import nl.diments.requestify.resources.twitch_command_vote_skip
 import nl.diments.requestify.resources.twitch_command_wrong_song
+import nl.diments.requestify.resources.twitch_commands_collapsed
+import nl.diments.requestify.resources.twitch_commands_expanded
 import nl.diments.requestify.resources.twitch_commands_title
 import nl.diments.requestify.resources.twitch_intro
 import nl.diments.requestify.resources.twitch_login
@@ -91,10 +96,12 @@ import nl.diments.requestify.resources.twitch_login_again_as
 import nl.diments.requestify.resources.twitch_login_expired
 import nl.diments.requestify.resources.twitch_login_failed
 import nl.diments.requestify.resources.twitch_login_is_bot
+import nl.diments.requestify.resources.twitch_login_other_account
 import nl.diments.requestify.resources.twitch_open_browser
 import nl.diments.requestify.resources.twitch_permission_everyone
 import nl.diments.requestify.resources.twitch_permission_followers
 import nl.diments.requestify.resources.twitch_permission_label
+import nl.diments.requestify.resources.twitch_permission_label_value
 import nl.diments.requestify.resources.twitch_permission_moderators
 import nl.diments.requestify.resources.twitch_permission_subscribers
 import nl.diments.requestify.resources.twitch_permission_vips
@@ -191,8 +198,8 @@ internal fun TwitchCode(code: String) {
 
 /**
  * The Twitch setup under its header: log in (with the device code, drawn by [code]), and once logged in the sources,
- * the optional bot account ([bot]; in fewer words when [compactBot]) and the Channel Points reward. Shared by the
- * Connections card and the welcome wizard.
+ * the optional bot account ([bot]) and the Channel Points reward. Shared by the Connections card and the welcome
+ * wizard, which is [compact]: without the chat extras, and with fewer words about the bot.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -200,7 +207,7 @@ internal fun TwitchSetupContent(
     vm: TwitchSetupViewModel,
     bot: TwitchBotSetupViewModel? = null,
     code: @Composable (String) -> Unit = { TwitchCode(it) },
-    compactBot: Boolean = false,
+    compact: Boolean = false,
 ) {
     val login by vm.login.collectAsState()
     val status by vm.authStatus.collectAsState()
@@ -224,9 +231,9 @@ internal fun TwitchSetupContent(
                 Phase.LoggedOut -> LoggedOutContent(login, status, vm)
                 Phase.LoggingIn -> CodePanel(login, vm::onCopyCode, vm::onOpenBrowser, vm::onCancelLogin, code)
                 Phase.LoggedIn -> if (account != null) {
-                    LoggedInContent(account, login, status != TwitchAuthStatus.LoggedIn, vm) {
+                    LoggedInContent(account, login, status != TwitchAuthStatus.LoggedIn, vm, chatExtras = !compact) {
                         if (bot != null) {
-                            TwitchBotSection(bot, compactBot, code)
+                            TwitchBotSection(bot, compact, code)
                             RowDivider()
                         }
                     }
@@ -272,6 +279,7 @@ internal fun LoginErrorText(login: TwitchLoginState) {
         TwitchLoginState.Failed -> ErrorText(stringResource(Res.string.twitch_login_failed))
         TwitchLoginState.Unreachable -> ErrorText(stringResource(Res.string.twitch_unreachable))
         TwitchLoginState.BotAccount -> ErrorText(stringResource(Res.string.twitch_login_is_bot))
+        is TwitchLoginState.OtherAccount -> ErrorText(stringResource(Res.string.twitch_login_other_account, login.login, login.expected))
         else -> Unit
     }
 }
@@ -303,13 +311,13 @@ private fun DeadLoginBanner(account: TwitchAccount, login: TwitchLoginState, vm:
 @Composable
 internal fun CodePanel(
     login: TwitchLoginState,
-    onCopyCode: () -> Unit,
+    onCopyCode: () -> Boolean,
     onOpenBrowser: () -> Unit,
     onCancel: () -> Unit,
     codeText: @Composable (String) -> Unit,
     modifier: Modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xl).padding(top = Spacing.m),
     note: (@Composable () -> Unit)? = null,
-    onCopyLink: (() -> Unit)? = null,
+    onCopyLink: (() -> Boolean)? = null,
 ) {
     Surface(
         shape = MaterialTheme.shapes.large,
@@ -361,10 +369,10 @@ internal fun CodePanel(
     }
 }
 
-/** Copy ([label]), which says "Copied" for a moment after it copied. */
+/** Copy ([label]), which says "Copied" for a moment after it copied; [onCopy] is false when nothing was copied. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun CopyCodeButton(onCopy: () -> Unit, label: StringResource = Res.string.setup_copy) {
+internal fun CopyCodeButton(onCopy: () -> Boolean, label: StringResource = Res.string.setup_copy) {
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
@@ -374,8 +382,7 @@ internal fun CopyCodeButton(onCopy: () -> Unit, label: StringResource = Res.stri
     }
     OutlinedButton(
         onClick = {
-            onCopy()
-            copied = true
+            copied = onCopy()
         },
         shapes = ButtonDefaults.shapes(),
     ) {
@@ -391,6 +398,7 @@ private fun LoggedInContent(
     login: TwitchLoginState,
     loginDead: Boolean,
     vm: TwitchSetupViewModel,
+    chatExtras: Boolean,
     afterChat: @Composable () -> Unit = {},
 ) {
     val settings by vm.settings.collectAsState()
@@ -410,6 +418,7 @@ private fun LoggedInContent(
             PermissionMenu(twitch.chatPermission, onPick = vm::onChatPermission)
         }
         RowDivider()
+        if (chatExtras) TwitchChatExtras(vm)
 
         afterChat()
 
@@ -543,24 +552,28 @@ internal fun SourceRow(
     }
 }
 
-/** Who may use the chat command: a pill with the current choice that opens an Expressive menu. */
+/**
+ * Who may use the chat command: a pill with the current choice that opens an Expressive menu. The choice is part of its
+ * description too: a screen reader reads only that, not the text inside.
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PermissionMenu(selected: ChatPermission, onPick: (ChatPermission) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    val label = stringResource(Res.string.twitch_permission_label)
+    val choice = stringResource(selected.label())
+    val description = stringResource(Res.string.twitch_permission_label_value, stringResource(Res.string.twitch_permission_label), choice)
     Box {
         Surface(
             onClick = { expanded = true },
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.semantics { contentDescription = label },
+            modifier = Modifier.semantics { contentDescription = description },
         ) {
             Row(
                 modifier = Modifier.heightIn(min = ButtonDefaults.MinHeight).padding(start = Spacing.l, end = Spacing.s),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(stringResource(selected.label()), style = MaterialTheme.typography.labelLarge)
+                Text(choice, style = MaterialTheme.typography.labelLarge)
                 Icon(AppIcons.ArrowDropDown, contentDescription = null)
             }
         }
@@ -610,9 +623,11 @@ private fun CommandField.label(): StringResource = when (this) {
     CommandField.Skip -> Res.string.twitch_command_skip
     CommandField.Remove -> Res.string.twitch_command_remove
     CommandField.Blacklist -> Res.string.twitch_command_blacklist
+    CommandField.Requests -> Res.string.twitch_command_requests
+    CommandField.VoteSkip -> Res.string.twitch_command_vote_skip
 }
 
-/** The command names, folded away: the row shows them in one line, and opens to seven fields. */
+/** The command names, folded away: the row shows them in one line, and opens to a field for each. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CommandsRow(vm: TwitchSetupViewModel) {
@@ -621,22 +636,26 @@ private fun CommandsRow(vm: TwitchSetupViewModel) {
     val errors by vm.commandErrors.collectAsState()
     var expanded by rememberSaveable { mutableStateOf(false) }
     val motion = MaterialTheme.motionScheme
-    val saved = settings.twitch.commands
+    val title = stringResource(Res.string.twitch_commands_title)
+    val names = CommandField.entries.joinToString(" · ") { "!${it.get(settings.twitch.commands)}" }
+    val description = stringResource(
+        if (expanded) Res.string.twitch_commands_expanded else Res.string.twitch_commands_collapsed,
+        title,
+        names,
+    )
     Column {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = RowMinHeight)
                 .clickable(role = Role.Button) { expanded = !expanded }
+                .semantics { contentDescription = description }
                 .padding(horizontal = Spacing.xl, vertical = Spacing.s),
             horizontalArrangement = Arrangement.spacedBy(Spacing.m),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RuleText(
-                stringResource(Res.string.twitch_commands_title),
-                CommandField.entries.joinToString(" · ") { "!${it.get(saved)}" },
-                Modifier.weight(1f),
-            )
+            // A word joiner after each "!", or a line could end there, with the name on the next one.
+            RuleText(title, names.replace("!", "!\u2060"), Modifier.weight(1f))
             val turn by animateFloatAsState(if (expanded) 180f else 0f, motion.defaultSpatialSpec())
             Icon(AppIcons.ExpandMore, contentDescription = null, modifier = Modifier.rotate(turn))
         }
@@ -689,6 +708,7 @@ private fun CommandFieldInput(
                     CommandError.Blank -> Res.string.twitch_command_blank
                     CommandError.Duplicate -> Res.string.twitch_command_duplicate
                     CommandError.Whitespace -> Res.string.twitch_command_whitespace
+                    CommandError.GivesWay -> Res.string.twitch_command_gives_way
                 }
                 Text(stringResource(text))
             }

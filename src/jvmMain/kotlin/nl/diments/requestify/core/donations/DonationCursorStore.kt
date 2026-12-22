@@ -24,6 +24,18 @@ data class DonationCursors(val donoLink: DonationCursor? = null, val streamEleme
 class DonationCursorStore(file: JsonFileStore<DonationCursors>, context: SaveContext) {
     private val state = PersistedState(file, context) { DonationCursors() }
 
+    /**
+     * What [resetToNow] asked for while the file could not be read: newer than whatever the file turns out to hold, so
+     * the next [get] after that saves it. Guarded by this.
+     */
+    private val resets = HashMap<DonationSourceKind, DonationCursor>()
+
+    /**
+     * True while donations.json could not be read (yet): [get] then finds nothing, which does not mean that nothing was
+     * saved. The saved cursors are in place before this turns false.
+     */
+    val loadFailed: StateFlow<Boolean> get() = state.loadFailed
+
     /** Set while the file cannot be saved (the change stays and is retried). */
     val saveProblem: StateFlow<SaveProblem?> get() = state.saveProblem
 
@@ -33,21 +45,36 @@ class DonationCursorStore(file: JsonFileStore<DonationCursors>, context: SaveCon
     /** [awaitSaved] with a deadline: true when everything was saved in time. */
     suspend fun flush(timeoutMs: Long): Boolean = state.flush(timeoutMs)
 
-    fun get(kind: DonationSourceKind): DonationCursor? = when (kind) {
-        DonationSourceKind.DonoLink -> state.value.value.donoLink
-        DonationSourceKind.StreamElements -> state.value.value.streamElements
-        DonationSourceKind.None -> null
+    @Synchronized
+    fun get(kind: DonationSourceKind): DonationCursor? {
+        resets[kind]?.let { save(kind, it) }
+        return when (kind) {
+            DonationSourceKind.DonoLink -> state.value.value.donoLink
+            DonationSourceKind.StreamElements -> state.value.value.streamElements
+            DonationSourceKind.None -> null
+        }
     }
 
-    /** False only while donations.json could not be read yet (the source then keeps it in memory and saves it after its next page). */
+    /**
+     * False, with nothing kept, only while donations.json could not be read yet ([loadFailed]). A source must look at
+     * the saved cursor first once it can be: what it has itself by then may skip what came in while the app was off.
+     */
+    @Synchronized
     fun save(kind: DonationSourceKind, cursor: DonationCursor): Boolean = state.change { all ->
         when (kind) {
             DonationSourceKind.DonoLink -> all.copy(donoLink = cursor)
             DonationSourceKind.StreamElements -> all.copy(streamElements = cursor)
             DonationSourceKind.None -> all
         }
-    }
+    }.also { saved -> if (saved) resets.remove(kind) }
 
-    /** The streamer switched [kind] on: it starts at [nowIso], and nothing from while it was off is picked up. */
-    fun resetToNow(kind: DonationSourceKind, nowIso: String): Boolean = save(kind, DonationCursor(nowIso))
+    /**
+     * The streamer switched [kind] on: it starts at [nowIso], and nothing from while it was off is picked up. False
+     * while donations.json could not be read yet; it is then applied as soon as it can be.
+     */
+    @Synchronized
+    fun resetToNow(kind: DonationSourceKind, nowIso: String): Boolean {
+        val now = DonationCursor(nowIso)
+        return save(kind, now).also { saved -> if (!saved) resets[kind] = now }
+    }
 }

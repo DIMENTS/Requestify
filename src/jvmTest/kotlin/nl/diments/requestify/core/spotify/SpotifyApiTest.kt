@@ -84,6 +84,8 @@ class SpotifyApiTest {
             .currentlyPlaying().ok()
         assertNull(checkNotNull(ad).track)
         assertEquals(0L, ad.progressMs)
+        assertNull(ad.durationMs)
+        assertNull(ad.itemId)
         val episode = api {
             respond(
                 """{"progress_ms":5,"is_playing":false,"item":{"id":"e","type":"episode","name":"Ep"}}""",
@@ -93,6 +95,21 @@ class SpotifyApiTest {
         }.currentlyPlaying().ok()
         assertNull(checkNotNull(episode).track)
         assertEquals(5L, episode.progressMs)
+        assertNull(episode.durationMs, "not known, so not 0")
+    }
+
+    @Test
+    fun anEpisodeIsAskedForAndKeepsItsDuration() = runBlocking<Unit> {
+        var seen: HttpRequestData? = null
+        val item = """{"id":"e","uri":"spotify:episode:e","type":"episode","name":"Ep","duration_ms":3600000}"""
+        val episode = api { req ->
+            seen = req
+            respond("""{"progress_ms":5,"is_playing":true,"item":$item}""", HttpStatusCode.OK, json)
+        }.currentlyPlaying().ok()
+        assertEquals("track,episode", seen!!.url.parameters["additional_types"], "without it Spotify leaves the episode out")
+        assertNull(checkNotNull(episode).track)
+        assertEquals(3_600_000L, episode.durationMs)
+        assertEquals("spotify:episode:e", episode.itemId)
     }
 
     @Test
@@ -447,7 +464,7 @@ class SpotifyApiTest {
     }
 
     private val localFile =
-        """{"id":null,"uri":"spotify:local:a:b:c:1","name":"Local","type":"track","is_local":true,"artists":[{"name":null}],"album":{"images":[]}}"""
+        """{"id":null,"uri":"spotify:local:a:b:c:1","name":"Local","type":"track","is_local":true,"duration_ms":180000,"artists":[{"name":null}],"album":{"images":[]}}"""
 
     @Test
     fun localFileCurrentlyPlayingHasNullTrack() = runBlocking<Unit> {
@@ -455,6 +472,8 @@ class SpotifyApiTest {
             .currentlyPlaying().ok()
         assertNull(checkNotNull(result).track)
         assertEquals(9L, result.progressMs)
+        assertEquals(180_000L, result.durationMs)
+        assertEquals("spotify:local:a:b:c:1", result.itemId)
     }
 
     @Test

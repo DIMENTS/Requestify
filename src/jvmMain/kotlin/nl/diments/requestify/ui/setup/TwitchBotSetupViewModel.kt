@@ -31,7 +31,7 @@ class TwitchBotSetupViewModel(
     private val settings: SettingsStore,
     private val scope: CoroutineScope,
     private val openBrowser: (String) -> Unit,
-    private val copyToClipboard: (String) -> Unit,
+    private val copyToClipboard: (String) -> Boolean,
 ) {
     private val _login = MutableStateFlow<TwitchLoginState>(TwitchLoginState.Idle)
     private val _saveFailed = MutableStateFlow(false)
@@ -95,14 +95,13 @@ class TwitchBotSetupViewModel(
         (_login.value as? TwitchLoginState.ShowingCode)?.let { openBrowser(it.code.verificationUri) }
     }
 
-    fun onCopyCode() {
-        (_login.value as? TwitchLoginState.ShowingCode)?.let { copyToClipboard(it.code.userCode) }
-    }
+    /** Copies the code; false when nothing was copied. */
+    fun onCopyCode(): Boolean =
+        (_login.value as? TwitchLoginState.ShowingCode)?.let { copyToClipboard(it.code.userCode) } ?: false
 
-    /** Copies the link (with the code in it), to paste into a private window where the bot logs in. */
-    fun onCopyLink() {
-        (_login.value as? TwitchLoginState.ShowingCode)?.let { copyToClipboard(it.code.verificationUri) }
-    }
+    /** Copies the link (with the code in it), to paste into a private window where the bot logs in; false like [onCopyCode]. */
+    fun onCopyLink(): Boolean =
+        (_login.value as? TwitchLoginState.ShowingCode)?.let { copyToClipboard(it.code.verificationUri) } ?: false
 
     /**
      * Forgets the bot: its account first (when that cannot be saved nothing changes and [saveFailed] says so), then its
@@ -126,10 +125,9 @@ class TwitchBotSetupViewModel(
         _login.value = TwitchLoginState.Idle
     }
 
-    /** Copies `/mod <bot>`, to paste into the streamer's own chat. */
-    fun onCopyModCommand() {
-        settings.settings.value.twitch.bot?.let { copyToClipboard("/mod ${it.login}") }
-    }
+    /** Copies `/mod <bot>`, to paste into the streamer's own chat; false when nothing was copied. */
+    fun onCopyModCommand(): Boolean =
+        settings.settings.value.twitch.bot?.let { copyToClipboard("/mod ${it.login}") } ?: false
 
     /** "Opnieuw kijken": asks Twitch again whether the bot is a moderator (after the streamer typed /mod). */
     fun onCheckModerator() {

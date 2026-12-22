@@ -63,8 +63,9 @@ private fun LogRow.problem(): Boolean = when (kind) {
     LogKind.Request -> {
         val steps = records.mapNotNull { (it as? LogRecord.RequestStep)?.step }
         val spotifyDown = steps.any { it is LogStep.Rejected && it.reason == RejectReason.SpotifyUnavailable }
-        spotifyDown || when (latestStep) {
+        spotifyDown || when (val step = latestStep) {
             is LogStep.Rejected, LogStep.Pending, is LogStep.RefundPending, LogStep.RefundGaveUp -> true
+            is LogStep.Removed -> step.why == RemoveReason.NotPlayed // it is in Rejected
             else -> false
         }
     }

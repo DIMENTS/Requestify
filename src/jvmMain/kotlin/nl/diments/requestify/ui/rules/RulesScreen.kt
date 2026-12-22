@@ -74,7 +74,7 @@ private object Limits {
     val queueLength = 1..100
     val perViewer = 1..10
     val cooldownMinutes = 0..60
-    val duplicateWindowMinutes = 15..240
+    val duplicateWindowMinutes = 15..Rules.MAX_DUPLICATE_WINDOW_MINUTES
     const val DUPLICATE_STEP_MINUTES = 15
     val minLengthMs = 0L..120_000L
     const val MIN_LENGTH_STEP_MS = 15_000L

@@ -175,6 +175,19 @@ class BlacklistScreenTest {
     }
 
     @Test
+    fun aSongJustBlockedShowsAtTheTopOfAFullList() = runDesktopComposeUiTest(width = 1000, height = 600) {
+        val parts = parts()
+        for (n in 1..20) parts.blacklist.addTrack(track("t$n", "Song $n", "Artist"), by = null, at = nov12 + n)
+        val vm = viewModel(parts, twitch = true)
+        setContent { RequestifyTheme(BrandSeed, dark = true) { BlacklistScreen(vm) } }
+        waitForIdle()
+
+        parts.blacklist.addTrack(track("t21", "Sandstorm", "Darude"), by = "modjan", at = nov12 + 21)
+        waitForIdle()
+        onNodeWithText("Sandstorm").assertIsDisplayed()
+    }
+
+    @Test
     fun whenARowIsUnblockedTheRowsUnderItSlideUp() = runDesktopComposeUiTest(width = 1000, height = 800) {
         val parts = parts()
         parts.blacklist.addTrack(track("t1", "Sandstorm", "Darude"), by = null, at = nov12)

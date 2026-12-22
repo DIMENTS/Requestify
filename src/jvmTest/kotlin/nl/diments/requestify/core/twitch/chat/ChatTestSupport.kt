@@ -37,8 +37,17 @@ class RecordingTwitchApi(
     /** The HTTP status the follower lookups answer. */
     @Volatile var followersStatus = 200
 
+    /** Who `users?login=` finds, by login: the id and display name. */
+    val users = ConcurrentHashMap<String, Pair<String, String>>()
+
+    /** The HTTP status the user lookups answer. */
+    @Volatile var usersStatus = 200
+
     /** HTTP statuses for the next chat sends, in order; 200 once used up. */
     val sendStatuses = ConcurrentLinkedQueue<Int>()
+
+    /** The `Ratelimit-Reset` header (epoch seconds) of a 429; none when null. */
+    @Volatile var rateLimitReset: String? = null
 
     /** Why the next 200-answers drop their message (`is_sent: false`), in order; sent once used up. */
     val drops = ConcurrentLinkedQueue<DropReason>()
@@ -67,7 +76,8 @@ class RecordingTwitchApi(
                             }
                             respond(answer, HttpStatusCode.OK, json)
                         } else {
-                            respond("{}", HttpStatusCode.fromValue(status), json)
+                            val headers = rateLimitReset?.let { headersOf("Ratelimit-Reset", it) } ?: json
+                            respond("{}", HttpStatusCode.fromValue(status), headers)
                         }
                     }
                     request.url.encodedPath.endsWith("/channels/followers") -> {
@@ -75,6 +85,12 @@ class RecordingTwitchApi(
                         followerLookups += user
                         if (followersStatus != 200) return@MockEngine respond("{}", HttpStatusCode.fromValue(followersStatus), json)
                         val data = if (user in followers) "[{\"user_id\":\"$user\"}]" else "[]"
+                        respond("{\"data\":$data}", HttpStatusCode.OK, json)
+                    }
+                    request.url.encodedPath.endsWith("/users") -> {
+                        val login = request.url.parameters["login"].orEmpty()
+                        if (usersStatus != 200) return@MockEngine respond("{}", HttpStatusCode.fromValue(usersStatus), json)
+                        val data = users[login]?.let { (id, name) -> "[{\"id\":\"$id\",\"login\":\"$login\",\"display_name\":\"$name\"}]" } ?: "[]"
                         respond("{\"data\":$data}", HttpStatusCode.OK, json)
                     }
                     else -> respond("{}", HttpStatusCode.NotFound, json)

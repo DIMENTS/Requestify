@@ -39,7 +39,7 @@ private fun TextStyle.atLeast(weight: FontWeight) = copy(fontWeight = maxOf(font
  * Expressive style rotates them, which put green controls on a violet scheme) and stays lively for dull album
  * art (Content turns it grey, TonalSpot is muted for every album).
  */
-private val SchemeStyle = PaletteStyle.Vibrant
+internal val SchemeStyle = PaletteStyle.Vibrant
 
 /** Expressive scheme derived from [seed]; colours animate smoothly whenever [seed] or [dark] changes. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

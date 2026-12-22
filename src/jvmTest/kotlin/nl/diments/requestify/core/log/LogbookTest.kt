@@ -1,6 +1,7 @@
 package nl.diments.requestify.core.log
 
 import java.nio.file.Path
+import java.time.ZoneOffset
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteRecursively
@@ -14,12 +15,17 @@ import kotlin.time.measureTime
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import nl.diments.requestify.core.donations.DonationHealth
+import nl.diments.requestify.core.donations.DonationStatus
+import nl.diments.requestify.core.health.clockTicks
 import nl.diments.requestify.core.model.IgnoredReason
+import nl.diments.requestify.core.settings.DonationSourceKind
 import nl.diments.requestify.core.storage.SaveProblem
 import nl.diments.requestify.core.intake.IncomingRequest
 import nl.diments.requestify.core.intake.IntakeOutcome
@@ -118,6 +124,27 @@ class LogbookTest {
     }
 
     @Test
+    fun aRequestThatIsPutBackKeepsItsRow() = runTest {
+        val log = logbook()
+        emit(IntakeOutcome.Accepted(request("a"), 1, 0), "a")
+        requests.tryEmit(RequestEvent.Removed(request("a"), RemoveReason.Streamer))
+        val back = request("n1").copy(originId = "a")
+        emit(IntakeOutcome.Accepted(back, 1, 0), "a")
+        assertEquals(LogStep.Queued(1), log.rows.value.single().latestStep)
+        requests.tryEmit(RequestEvent.HandedOver(back))
+        requests.tryEmit(RequestEvent.Started(back))
+        runCurrent()
+
+        val row = log.rows.value.single()
+        assertEquals("a", row.id)
+        assertEquals(
+            listOf(LogStep.Queued(1), LogStep.Removed(RemoveReason.Streamer), LogStep.Queued(1), LogStep.HandedOver, LogStep.Played),
+            row.records.mapNotNull { (it as? LogRecord.RequestStep)?.step }.filterNot { it is LogStep.Resolved },
+        )
+        assertEquals(1, row.records.count { it is LogRecord.RequestReceived }, "one request, one payment")
+    }
+
+    @Test
     fun aRequestTheLogNeverSawComingStillGetsARow() = runTest {
         val log = logbook()
         requests.tryEmit(RequestEvent.Removed(request("old"), RemoveReason.Streamer)) // queued before the Log existed
@@ -144,6 +171,18 @@ class LogbookTest {
         runCurrent()
         assertEquals(LogStep.Refunded, log.row("cp1").latestStep)
         assertFalse(log.row("cp1").isProblem)
+    }
+
+    @Test
+    fun aRedemptionTwitchHadSettledAlreadyIsNotCalledRefunded() = runTest {
+        val log = logbook()
+        val ref = ChannelPointsRef("rw1", "red1", managed = true).format()
+        emit(IntakeOutcome.Accepted(request("cp1", ref), 1, 0), "cp1", sourceRef = ref)
+        requests.tryEmit(RequestEvent.Removed(request("cp1", ref), RemoveReason.Streamer))
+        refunds.tryEmit(OutboxResult.SettledElsewhere("red1", RedemptionStatus.CANCELED))
+        runCurrent()
+        assertEquals(LogStep.SettledElsewhere, log.row("cp1").latestStep)
+        assertFalse(log.row("cp1").isProblem, "the points may well be back")
     }
 
     @Test
@@ -284,6 +323,20 @@ class LogbookTest {
     }
 
     @Test
+    fun aModeratorWhoOpensOrClosesRequestsIsNamed() = runTest {
+        val log = logbook()
+        gate.tryEmit(GateEvent.OpenedByHand(1, by = "Mod_Anna"))
+        gate.tryEmit(GateEvent.LastRoundByHand(2, by = "Mod_Anna"))
+        gate.tryEmit(GateEvent.ClosedByHand(3))
+        runCurrent()
+
+        assertEquals(
+            listOf(LogStreamChange.ClosedByHand to null, LogStreamChange.LastRound to "Mod_Anna", LogStreamChange.OpenedByHand to "Mod_Anna"),
+            log.rows.value.map { row -> (row.records.single() as LogRecord.StreamChanged).let { it.change to it.by } },
+        )
+    }
+
+    @Test
     fun gapsAreKeptAsTheyCome() = runTest {
         val log = logbook()
         val gap = LogRecord.GapNoticed("gap:BITS:9", 9, RequestSource.BITS, 1, 9)
@@ -331,6 +384,142 @@ class LogbookTest {
         advanceTimeBy(31 * 24 * 3_600_000L)
         runCurrent()
         assertEquals(emptyList(), log.rows.value, "older than 30 days: gone from the screen too, not only from disk")
+    }
+
+    @Test
+    fun aKeyThatStartsToExpireWhileTheAppRunsIsNewsOnce() = runTest {
+        val day = 24 * 3_600_000L
+        val health = MutableStateFlow(DonationHealth(DonationSourceKind.DonoLink, DonationStatus.Connected, keyExpiresAtEpochMs = 8 * day))
+        val clock = { testScheduler.currentTime }
+        backgroundScope.launch { donationConnections(health, clockTicks(clock, ZoneOffset.UTC), clock).collect(connections::emit) }
+        val log = logbook()
+        assertEquals(emptyList(), log.rows.value, "eight days left: nothing to say yet")
+
+        advanceTimeBy(3 * day) // the connection stays as it is the whole time
+        runCurrent()
+        val changes = log.rows.value.single().records.map { it as LogRecord.ConnectionChanged }
+        assertEquals(listOf(LogConnectionState.KeyExpiring), changes.map { it.state })
+        assertEquals(day, changes.single().atEpochMs, "from the moment a week is left")
+    }
+
+    /** The states of [service]'s rows, oldest row first. */
+    private fun Logbook.states(service: LogService): List<List<LogConnectionState>> = rows.value.reversed()
+        .map { row -> row.records.map { it as LogRecord.ConnectionChanged } }
+        .filter { it.first().service == service }
+        .map { changes -> changes.map { it.state } }
+
+    @Test
+    fun aDropIsOverOnceOnlyAKeyAboutToExpireIsLeft() = runTest {
+        val log = logbook()
+        fun donoLink(snapshot: ConnectionSnapshot, thenMs: Long) {
+            connections.tryEmit(LogService.DonoLink to snapshot)
+            runCurrent()
+            advanceTimeBy(thenMs)
+        }
+        val hour = 3_600_000L
+        donoLink(ConnectionSnapshot.Down, thenMs = 60_000) // the PC slept past the moment the key had a week left
+        donoLink(ConnectionSnapshot.KeyExpiring, thenMs = 72 * hour)
+        donoLink(ConnectionSnapshot.Up, thenMs = 0)
+
+        assertEquals(
+            listOf(
+                listOf(LogConnectionState.Lost, LogConnectionState.Restored),
+                listOf(LogConnectionState.KeyExpiring, LogConnectionState.Restored),
+            ),
+            log.states(LogService.DonoLink),
+        )
+        val drop = log.rows.value.last()
+        assertEquals(60_000, drop.records.last().atEpochMs - drop.records.first().atEpochMs, "down for a minute, not for three days")
+    }
+
+    @Test
+    fun aDropWhileTheKeyIsAboutToExpireHasItsOwnRow() = runTest {
+        val log = logbook()
+        fun donoLink(vararg snapshots: ConnectionSnapshot) = snapshots.forEach {
+            connections.tryEmit(LogService.DonoLink to it)
+            runCurrent()
+            advanceTimeBy(60_000)
+        }
+        donoLink(ConnectionSnapshot.KeyExpiring, ConnectionSnapshot.Down, ConnectionSnapshot.KeyExpiring)
+        assertEquals(
+            listOf(listOf(LogConnectionState.KeyExpiring), listOf(LogConnectionState.Lost, LogConnectionState.Restored)),
+            log.states(LogService.DonoLink),
+            "the key is still about to expire: said once, and not solved by the drop",
+        )
+        assertTrue(log.rows.value.last().isProblem)
+
+        donoLink(ConnectionSnapshot.Down, ConnectionSnapshot.Up) // renewed meanwhile
+        assertEquals(
+            listOf(
+                listOf(LogConnectionState.KeyExpiring, LogConnectionState.Restored),
+                listOf(LogConnectionState.Lost, LogConnectionState.Restored),
+                listOf(LogConnectionState.Lost, LogConnectionState.Restored),
+            ),
+            log.states(LogService.DonoLink),
+        )
+        assertTrue(log.rows.value.none { it.isProblem })
+    }
+
+    @Test
+    fun aLoginThatExpiresIsNotPartOfMessagesHeldBack() = runTest {
+        val log = logbook()
+        fun bot(snapshot: ConnectionSnapshot, detail: String? = null) {
+            reports.tryEmit(ConnectionReport(LogService.TwitchBot, snapshot, detail))
+            runCurrent()
+        }
+        bot(ConnectionSnapshot.MessagesDropped, "Slow mode")
+        bot(ConnectionSnapshot.LoginExpired)
+        bot(ConnectionSnapshot.MessagesDropped, "Slow mode") // logged in again, nothing sent yet
+        bot(ConnectionSnapshot.Up)
+        assertEquals(
+            listOf(
+                listOf(LogConnectionState.MessagesDropped, LogConnectionState.Restored),
+                listOf(LogConnectionState.LoginExpired, LogConnectionState.Restored),
+            ),
+            log.states(LogService.TwitchBot),
+        )
+    }
+
+    @Test
+    fun switchingAwayClosesTheKeysRowToo() = runTest {
+        val log = logbook()
+        connections.tryEmit(LogService.DonoLink to ConnectionSnapshot.KeyExpiring)
+        connections.tryEmit(LogService.DonoLink to ConnectionSnapshot.Down)
+        connections.tryEmit(LogService.DonoLink to ConnectionSnapshot.SourceChanged)
+        runCurrent()
+        assertEquals(
+            listOf(
+                listOf(LogConnectionState.KeyExpiring, LogConnectionState.SourceChanged),
+                listOf(LogConnectionState.Lost, LogConnectionState.SourceChanged),
+            ),
+            log.states(LogService.DonoLink),
+        )
+    }
+
+    @Test
+    fun everyRowTheLastRunLeftOpenEndsWithIt() = runTest {
+        fun left(row: String, at: Long, service: LogService, state: LogConnectionState) = LogRecord.ConnectionChanged(row, at, service, state)
+        val earlier = store()
+        earlier.start()
+        earlier.append(left("warn:DonoLink:0", 0, LogService.DonoLink, LogConnectionState.KeyExpiring))
+        earlier.append(left("conn:DonoLink:1", 1, LogService.DonoLink, LogConnectionState.Lost))
+        // An older version kept both in one row.
+        earlier.append(left("conn:TwitchBot:2", 2, LogService.TwitchBot, LogConnectionState.LoginExpired))
+        earlier.append(left("conn:TwitchBot:2", 3, LogService.TwitchBot, LogConnectionState.MessagesDropped))
+        earlier.stop()
+        advanceTimeBy(3_600_000)
+        val log = logbook()
+        assertEquals(
+            listOf(
+                listOf(LogConnectionState.KeyExpiring, LogConnectionState.EndedWithApp),
+                listOf(LogConnectionState.Lost, LogConnectionState.EndedWithApp),
+            ),
+            log.states(LogService.DonoLink),
+        )
+        assertEquals(
+            listOf(listOf(LogConnectionState.LoginExpired, LogConnectionState.MessagesDropped, LogConnectionState.EndedWithApp)),
+            log.states(LogService.TwitchBot),
+        )
     }
 
     @Test
@@ -393,5 +582,27 @@ class LogbookTest {
         val changes = log.rows.value.single().records.map { it as LogRecord.ConnectionChanged }
         assertEquals(listOf("HTTP 429", "QUOTA_EXCEEDED", null), changes.map { it.detail?.substringBefore(",") })
         assertEquals(LogConnectionState.Restored, changes.last().state)
+    }
+
+    /** At the exit: the last tips are in the Log, but not that everything stopped. */
+    @Test
+    fun finishingTakesInWhatWasReportedAndNothingAfterIt() = runTest {
+        val log = logbook()
+        connections.tryEmit(LogService.DonoLink to ConnectionSnapshot.Down)
+        intake.tryEmit(IntakeRecord(incoming("a"), IntakeOutcome.Accepted(request("a"), 1, 0), 0))
+        val finished = backgroundScope.launch { log.finish() }
+        runCurrent()
+        assertTrue(finished.isCompleted)
+        connections.tryEmit(LogService.DonoLink to ConnectionSnapshot.Up)
+        runCurrent()
+
+        val saved = store().readAll()
+        assertEquals(listOf(LogStep.Queued(1)), saved.filterIsInstance<LogRecord.RequestStep>().map { it.step }.filterIsInstance<LogStep.Queued>())
+        assertEquals(listOf(LogConnectionState.Lost), saved.filterIsInstance<LogRecord.ConnectionChanged>().map { it.state })
+    }
+
+    @Test
+    fun finishingALogThatNeverStartedReturnsAtOnce() = runTest {
+        Logbook(store(), backgroundScope, clock = { testScheduler.currentTime }, LogInputs()).finish()
     }
 }

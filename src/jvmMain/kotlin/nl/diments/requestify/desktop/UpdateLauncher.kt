@@ -2,9 +2,16 @@ package nl.diments.requestify.desktop
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import nl.diments.requestify.core.update.PendingUpdate
 import nl.diments.requestify.core.update.UpdateStore
 import nl.diments.requestify.core.update.sha256Of
+
+/** What PowerShell takes as a single quote: the straight one and the four curly ones (U+2018 to U+201B). */
+private val PowerShellSingleQuotes = Regex("['\u2018\u2019\u201A\u201B]")
+
+/** [text] in single quotes for PowerShell, taken as it is: every quote in it is doubled, a curly one as itself. */
+internal fun powerShellQuoted(text: String): String = "'" + text.replace(PowerShellSingleQuotes, "$0$0") + "'"
 
 /**
  * The command for the install helper: a hidden PowerShell that waits for Requestify ([waitForPids]: the app, and the
@@ -18,7 +25,7 @@ import nl.diments.requestify.core.update.sha256Of
  * - The marker goes just before that start, so the new start does not take the helper for an install still running.
  * - The script is readable (`-Command`, not encoded: an unsigned app starting an encoded PowerShell looks suspicious to
  *   virus scanners). It has no double quote of its own (msiexec's are made from `$q`) and every path is in single
- *   quotes with its quotes doubled, so neither Java's argument quoting nor a path can break it.
+ *   quotes with its quotes doubled ([powerShellQuoted]), so neither Java's argument quoting nor a path can break it.
  */
 fun updateHelperCommand(
     msi: Path,
@@ -29,7 +36,7 @@ fun updateHelperCommand(
     launcher: Path,
     hidden: Boolean,
 ): List<String> {
-    fun quoted(path: Path) = "'" + path.toString().replace("'", "''") + "'"
+    fun quoted(path: Path) = powerShellQuoted(path.toString())
     // msiexec wants its paths in double quotes: added in PowerShell from $q, so the command line itself carries none.
     fun inArgs(path: Path) = "\$q + ${quoted(path)} + \$q"
     val ui = if (hidden) "/qn" else "/passive"
@@ -108,17 +115,20 @@ class UpdateLauncher(private val start: (List<String>) -> Long? = { detachedProc
 /**
  * An update is being installed right now: a helper noted in the marker still runs. A start then steps aside (the
  * helper starts Requestify itself when done); it would otherwise lock files being replaced, or install a second time.
- * A marker whose helper is gone is cleared.
+ * A marker whose helper is gone is cleared, also when Windows gave its process id to another program meanwhile: the
+ * helper started before its marker was written, so a process that started later ([startedAt]; null: unknown) is not it.
  */
 fun updateInProgress(
     store: UpdateStore,
     isAlive: (Long) -> Boolean = { pid -> ProcessHandle.of(pid).map { it.isAlive }.orElse(false) },
+    startedAt: (Long) -> Instant? = { pid -> ProcessHandle.of(pid).flatMap { it.info().startInstant() }.orElse(null) },
 ): Boolean {
     val marker = installingMarker(store)
     return try {
         if (!Files.exists(marker)) return false
         val pid = Files.readString(marker).trim().toLongOrNull()
-        if (pid != null && isAlive(pid)) {
+        val latestStart = Files.getLastModifiedTime(marker).toInstant().plusSeconds(START_TIME_SLACK_S)
+        if (pid != null && isAlive(pid) && startedAt(pid)?.isAfter(latestStart) != true) {
             true
         } else {
             Files.deleteIfExists(marker)
@@ -128,3 +138,6 @@ fun updateInProgress(
         false
     }
 }
+
+/** The file's time and the process's start time do not come from the same clock reading: this much apart is the same moment. */
+private const val START_TIME_SLACK_S = 5L

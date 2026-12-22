@@ -35,7 +35,7 @@ private val EdgePadding = 16.dp
 
 /**
  * The app's title bar, full width above the rail and the screens: the app's mark and name, the one connection status,
- * and the "Requests open/closed" toggle ([requestsSwitch]). It has no background of its own, so it
+ * and the button that opens and closes requests ([requestsSwitch]). It has no background of its own, so it
  * is one plane with the app below it, in the same animated colours.
  *
  * As the window's custom title bar, [captionInset] keeps the native caption buttons free and [onHitTest] gets

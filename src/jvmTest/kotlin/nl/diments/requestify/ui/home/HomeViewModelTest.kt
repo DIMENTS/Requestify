@@ -12,6 +12,8 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -24,6 +26,8 @@ import kotlinx.coroutines.test.runTest
 import nl.diments.requestify.core.storage.SaveHealth
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.intake.FakeShortLinks
+import nl.diments.requestify.core.intake.RejectedEntry
+import nl.diments.requestify.core.model.RejectReason
 import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.Requester
@@ -32,11 +36,13 @@ import nl.diments.requestify.core.playback.FakeSpotifyPlayer
 import nl.diments.requestify.core.playback.PlaybackConfig
 import nl.diments.requestify.core.playback.PlaybackController
 import nl.diments.requestify.core.queue.PersistedPlayback
+import nl.diments.requestify.core.queue.PlayedEntry
 import nl.diments.requestify.core.queue.QueueStore
 import nl.diments.requestify.core.queue.RequestQueue
 import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.SettingsStore
 import nl.diments.requestify.core.spotify.ArtistRef
+import nl.diments.requestify.core.spotify.CurrentlyPlaying
 import nl.diments.requestify.core.spotify.SpotifyCatalog
 import nl.diments.requestify.core.spotify.SpotifyResult
 import nl.diments.requestify.core.storage.JsonFileStore
@@ -58,6 +64,9 @@ class HomeViewModelTest {
         var searchResult: SpotifyResult<List<Track>> = SpotifyResult.Ok(emptyList())
         var trackFailure: SpotifyResult<Nothing>? = null
 
+        /** Whether what [track] answers can be played in the streamer's country. */
+        var playable = true
+
         override suspend fun searchTracks(query: String, limit: Int): SpotifyResult<List<Track>> {
             searches += query to limit
             return searchResult
@@ -70,7 +79,7 @@ class HomeViewModelTest {
         override suspend fun track(id: String): SpotifyResult<Track> {
             lookups += id
             trackFailure?.let { return it }
-            return SpotifyResult.Ok(Track(id, "spotify:track:$id", "Linked", listOf("Artist"), 180_000, false, null))
+            return SpotifyResult.Ok(Track(id, "spotify:track:$id", "Linked", listOf("Artist"), 180_000, false, null, isPlayable = playable))
         }
 
         override suspend fun isPremium(): SpotifyResult<Boolean?> = SpotifyResult.Ok(true)
@@ -133,6 +142,21 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun thePlayedTabShowsThe50Newest() = runTest {
+        val played = (1..60).map { n ->
+            PlayedEntry(
+                Request("r$n", Track("t$n", "spotify:track:t$n", "Song $n", listOf("Artist"), 180_000, false, null), Requester("V"), RequestSource.CHAT, null, 0L),
+                playedAtEpochMs = n.toLong(),
+            )
+        }.reversed()
+        JsonFileStore(dir.resolve("queue.json"), PersistedPlayback.serializer()) { PersistedPlayback() }.write(PersistedPlayback(history = played))
+        val home = home()
+        home.controller.loadedSnapshot()
+        settle()
+        assertEquals(played.take(50), home.vm.state.value.history)
+    }
+
+    @Test
     fun aShortLinkToAnAlbumSaysNotATrack() = runTest {
         val shortLinks = FakeShortLinks()
         shortLinks.leadsTo("https://spotify.link/album", "https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy")
@@ -162,6 +186,53 @@ class HomeViewModelTest {
         home.vm.onAddInput("https://spotify.link/abc ")
         settle()
         assertEquals(AddMessage.SpotifyUnavailable, home.vm.state.value.addMessage, "the track behind it could not be looked up")
+    }
+
+    @Test
+    fun aLinkToATrackThatDoesNotExistSaysNoResults() = runTest {
+        val shortLinks = FakeShortLinks()
+        shortLinks.leadsTo("https://spotify.link/gone", "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT")
+        val home = home(shortLinks = shortLinks)
+        home.catalog.trackFailure = SpotifyResult.NotFound
+        for (link in listOf("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT", "https://spotify.link/gone")) {
+            home.vm.onAddInput(link)
+            settle()
+            assertEquals(AddMessage.NoResults, home.vm.state.value.addMessage, link)
+        }
+        assertEquals(2, home.catalog.lookups.size)
+    }
+
+    @Test
+    fun aLinkToATrackThatCannotBePlayedSaysSoAndOffersNothing() = runTest {
+        val shortLinks = FakeShortLinks()
+        shortLinks.leadsTo("https://spotify.link/abroad", "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT")
+        val home = home(shortLinks = shortLinks)
+        home.catalog.playable = false
+        for (link in listOf("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT", "https://spotify.link/abroad")) {
+            home.vm.onAddInput(link)
+            settle()
+            assertEquals(AddMessage.Unplayable, home.vm.state.value.addMessage, link)
+            assertTrue(home.vm.state.value.results.isEmpty(), link)
+            assertEquals(false, home.vm.onAddSubmit(link), link)
+        }
+    }
+
+    @Test
+    fun aSearchOffersOnlyWhatCanBePlayed() = runTest {
+        val home = home()
+        val unplayable = track("abroad").copy(isPlayable = false)
+        home.catalog.searchResult = SpotifyResult.Ok(listOf(unplayable, track("here")))
+        home.vm.onAddInput("song")
+        settle()
+        assertEquals(listOf("here"), home.vm.state.value.results.map { it.id })
+        assertTrue(home.vm.onAddSubmit("song"))
+        settle()
+        assertEquals(listOf("here"), home.controller.queue.value.items.map { it.track.id })
+
+        home.catalog.searchResult = SpotifyResult.Ok(listOf(unplayable))
+        home.vm.onAddInput("another song")
+        settle()
+        assertEquals(AddMessage.Unplayable, home.vm.state.value.addMessage, "not \"no tracks found\"")
     }
 
     @Test
@@ -317,6 +388,28 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun aHandedOverRequestThatSpotifyDoesNotListCanBeRemoved() = runTest {
+        val home = home()
+        val own = (1..20).map { track("own-$it") }
+        home.player.queueTracks = SpotifyResult.Ok(own) // a full list, without the request
+        home.player.plays(track("now"), progressMs = 185_000)
+        home.controller.enqueue(viewerRequest("a"))
+        home.controller.start()
+        settle()
+        assertEquals("a", home.vm.state.value.handedOver?.id)
+        assertEquals(false, home.vm.state.value.handedOverRemovable, "it may still be listed")
+        advanceTimeBy(5_000)
+        settle()
+        assertEquals(true, home.vm.state.value.handedOverRemovable)
+
+        home.vm.onRemove("a")
+        settle()
+        assertNull(home.vm.state.value.handedOver)
+        assertEquals(false, home.vm.state.value.handedOverRemovable)
+        assertTrue(home.vm.state.value.queue.isEmpty())
+    }
+
+    @Test
     fun removeAndMoveDelegate() = runTest {
         val home = home()
         listOf("a", "b", "c").forEach { home.controller.enqueue(request(it)) }
@@ -328,12 +421,166 @@ class HomeViewModelTest {
         assertEquals(listOf("c", "b"), home.vm.state.value.queue.map { it.id })
     }
 
+    private val Home.undo get() = vm.state.value.undo
+    private fun Home.tracks() = vm.state.value.queue.map { it.track.name }
+
+    @Test
+    fun aRemovalCanBeUndoneOnce() = runTest {
+        val home = home()
+        listOf("a", "b", "c").forEach { home.controller.enqueue(request(it)) }
+        settle()
+        assertNull(home.undo)
+        home.vm.onRemove("b")
+        settle()
+        val undo = assertNotNull(home.undo)
+        assertEquals("Song t-b", undo.title)
+
+        home.vm.onUndo(undo)
+        home.vm.onUndo(undo) // a double click
+        settle()
+        assertEquals(listOf("Song t-a", "Song t-b", "Song t-c"), home.tracks())
+        assertNull(home.undo)
+    }
+
+    @Test
+    fun theOfferToUndoPassesAndAnExpiredOneDoesNothing() = runTest {
+        val home = home()
+        home.controller.enqueue(request("a"))
+        settle()
+        home.vm.onRemove("a")
+        settle()
+        val undo = assertNotNull(home.undo)
+        advanceTimeBy(8_900)
+        runCurrent()
+        assertNotNull(home.undo)
+        advanceTimeBy(200)
+        runCurrent()
+        assertNull(home.undo)
+
+        home.vm.onUndo(undo) // clicked while it fades out
+        settle()
+        assertEquals(emptyList(), home.tracks())
+    }
+
+    @Test
+    fun aSecondRemovalReplacesTheFirstWhichStaysRemoved() = runTest {
+        val home = home()
+        listOf("a", "b", "c").forEach { home.controller.enqueue(request(it)) }
+        settle()
+        home.vm.onRemove("a")
+        advanceTimeBy(9_000)
+        val first = assertNotNull(home.undo)
+        home.vm.onRemove("c")
+        advanceTimeBy(9_000)
+        runCurrent()
+        assertEquals("Song t-c", home.undo?.title, "it has its own time")
+        home.vm.onUndo(first)
+        settle()
+        assertEquals(listOf("Song t-b"), home.tracks())
+    }
+
+    @Test
+    fun theOfferStaysWhileItIsPointedAt() = runTest {
+        val home = home()
+        home.controller.enqueue(request("a"))
+        settle()
+        home.vm.onRemove("a")
+        settle()
+        home.vm.onUndoHeld(true)
+        advanceTimeBy(60_000)
+        assertNotNull(home.undo)
+        home.vm.onUndoHeld(false)
+        advanceTimeBy(9_900)
+        val undo = assertNotNull(home.undo)
+        home.vm.onUndoClose(undo) // its X
+        runCurrent()
+        assertNull(home.undo)
+        assertEquals(emptyList(), home.tracks())
+    }
+
+    @Test
+    fun aRejectedRequestTakenOffTheListCanBeUndone() = runTest {
+        val home = home()
+        fun entry(id: String, request: Request?) =
+            RejectedEntry(id, request, "asked for $id", Requester("V"), RequestSource.CHAT, null, RejectReason.Duplicate, 1L, refunded = false)
+        listOf(entry("a", request("a")), entry("b", null)).forEach { home.parts.rejected.add(it) }
+        settle()
+        home.vm.onDismiss("a")
+        settle()
+        assertEquals("Song t-a", home.undo?.title)
+        home.vm.onDismiss("b")
+        settle()
+        val undo = assertNotNull(home.undo)
+        assertEquals("asked for b", undo.title, "no song was found for it")
+        home.vm.onUndo(undo)
+        settle()
+        assertEquals(listOf("b"), home.vm.state.value.rejected.map { it.id })
+
+        home.vm.onDismiss("a") // gone already
+        settle()
+        assertNull(home.undo)
+    }
+
+    @Test
+    fun aRequestTakenOutByABlockIsNotOfferedToUndo() = runTest {
+        val home = home()
+        val request = viewerRequest("a")
+        home.controller.enqueue(request)
+        settle()
+        home.vm.onBlockFromRow(request, BlockTarget.Song(request.track))
+        settle()
+        assertEquals(emptyList(), home.tracks())
+        assertNull(home.undo, "the song is blocked, and the request is in Rejected")
+    }
+
+    @Test
+    fun aPlayedRequestGoesFirstInTheQueueAgain() = runTest {
+        val home = home()
+        home.controller.enqueue(request("a"))
+        settle()
+        home.vm.onPlayAgain(request("played"))
+        settle()
+        assertEquals(listOf("Song t-played", "Song t-a"), home.tracks())
+        assertEquals("Viewer played", home.vm.state.value.queue.first().requester.displayName)
+    }
+
     @Test
     fun previousDelegatesToTheController() = runTest {
         val home = home()
         home.vm.onPrevious()
         settle()
         assertEquals(1, home.player.callsTo("skipPrevious").size)
+    }
+
+    @Test
+    fun aLocalFileOrPodcastCanBeSkipped() = runTest {
+        val home = home()
+        settle()
+        assertFalse(home.vm.state.value.canSkip, "before Spotify answered")
+
+        // A file of the streamer's own, or an episode: something plays, without a song to show.
+        home.player.currentlyPlayingResult =
+            SpotifyResult.Ok(CurrentlyPlaying(null, 5_000, isPlaying = true, durationMs = 200_000, itemId = "spotify:local:one"))
+        home.controller.start()
+        settle()
+        assertNull(home.vm.state.value.nowPlaying)
+        assertTrue(home.vm.state.value.canSkip)
+        home.vm.onSkip()
+        settle()
+        assertEquals(1, home.player.callsTo("skipNext").size)
+
+        home.player.plays(track("a"))
+        advanceTimeBy(20_000)
+        assertEquals("a", home.vm.state.value.nowPlaying?.track?.id)
+        assertTrue(home.vm.state.value.canSkip)
+    }
+
+    @Test
+    fun nothingPlayingCannotBeSkipped() = runTest {
+        val home = home()
+        home.controller.start()
+        settle()
+        assertFalse(home.vm.state.value.canSkip)
     }
 
     @Test
@@ -530,6 +777,34 @@ class HomeViewModelTest {
 
         assertEquals(listOf("a"), home.vm.state.value.queue.map { it.id })
         assertEquals(emptyList(), home.vm.state.value.rejected)
+    }
+
+    @Test
+    fun addAnywayShowsWhyTheSongCouldNotBeLookedUp() = runTest {
+        val home = home()
+        home.parts.rejected.add(
+            nl.diments.requestify.core.intake.RejectedEntry(
+                "a", null, "https://open.spotify.com/track/${"Z".repeat(22)}", Requester("V"), RequestSource.CHAT, null,
+                nl.diments.requestify.core.model.RejectReason.Closed, atEpochMs = 1L, refunded = false,
+            ),
+        )
+        settle()
+
+        home.catalog.trackFailure = SpotifyResult.Failed("down")
+        home.vm.onAddAnyway("a")
+        settle()
+        assertEquals(listOf("a"), home.vm.state.value.rejected.map { it.id })
+        assertEquals(
+            mapOf("a" to nl.diments.requestify.core.intake.AddAnywayLookup.Failed(nl.diments.requestify.core.model.RejectReason.SpotifyUnavailable)),
+            home.vm.state.value.addAnywayLookups,
+        )
+
+        home.catalog.trackFailure = null
+        home.vm.onAddAnyway("a")
+        settle()
+        assertEquals(listOf("Linked"), home.vm.state.value.queue.map { it.track.name })
+        assertEquals(emptyList(), home.vm.state.value.rejected)
+        assertEquals(emptyMap(), home.vm.state.value.addAnywayLookups)
     }
 
     private fun blacklistBlocked(home: Home) = java.nio.file.Files.createDirectory(dir.resolve("blacklist.json.tmp"))

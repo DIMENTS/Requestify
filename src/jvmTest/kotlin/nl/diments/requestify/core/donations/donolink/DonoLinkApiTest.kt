@@ -60,6 +60,18 @@ class DonoLinkApiTest {
     }
 
     @Test
+    fun aPageSaysDonoLinksOwnTime() = runBlocking<Unit> {
+        suspend fun timeOf(date: String?): Long? = api {
+            val headers = if (date == null) json else headersOf(HttpHeaders.ContentType to listOf("application/json"), HttpHeaders.Date to listOf(date))
+            respond(fixture("activity-page2.json"), HttpStatusCode.OK, headers)
+        }.activity("x", null).ok().serverTimeMs
+
+        assertEquals(Instant.parse("2026-11-18T20:05:09Z").toEpochMilli(), timeOf("Wed, 18 Nov 2026 20:05:09 GMT"))
+        assertEquals(null, timeOf("yesterday"))
+        assertEquals(null, timeOf(null))
+    }
+
+    @Test
     fun followsTheCursorParameter() = runBlocking<Unit> {
         var seen: HttpRequestData? = null
         val page = api { req -> seen = req; respond(fixture("activity-page2.json"), HttpStatusCode.OK, json) }

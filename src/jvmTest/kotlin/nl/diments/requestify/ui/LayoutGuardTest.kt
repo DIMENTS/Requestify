@@ -39,9 +39,11 @@ import nl.diments.requestify.core.playback.SpotifyHealth
 import nl.diments.requestify.core.secrets.InMemorySecretStore
 import nl.diments.requestify.core.secrets.SecretKeys
 import nl.diments.requestify.core.settings.DonationSourceKind
+import nl.diments.requestify.core.settings.OverlaySettings
 import nl.diments.requestify.core.storage.AppPaths
 import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.stream.GateStatus
+import nl.diments.requestify.core.stream.RequestsMode
 import nl.diments.requestify.resources.Res
 import nl.diments.requestify.resources.about_open_wizard
 import nl.diments.requestify.resources.blacklist_tab_artists
@@ -56,6 +58,9 @@ import nl.diments.requestify.resources.now_playing_block
 import nl.diments.requestify.resources.now_playing_pause
 import nl.diments.requestify.resources.now_playing_previous
 import nl.diments.requestify.resources.now_playing_skip
+import nl.diments.requestify.resources.overlay_copy_link
+import nl.diments.requestify.resources.overlay_preview
+import nl.diments.requestify.resources.overlay_visibility_song
 import nl.diments.requestify.resources.requests_open
 import nl.diments.requestify.resources.rules_increase
 import nl.diments.requestify.resources.settings_theme_dark
@@ -145,7 +150,13 @@ class LayoutGuardTest {
         Destination.Rules -> listOf(iconWith(Res.string.rules_increase))
         Destination.Blacklist -> listOf(field, button(Res.string.blacklist_tab_artists, 1))
         Destination.Log -> listOf(field, button(Res.string.log_filter_problems))
-        Destination.Settings -> listOf(button(Res.string.settings_theme_dark), button(Res.string.about_open_wizard))
+        Destination.Settings -> listOf(
+            button(Res.string.settings_theme_dark),
+            button(Res.string.overlay_visibility_song),
+            button(Res.string.overlay_copy_link),
+            button(Res.string.overlay_preview),
+            button(Res.string.about_open_wizard),
+        )
     }
 
     /** The [actions] that are missing, cut off, or out of view even after scrolling to them. */
@@ -188,6 +199,7 @@ class LayoutGuardTest {
                                 LiveFixture.spotify(art, LiveFixture.LONG_TITLE, LiveFixture.LONG_ARTIST), scope,
                             )
                             graph.blacklist.addArtist("a1", LiveFixture.LONG_ARTIST, LiveFixture.LONG_REQUESTER, 0L)
+                            graph.settings.tryUpdate { it.copy(overlay = OverlaySettings(enabled = true)) } // all of its card shows
                             graph.start()
                             var open by mutableStateOf<Destination?>(Destination.Home)
                             setContent { AppScaffold(graph, openOn = open) }
@@ -274,7 +286,14 @@ class LayoutGuardTest {
             ConnectionProblem.Donation(DonationSourceKind.StreamElements, DonationProblem.KeyRefused),
             ConnectionProblem.Donation(DonationSourceKind.StreamElements, DonationProblem.Disconnected),
         )
-        val gates = listOf(true, false).flatMap { live -> listOf(true, false).map { open -> GateStatus(open, twitch = true, live = live, manual = false, clearAtEpochMs = null, clearPostponed = false) } }
+        val gates = listOf(true, false).flatMap { live ->
+            RequestsMode.entries.map { mode ->
+                GateStatus(
+                    open = mode == RequestsMode.Open, twitch = true, live = live, manual = false, clearAtEpochMs = null, clearPostponed = false,
+                    lastRound = mode == RequestsMode.LastRound,
+                )
+            }
+        }
         val problems = mutableListOf<String>()
         for (tag in languages) inLanguage(tag) {
             runDesktopComposeUiTest(width = MinimumWindowSize.width.value.toInt(), height = 120) {
@@ -294,7 +313,7 @@ class LayoutGuardTest {
                     gate = g
                     waitForIdle()
                     val window = onRoot().fetchSemanticsNode().boundsInRoot
-                    val where = "title bar with ${s ?: "no problem"}, ${if (g.live) "live" else "offline"} ${if (g.open) "open" else "closed"}, $tag"
+                    val where = "title bar with ${s ?: "no problem"}, ${if (g.live) "live" else "offline"} ${g.mode}, $tag"
                     problems += clippedTexts(window).map { "$where: $it" }
                     val toggle = onNodeWithTag("toggle", useUnmergedTree = true).fetchSemanticsNode()
                     if (!wholeInWindow(toggle, window) || toggle.boundsInRoot.right > window.right - WindowsCaptionButtonsWidth.value) {

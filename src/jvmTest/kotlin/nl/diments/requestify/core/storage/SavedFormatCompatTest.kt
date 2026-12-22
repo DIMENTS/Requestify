@@ -1,5 +1,6 @@
 package nl.diments.requestify.core.storage
 
+import kotlinx.serialization.json.encodeToJsonElement
 import java.nio.file.Path
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
@@ -16,6 +17,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import nl.diments.requestify.core.model.IgnoredReason
 import nl.diments.requestify.core.settings.KeyExpiryNotice
+import nl.diments.requestify.core.settings.OverlayLayout
+import nl.diments.requestify.core.settings.OverlaySettings
+import nl.diments.requestify.core.settings.OverlayVisibility
 import nl.diments.requestify.core.log.LogConnectionState
 import nl.diments.requestify.core.log.LogRecord
 import nl.diments.requestify.core.log.LogService
@@ -128,6 +132,43 @@ class SavedFormatCompatTest {
         assertEquals(emptyList(), request.track.artistIds)
         assertEquals(null, request.requester.twitchUserId)
         assertEquals(false, request.rulesWaived)
+        assertEquals(null, request.originId)
+        assertNothingMovedAside()
+    }
+
+    @Test
+    fun aHandedOverRequestThatWasClearedIsPinned() {
+        val file = dir.resolve("queue.json")
+        fun saved(more: String) {
+            file.writeText(
+                """{"handedOver":{"id":"r1","track":{"id":"t1","uri":"spotify:track:t1","name":"S","artists":["A"],""" +
+                    """"durationMs":1000,"explicit":false,"albumArtUrl":null},"requester":{"displayName":"V","login":"v"},""" +
+                    """"source":"CHAT","payment":null,"createdAtEpochMs":5},"handedOverAtEpochMs":6$more}""",
+            )
+        }
+        val store = QueueStore(JsonFileStore(file, PersistedPlayback.serializer()) { PersistedPlayback() })
+        saved("")
+        assertEquals(false, store.load().handedOverCleared, "saved before it was kept")
+        saved(""","handedOverCleared":true""")
+        assertEquals(true, store.load().handedOverCleared)
+        val json = AppJson.instance.encodeToJsonElement(PersistedPlayback.serializer(), store.load()).jsonObject
+        assertEquals("true", json.getValue("handedOverCleared").jsonPrimitive.content)
+        assertNothingMovedAside()
+    }
+
+    @Test
+    fun aRequestThatWasPutBackIsPinned() {
+        val file = dir.resolve("queue.json")
+        file.writeText(
+            """{"queue":{"items":[{"id":"n1","track":{"id":"t1","uri":"spotify:track:t1","name":"S","artists":["A"],""" +
+                """"durationMs":1000,"explicit":false,"albumArtUrl":null},"requester":{"displayName":"V","login":"v"},""" +
+                """"source":"CHAT","payment":null,"createdAtEpochMs":5,"originId":"r1"}]}}""",
+        )
+        val request = QueueStore(JsonFileStore(file, PersistedPlayback.serializer()) { PersistedPlayback() }).load().queue.items.single()
+        assertEquals("r1", request.originId)
+        assertEquals("r1", request.origin)
+        val json = AppJson.instance.encodeToJsonElement(Request.serializer(), request).jsonObject
+        assertEquals("r1", json.getValue("originId").jsonPrimitive.content)
         assertNothingMovedAside()
     }
 
@@ -185,6 +226,7 @@ class SavedFormatCompatTest {
             LogStep.Removed(RemoveReason.WrongSong) to "removed",
             LogStep.RefundPending(1) to "refund_pending",
             LogStep.Refunded to "refunded",
+            LogStep.SettledElsewhere to "settled_elsewhere",
             LogStep.RefundGaveUp to "refund_gave_up",
             LogStep.Fulfilled to "fulfilled",
             LogStep.Resolved(track("t1", "Song", listOf("A"), 1)) to "track",
@@ -195,7 +237,9 @@ class SavedFormatCompatTest {
             AppJson.instance.encodeToString(LogConnectionState.serializer(), LogConnectionState.KeyExpiring) to "\"key_expiring\"",
             AppJson.instance.encodeToString(LogConnectionState.serializer(), LogConnectionState.LimitReached) to "\"limit_reached\"",
             AppJson.instance.encodeToString(LogStreamChange.serializer(), LogStreamChange.OpenedByHand) to "\"opened_by_hand\"",
+            AppJson.instance.encodeToString(LogStreamChange.serializer(), LogStreamChange.LastRound) to "\"last_round\"",
             AppJson.instance.encodeToString(RemoveReason.serializer(), RemoveReason.StreamEnded) to "\"stream_ended\"",
+            AppJson.instance.encodeToString(RemoveReason.serializer(), RemoveReason.NotPlayed) to "\"not_played\"",
         )
         for ((json, expected) in enums) assertEquals(expected, json)
     }
@@ -273,8 +317,8 @@ class SavedFormatCompatTest {
             json.decodeFromString(nl.diments.requestify.core.donations.DonationCursors.serializer(), """{"donoLink":{"since":"2026-11-18T20:00:00Z","seenAtSince":["a"]},"streamElements":null}"""),
         )
         assertEquals(
-            nl.diments.requestify.core.stream.StreamState(live = true, override = false, overrideAfterStream = true, offlineSinceMs = 3, clearPostponed = true, openWithoutTwitch = false, lastSeenLiveMs = 4, streamStartedAtEpochMs = 5),
-            json.decodeFromString(nl.diments.requestify.core.stream.StreamState.serializer(), """{"live":true,"override":false,"overrideAfterStream":true,"offlineSinceMs":3,"clearPostponed":true,"openWithoutTwitch":false,"lastSeenLiveMs":4,"streamStartedAtEpochMs":5}"""),
+            nl.diments.requestify.core.stream.StreamState(live = true, override = false, overrideAfterStream = true, offlineSinceMs = 3, clearPostponed = true, openWithoutTwitch = false, lastSeenLiveMs = 4, streamStartedAtEpochMs = 5, clearOwed = true, lastRound = true, lastRoundWithoutTwitch = true),
+            json.decodeFromString(nl.diments.requestify.core.stream.StreamState.serializer(), """{"live":true,"override":false,"overrideAfterStream":true,"offlineSinceMs":3,"clearPostponed":true,"openWithoutTwitch":false,"lastSeenLiveMs":4,"streamStartedAtEpochMs":5,"clearOwed":true,"lastRound":true,"lastRoundWithoutTwitch":true}"""),
         )
         assertEquals(
             nl.diments.requestify.core.twitch.points.OutboxEntry("rw", "rd", nl.diments.requestify.core.twitch.RedemptionStatus.CANCELED, tries = 2),
@@ -302,6 +346,25 @@ class SavedFormatCompatTest {
         val old = AppJson.instance.decodeFromString(Settings.serializer(), "{}")
         assertEquals(false, old.welcomeDone)
         assertEquals(null, old.welcomeStep)
+    }
+
+    /** The choices for the overlay in OBS are kept in settings.json under these names. */
+    @Test
+    fun overlaySettingsArePinned() {
+        val overlay = OverlaySettings(enabled = true, OverlayLayout.Large, OverlayVisibility.PerSong, showNext = true, hideDonorNames = true)
+        val json = AppJson.instance.encodeToString(Settings.serializer(), Settings(overlay = overlay))
+        assertTrue(""""overlay":{"enabled":true,"layout":"large","visibility":"per_song","showNext":true,"hideDonorNames":true}""" in json, json)
+        assertEquals("\"compact\"", AppJson.instance.encodeToString(OverlayLayout.serializer(), OverlayLayout.Compact))
+        assertEquals("\"always\"", AppJson.instance.encodeToString(OverlayVisibility.serializer(), OverlayVisibility.Always))
+        assertEquals(OverlaySettings(enabled = false), AppJson.instance.decodeFromString(Settings.serializer(), "{}").overlay, "off for who had Requestify already")
+    }
+
+    /** The custom colour kept while the album art sets the colours is in settings.json under this name. */
+    @Test
+    fun lastCustomSeedIsPinned() {
+        val text = AppJson.instance.encodeToString(Settings.serializer(), Settings(lastCustomSeed = -123))
+        assertTrue(Regex(""""lastCustomSeed":\s*-123""").containsMatchIn(text), text)
+        assertEquals(null, AppJson.instance.decodeFromString(Settings.serializer(), "{}").lastCustomSeed, "old settings read")
     }
 
     /** Which version's "Bijgewerkt" card was closed is kept in settings.json under this name. */
@@ -381,7 +444,7 @@ class SavedFormatCompatTest {
             RejectReason.Closed to """{"type":"closed"}""",
             RejectReason.QueueFull(25) to """{"type":"queue_full","max":25}""",
             RejectReason.ViewerLimit(2) to """{"type":"viewer_limit","max":2}""",
-            RejectReason.Cooldown(180_000) to """{"type":"cooldown","remainingMs":180000}""",
+            RejectReason.Cooldown(180_000) to """{"type":"cooldown","remainingMs":180000,"heldBack":false}""",
             RejectReason.Duplicate to """{"type":"duplicate"}""",
             RejectReason.BelowMinimum(100) to """{"type":"below_minimum","minBits":100}""",
             RejectReason.BelowMinimumAmount(100, "EUR") to """{"type":"below_minimum_amount","minCents":100,"currency":"EUR"}""",
@@ -403,6 +466,14 @@ class SavedFormatCompatTest {
         }
     }
 
+    /** [RejectReason.Cooldown.heldBack] came later: a cooldown saved before it was the rule's. */
+    @Test
+    fun aCooldownSavedWithoutHeldBackIsTheRules() {
+        fun read(json: String) = AppJson.instance.decodeFromString(RejectReason.serializer(), json)
+        assertEquals(RejectReason.Cooldown(180_000), read("""{"type":"cooldown","remainingMs":180000}"""))
+        assertEquals(RejectReason.Cooldown(60_000, heldBack = true), read("""{"type":"cooldown","remainingMs":60000,"heldBack":true}"""))
+    }
+
     /** The bot account (plan 6) is kept in settings.json under this name, as an account like the streamer's. */
     @Test
     fun aTwitchBotIsSavedAsAnAccount() {
@@ -420,6 +491,53 @@ class SavedFormatCompatTest {
             ).bot,
         )
         assertEquals(null, AppJson.instance.decodeFromString(Settings.serializer(), "{}").twitch.bot, "old settings read")
+    }
+
+    /** The chat commands keep their saved names; settings from before `!requests` read with its default name. */
+    @Test
+    fun theChatCommandNamesArePinned() {
+        val names = nl.diments.requestify.core.settings.ChatCommandNames.serializer()
+        val json = """{"request":"a","song":"b","queue":"c","wrongSong":"d","skip":"e","remove":"f","blacklist":"g","requests":"h"}"""
+        val read = AppJson.instance.decodeFromString(names, json)
+        assertEquals(nl.diments.requestify.core.settings.ChatCommandNames("a", "b", "c", "d", "e", "f", "g", requests = "h"), read)
+        for (field in json.removeSurrounding("{", "}").split(",")) {
+            assertTrue(field in AppJson.instance.encodeToString(names, read), field)
+        }
+        assertEquals("requests", AppJson.instance.decodeFromString(names, """{"request":"a"}""").requests)
+    }
+
+    /** The later chat features (settings.json): off in a file from before them. */
+    @Test
+    fun theLaterChatSettingsArePinned() {
+        val serializer = nl.diments.requestify.core.settings.TwitchSettings.serializer()
+        val json = """{"commands":{"voteSkip":"weg"},"songStartPing":true,"voteSkipEnabled":true,"voteSkipVotes":8}"""
+        val read = AppJson.instance.decodeFromString(serializer, json)
+        assertEquals(
+            nl.diments.requestify.core.settings.TwitchSettings(
+                commands = nl.diments.requestify.core.settings.ChatCommandNames(voteSkip = "weg"),
+                songStartPing = true,
+                voteSkipEnabled = true,
+                voteSkipVotes = 8,
+            ),
+            read,
+        )
+        val written = AppJson.instance.encodeToString(serializer, read)
+        for (field in listOf(""""voteSkip":"weg"""", """"songStartPing":true""", """"voteSkipEnabled":true""", """"voteSkipVotes":8""")) {
+            assertTrue(field in written, written)
+        }
+        val old = AppJson.instance.decodeFromString(Settings.serializer(), """{"twitch":{"commands":{"skip":"next"}}}""").twitch
+        assertEquals(listOf<Any>(false, false, 5, "voteskip"), listOf(old.songStartPing, old.voteSkipEnabled, old.voteSkipVotes, old.commands.voteSkip))
+    }
+
+    /** Whose channel each linked reward is (settings.json): refunds find their way back with it after a login change. */
+    @Test
+    fun theOwnersOfTheLinkedRewardsArePinned() {
+        val json = """{"channelPoints":{"rewardId":"rw1","rewardOwners":{"rw1":"42"}}}"""
+        val read = AppJson.instance.decodeFromString(nl.diments.requestify.core.settings.TwitchSettings.serializer(), json)
+        assertEquals(mapOf("rw1" to "42"), read.channelPoints.rewardOwners)
+        val written = AppJson.instance.encodeToString(nl.diments.requestify.core.settings.TwitchSettings.serializer(), read)
+        assertTrue(""""rewardOwners":{"rw1":"42"}""" in written, written)
+        assertEquals(emptyMap(), AppJson.instance.decodeFromString(Settings.serializer(), "{}").twitch.channelPoints.rewardOwners)
     }
 
     /** A settings file a newer version wrote (fields this one does not know) reads, and nothing is moved aside. */
@@ -445,6 +563,30 @@ class SavedFormatCompatTest {
             assertEquals(json, AppJson.instance.encodeToString(LogRecord.serializer(), record))
             assertEquals(record, AppJson.instance.decodeFromString(LogRecord.serializer(), json))
         }
+    }
+
+    /** Who opened or closed requests, when it was a moderator; rows from before that existed read without it. */
+    @Test
+    fun whoOpenedOrClosedRequestsIsPinned() {
+        val byModerator = """{"type":"stream","rowId":"s","atEpochMs":1,"change":"last_round","by":"Mod_Anna"}"""
+        val record = LogRecord.StreamChanged("s", 1, LogStreamChange.LastRound, by = "Mod_Anna")
+        assertEquals(record, AppJson.instance.decodeFromString(LogRecord.serializer(), byModerator))
+        assertEquals(byModerator, AppJson.instance.encodeToString(LogRecord.serializer(), record))
+        assertEquals(
+            LogRecord.StreamChanged("s", 1, LogStreamChange.ClosedByHand),
+            AppJson.instance.decodeFromString(LogRecord.serializer(), """{"type":"stream","rowId":"s","atEpochMs":1,"change":"closed_by_hand"}"""),
+        )
+    }
+
+    /** stream.json from before the last round existed, and what an older version makes of one saved in it. */
+    @Test
+    fun theLastRoundReadsAsClosedInAnOlderVersion() {
+        val state = nl.diments.requestify.core.stream.StreamState.serializer()
+        val old = AppJson.instance.decodeFromString(state, """{"live":true,"override":false,"openWithoutTwitch":false}""")
+        assertEquals(false, old.lastRound)
+        assertEquals(false, old.lastRoundWithoutTwitch)
+        val saved = AppJson.instance.encodeToString(state, old.copy(lastRound = true, lastRoundWithoutTwitch = true))
+        assertTrue(""""override":false""" in saved && """"openWithoutTwitch":false""" in saved, saved)
     }
 
     /** The update rows of the Log (F-13): their fields, not only their type names. */

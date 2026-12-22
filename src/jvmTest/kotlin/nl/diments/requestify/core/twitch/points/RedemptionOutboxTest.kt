@@ -26,6 +26,7 @@ import kotlinx.serialization.builtins.ListSerializer
 import nl.diments.requestify.core.auth.TokenResult
 import nl.diments.requestify.core.storage.JsonFileStore
 import nl.diments.requestify.core.storage.SaveContext
+import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.twitch.RedemptionStatus.CANCELED
 import nl.diments.requestify.core.twitch.RedemptionStatus.FULFILLED
 import nl.diments.requestify.core.twitch.chat.awaitUntil
@@ -362,6 +363,30 @@ class RedemptionOutboxTest {
     }
 
     @Test
+    fun anEntryOfAnotherChannelWaitsForItsLogin() = runTest {
+        val helix = helix()
+        var loggedIn = "43"
+        val owners = mapOf("rwA" to "42", "rwB" to "43") // rwC: linked before the app remembered whose it is
+        val outbox = RedemptionOutbox(
+            file(), helix.api, backgroundScope, inCallerSaveContext(), ownReward = { (owners[it] ?: loggedIn) == loggedIn },
+        )
+        outbox.enqueue("rwA", "redA", CANCELED)
+        outbox.enqueue("rwB", "redB", CANCELED)
+        outbox.enqueue("rwC", "redC", CANCELED)
+        outbox.start()
+        awaitUntil("the others go on") { helix.patches.size == 2 }
+        settle()
+        assertEquals(listOf("redB", "redC"), helix.patches.map { it.redemptionId })
+        assertEquals(listOf(OutboxEntry("rwA", "redA", CANCELED)), outbox.entries.value)
+
+        outbox.stop() // logged out, and in as the first channel again
+        loggedIn = "42"
+        outbox.start()
+        awaitUntil("sent") { outbox.entries.value.isEmpty() }
+        assertEquals("redA", helix.patches.last().redemptionId)
+    }
+
+    @Test
     fun resultsReportSentRetryingAndGaveUp() = runTest {
         val helix = helix()
         helix.patchStatuses += 500 // red1's first try fails
@@ -377,14 +402,44 @@ class RedemptionOutboxTest {
         helix.patchStatuses += 403 // not this app's reward
         outbox.enqueue("rw1", "red2", CANCELED)
         awaitUntil("refused") { results.size == 3 }
+        helix.patchStatuses += 404 // settled in the dashboard, or the reward was deleted
+        outbox.enqueue("rw1", "red3", CANCELED)
+        awaitUntil("gone") { results.size == 4 }
+        helix.patchStatuses += 500
+        helix.patchStatuses += 404 // the first try reached Twitch after all
+        outbox.enqueue("rw1", "red4", CANCELED)
+        awaitUntil("the failed try") { results.size == 5 }
+        advanceTimeBy(5_000)
+        awaitUntil("done") { results.size == 6 }
 
         assertEquals(
             listOf<OutboxResult>(
                 OutboxResult.Retrying("red1", CANCELED, tries = 1),
                 OutboxResult.Sent("red1", CANCELED),
                 OutboxResult.GaveUp("red2", CANCELED),
+                OutboxResult.SettledElsewhere("red3", CANCELED),
+                OutboxResult.Retrying("red4", CANCELED, tries = 1),
+                OutboxResult.Sent("red4", CANCELED),
             ),
             results.toList(),
         )
+    }
+
+    /** Twitch's list of waiting redemptions can be read just before a refund lands: the catch-up then refunds it again. */
+    @Test
+    fun aRefundSentTwiceIsReportedOnce() = runTest {
+        val helix = helix()
+        val outbox = outbox(helix)
+        val results = CopyOnWriteArrayList<OutboxResult>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { outbox.results.collect { results += it } }
+        outbox.start()
+        outbox.enqueue("rw1", "red1", CANCELED)
+        awaitUntil("sent") { results.isNotEmpty() }
+
+        helix.patchStatuses += 404 // no longer waiting: it was refunded
+        outbox.enqueue("rw1", "red1", CANCELED)
+        awaitUntil("dropped") { helix.patches.size == 2 && outbox.entries.value.isEmpty() }
+        settle()
+        assertEquals(listOf<OutboxResult>(OutboxResult.Sent("red1", CANCELED)), results.toList())
     }
 }

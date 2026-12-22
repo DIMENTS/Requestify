@@ -1,10 +1,19 @@
 package nl.diments.requestify.ui.setup
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -12,9 +21,13 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import java.nio.file.Path
 import java.util.Locale
 import kotlin.io.path.ExperimentalPathApi
@@ -24,6 +37,8 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -95,6 +110,24 @@ class TwitchCardTest {
     }
 
     @Test
+    fun aCopyThatFailsNeverSaysCopied() = runDesktopComposeUiTest(width = 900, height = 900) {
+        val p = parts(twitch = FakeTwitch().apply { pendingPolls = Int.MAX_VALUE })
+        p.clipboardWorks = false // another program holds the clipboard
+        show(p)
+        onNode(hasText("Log in with Twitch") and hasClickAction()).performClick()
+        awaitText("ABCDEFGH")
+
+        onNode(hasText("Copy") and hasClickAction()).performClick()
+        waitForIdle()
+        onNodeWithText("Copied").assertDoesNotExist()
+
+        p.clipboardWorks = true
+        onNode(hasText("Copy") and hasClickAction()).performClick()
+        onNodeWithText("Copied").assertIsDisplayed()
+        assertEquals(listOf("ABCDEFGH"), p.copied)
+    }
+
+    @Test
     fun anUnreachableTwitchSaysSo() = runDesktopComposeUiTest(width = 900, height = 900) {
         val p = parts(twitch = FakeTwitch().apply { deviceDown = true })
         show(p)
@@ -159,6 +192,72 @@ class TwitchCardTest {
         assertEquals(ChatPermission.Moderators, p.settings.settings.value.twitch.chatPermission)
     }
 
+    /** A screen reader reads the content description and leaves the text inside out, so the value has to be in it. */
+    @Test
+    fun aScreenReaderHearsWhoMayRequestAndWhetherTheCommandsAreOpen() = runDesktopComposeUiTest(width = 900, height = 1400) {
+        val p = parts(loggedIn = true, account = affiliate)
+        show(p)
+        onNode(hasContentDescription("Who may request: Everyone") and hasClickAction()).assertIsDisplayed()
+        p.vm.onChatPermission(ChatPermission.Moderators)
+        onNode(hasContentDescription("Who may request: Moderators") and hasClickAction()).assertIsDisplayed()
+
+        onNode(hasContentDescription("Commands, collapsed: !sr", substring = true) and hasClickAction()).performClick()
+        onNode(hasContentDescription("Commands, expanded: !sr", substring = true) and hasClickAction()).assertIsDisplayed()
+    }
+
+    @Test
+    fun thePingWhenASongStartsIsOffUntilSwitchedOn() = runDesktopComposeUiTest(width = 900, height = 900) {
+        val p = parts(loggedIn = true, account = affiliate)
+        show(p)
+        onNodeWithText("In chat, if they waited five minutes or longer").assertIsDisplayed()
+        onNode(hasContentDescription("Tell viewers when their song starts")).assertIsOff().performClick()
+        waitForIdle()
+        onNode(hasContentDescription("Tell viewers when their song starts")).assertIsOn()
+        assertEquals(true, p.settings.settings.value.twitch.songStartPing)
+    }
+
+    @Test
+    fun votingAwayShowsTheVotesNeededOnceItIsOn() = runDesktopComposeUiTest(width = 900, height = 1000) {
+        val p = parts(loggedIn = true, account = affiliate)
+        show(p)
+        onNodeWithText("Free requests only. Twitch can’t refund Channel Points once a song has started.").assertIsDisplayed()
+        onNodeWithText("Votes needed").assertDoesNotExist()
+        onNode(hasContentDescription("Vote songs away with !voteskip")).assertIsOff().performClick()
+        waitForIdle()
+        onNodeWithText("Votes needed").assertIsDisplayed()
+        onNode(hasContentDescription("Increase Votes needed")).performClick()
+        waitForIdle()
+        assertEquals(true, p.settings.settings.value.twitch.voteSkipEnabled)
+        assertEquals(6, p.settings.settings.value.twitch.voteSkipVotes)
+
+        onNode(hasContentDescription("!sr in chat")).performClick() // no chat commands, so no votes
+        waitForIdle()
+        onNode(hasContentDescription("Vote songs away with !voteskip")).assertIsNotEnabled().assertIsOff()
+        onNodeWithText("Votes needed").assertDoesNotExist()
+    }
+
+    @Test
+    fun aLaterCommandWhoseNameIsTakenSaysSoInItsOwnField() = runDesktopComposeUiTest(width = 900, height = 1600) {
+        val p = parts(loggedIn = true, account = affiliate)
+        show(p)
+        onNodeWithText("Commands").performClick()
+        onNodeWithText("Skip").performTextClearance()
+        onNodeWithText("Skip").performTextInput("voteskip")
+        waitForIdle()
+        onNodeWithText("Another command has this name. Pick a different one here.").assertIsDisplayed()
+        onNodeWithText("Another command already uses this name").assertDoesNotExist()
+        assertEquals("voteskip", p.settings.settings.value.twitch.commands.skip)
+
+        // Its switch says so too: with the names folded away it would seem to work.
+        val taken = "!voteskip is another command already. Give voting its own name under Commands."
+        onNodeWithText(taken).assertIsDisplayed()
+        onNodeWithText("Vote to skip").performTextClearance()
+        onNodeWithText("Vote to skip").performTextInput("weg")
+        waitForIdle()
+        onNodeWithText(taken).assertDoesNotExist()
+        onNode(hasContentDescription("Vote songs away with !weg")).assertIsDisplayed()
+    }
+
     @Test
     fun theCommandsExpandAndADuplicateShowsAnError() = runDesktopComposeUiTest(width = 900, height = 1400) {
         val p = parts(loggedIn = true, account = affiliate)
@@ -166,12 +265,34 @@ class TwitchCardTest {
         onNodeWithText("Skip").assertDoesNotExist()
         onNodeWithText("Commands").performClick()
         onNodeWithText("Skip").assertIsDisplayed()
+        onNodeWithText("Open or close requests").assertIsDisplayed()
 
         onNodeWithText("Skip").performTextClearance()
         onNodeWithText("Skip").performTextInput("queue")
         waitForIdle()
         onAllNodesWithText("Another command already uses this name").fetchSemanticsNodes().let { assertEquals(2, it.size) }
         assertEquals("skip", p.settings.settings.value.twitch.commands.skip)
+    }
+
+    @Test
+    fun theCommandNamesWrapBetweenCommands() = runDesktopComposeUiTest(width = 900, height = 1400) {
+        val p = parts(loggedIn = true, account = affiliate)
+        var width by mutableStateOf(600.dp)
+        setContent { RequestifyTheme(BrandSeed, dark = true) { Box(Modifier.width(width)) { TwitchCard(p.vm, p.botVm) } } }
+        var wrapped = 0
+        for (each in 300..600 step 20) {
+            width = each.dp
+            waitForIdle()
+            val line = onNode(hasText("wrongsong", substring = true), useUnmergedTree = true).fetchSemanticsNode()
+            val layout = buildList<TextLayoutResult> { line.config[SemanticsActions.GetTextLayoutResult].action?.invoke(this) }.single()
+            val text = layout.layoutInput.text.text
+            for (i in 1 until layout.lineCount) {
+                wrapped++
+                val start = layout.getLineStart(i)
+                assertTrue(text.startsWith("!", start) || text.startsWith("·", start), "$each dp: a line starts with \"${text.substring(start)}\"")
+            }
+        }
+        assertTrue(wrapped > 0, "the names never wrapped")
     }
 
     @Test
@@ -188,6 +309,13 @@ class TwitchCardTest {
         waitForIdle()
         onNode(hasText("Log in with Twitch") and hasClickAction()).assertIsDisplayed()
         assertEquals(null, p.settings.settings.value.twitch.account)
+    }
+
+    @Test
+    fun aLoginAsSomebodyElseSaysWhoAndHowToSwitch() = runDesktopComposeUiTest(width = 900, height = 900) {
+        setContent { RequestifyTheme(BrandSeed, dark = true) { LoginErrorText(TwitchLoginState.OtherAccount("amod", "DIMENTS")) } }
+        onNodeWithText("That was a login for amod, not DIMENTS.", substring = true).assertIsDisplayed()
+        onNodeWithText("log out here first", substring = true).assertIsDisplayed()
     }
 
     @Test
@@ -326,10 +454,52 @@ class TwitchCardTest {
         onNodeWithText("Change this in the Twitch dashboard").assertDoesNotExist()
 
         p.requestsOpen.value = false
-        onNodeWithText("Paused: requests are closed").assertIsDisplayed()
+        onNodeWithText("Paused: no new requests right now").assertIsDisplayed()
 
         onNode(hasContentDescription("Increase Cost")).performClick()
         waitUntil(timeoutMillis = 10_000) { p.settings.settings.value.twitch.channelPoints.cost == 550 }
+    }
+
+    @Test
+    fun quickClicksOnTheCostAllCount() = runDesktopComposeUiTest(width = 900, height = 1200) {
+        val p = pointsParts(own)
+        p.helix.rewards += p.helix.reward("rw-1")
+        p.helix.manageable += "rw-1"
+        val answer = CompletableDeferred<Unit>()
+        p.helix.updateHold = answer
+        show(p)
+        onNode(hasContentDescription("Increase Cost")).performClick()
+        onNodeWithText("550").assertIsDisplayed()
+        onNode(hasContentDescription("Increase Cost")).performClick()
+        onNodeWithText("600").assertIsDisplayed()
+
+        answer.complete(Unit)
+        waitUntil(timeoutMillis = 10_000) { p.settings.settings.value.twitch.channelPoints.cost == 600 }
+        onNodeWithText("600").assertIsDisplayed()
+    }
+
+    @Test
+    fun aBlankRewardNameGoesBackToTheSavedOne() = runDesktopComposeUiTest(width = 900, height = 1200) {
+        val p = pointsParts(own)
+        p.helix.rewards += p.helix.reward("rw-1")
+        p.helix.manageable += "rw-1"
+        show(p)
+        val name = onNode(hasText("Name"))
+        val prompt = onNode(hasText("Type a song"))
+
+        name.performTextClearance()
+        prompt.performClick()
+        onNodeWithText("Song request").assertIsDisplayed()
+
+        name.performTextReplacement("   ")
+        name.performImeAction()
+        onNodeWithText("Song request").assertIsDisplayed()
+        assertEquals(emptyList(), p.helix.patches, "Twitch keeps its name, and the card shows it")
+
+        // An empty text is allowed.
+        prompt.performTextClearance()
+        name.performClick()
+        waitUntil(timeoutMillis = 10_000) { p.settings.settings.value.twitch.channelPoints.prompt == "" }
     }
 
     @Test

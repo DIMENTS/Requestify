@@ -39,7 +39,7 @@ fun formatMoney(amountCents: Long, currency: String, locale: Locale): String {
     return symbol + number.format(BigDecimal.valueOf(amountCents, 2))
 }
 
-/** The text on a request's source chip, e.g. "!sr", "500 Bits" or "DonoLink €5". */
+/** The text on a request's source chip, e.g. "Chat", "500 Bits" or "DonoLink €5". */
 @Composable
 fun sourceLabel(request: Request): String = sourceLabel(request.source, request.payment)
 

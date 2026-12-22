@@ -28,6 +28,7 @@ import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -41,7 +42,10 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.math.abs
+import kotlinx.coroutines.delay
 import nl.diments.requestify.core.model.IgnoredReason
 import nl.diments.requestify.core.log.LogConnectionState
 import nl.diments.requestify.core.log.LogKind
@@ -95,6 +99,8 @@ import nl.diments.requestify.resources.log_step_ignored
 import nl.diments.requestify.resources.log_step_received_given_at
 import nl.diments.requestify.resources.log_conn_ended_with_app
 import nl.diments.requestify.resources.log_conn_messages_dropped
+import nl.diments.requestify.resources.log_conn_messages_over_after
+import nl.diments.requestify.resources.log_conn_solved_after
 import nl.diments.requestify.resources.log_service_twitch_bot
 import nl.diments.requestify.resources.log_service_twitch_chat
 import nl.diments.requestify.resources.log_conn_source_changed
@@ -111,16 +117,22 @@ import nl.diments.requestify.resources.log_step_refunded
 import nl.diments.requestify.resources.log_step_rejected
 import nl.diments.requestify.resources.log_step_removed_blacklisted
 import nl.diments.requestify.resources.log_step_removed_mod
+import nl.diments.requestify.resources.log_step_removed_not_played
 import nl.diments.requestify.resources.log_step_removed_stream_ended
 import nl.diments.requestify.resources.log_step_removed_streamer
 import nl.diments.requestify.resources.log_step_removed_wrong_song
+import nl.diments.requestify.resources.log_step_settled_elsewhere
 import nl.diments.requestify.resources.log_step_track
 import nl.diments.requestify.resources.log_stream
 import nl.diments.requestify.resources.log_stream_closed
+import nl.diments.requestify.resources.log_stream_closed_by
 import nl.diments.requestify.resources.log_stream_ended
+import nl.diments.requestify.resources.log_stream_last_round
+import nl.diments.requestify.resources.log_stream_last_round_by
 import nl.diments.requestify.resources.log_stream_live
 import nl.diments.requestify.resources.log_stream_offline
 import nl.diments.requestify.resources.log_stream_opened
+import nl.diments.requestify.resources.log_stream_opened_by
 import nl.diments.requestify.resources.log_subtitle
 import nl.diments.requestify.resources.log_title
 import nl.diments.requestify.resources.log_today
@@ -136,6 +148,7 @@ import nl.diments.requestify.ui.home.connectedShape
 import nl.diments.requestify.ui.home.text
 import nl.diments.requestify.ui.theme.SourceChip
 import nl.diments.requestify.ui.theme.Spacing
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 /** The test tag of each row of the Log. */
@@ -144,22 +157,33 @@ internal const val LOG_ROW_TAG = "log-row"
 /** The widest the Log grows on a wide window. */
 private val LogMaxWidth = 960.dp
 
+/** How often the open Log looks whether a new day has begun. */
+private const val TODAY_CHECK_MS = 60_000L
+
 /** The column the rows' chips share: room for the widest common one ("Kanaalpunten", "SE €1.234,56"). */
 private val LogChipSlot = 104.dp
 
 /**
  * The Logboek: what went right or wrong, and why. Rows by day, newest first; filter chips and a search narrow them;
- * a row opens its details with everything that happened to it. A banner says when the Log cannot save.
+ * a row opens its details with everything that happened to it. A banner says when the Log cannot save. [clock] says
+ * which day is today.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun LogScreen(vm: LogViewModel) {
+fun LogScreen(vm: LogViewModel, clock: () -> Long = System::currentTimeMillis) {
     val days by vm.days.collectAsState()
     val filter by vm.filter.collectAsState()
     val query by vm.query.collectAsState()
     val selected by vm.selected.collectAsState()
     val writeError by vm.writeError.collectAsState()
     val zone = vm.zone
+    // Looked at again and again, not once at midnight: a wait does not count on while the PC sleeps.
+    val today by produceState(dateOf(clock(), zone), zone) {
+        while (true) {
+            delay(TODAY_CHECK_MS)
+            value = dateOf(clock(), zone)
+        }
+    }
 
     Column(
         Modifier.fillMaxSize().padding(start = Spacing.xl, end = Spacing.xl, top = Spacing.xl).widthIn(max = LogMaxWidth),
@@ -197,7 +221,7 @@ fun LogScreen(vm: LogViewModel) {
             ) {
                 days.forEach { day ->
                     item(key = "day:${day.date}") {
-                        DayHeader(day.date, zone, Modifier.animateItem(motion.defaultEffectsSpec(), motion.defaultSpatialSpec(), motion.fastEffectsSpec()))
+                        DayHeader(day.date, today, Modifier.animateItem(motion.defaultEffectsSpec(), motion.defaultSpatialSpec(), motion.fastEffectsSpec()))
                     }
                     itemsIndexed(day.rows, key = { _, row -> row.id }) { index, row ->
                         LogRowItem(
@@ -245,8 +269,7 @@ private fun LogFilter.label() = when (this) {
 }
 
 @Composable
-private fun DayHeader(date: LocalDate, zone: ZoneId, modifier: Modifier = Modifier) {
-    val today = LocalDate.now(zone)
+private fun DayHeader(date: LocalDate, today: LocalDate, modifier: Modifier = Modifier) {
     val text = when (date) {
         today -> stringResource(Res.string.log_today)
         today.minusDays(1) -> stringResource(Res.string.log_yesterday)
@@ -332,16 +355,15 @@ private fun LogRow.title(zone: ZoneId): String = when (kind) {
                 stringResource(Res.string.log_save_failing, changes.first().detail.orEmpty())
             }
         } else if (last.state == LogConnectionState.Restored) {
-            val limited = changes.all { it.state == LogConnectionState.LimitReached || it.state == LogConnectionState.Restored }
-            stringResource(
-                if (limited) Res.string.log_conn_limit_over_after else Res.string.log_conn_restored_after,
-                shortDuration(last.atEpochMs - changes.first().atEpochMs),
-            )
+            val first = changes.first()
+            // An older version kept a warning in the outage's row: the outage was over once only the warning was left.
+            val over = changes.firstOrNull { it.state.isWarning && !first.state.isWarning } ?: last
+            first.state.overAfter(shortDuration(over.atEpochMs - first.atEpochMs))
         } else {
             last.state.text(last.detail)
         }
     }
-    LogKind.Stream -> (records.first() as LogRecord.StreamChanged).change.text(this)
+    LogKind.Stream -> (records.first() as LogRecord.StreamChanged).text(this)
     LogKind.Gap -> (records.first() as LogRecord.GapNoticed).text(zone)
     LogKind.App -> when (val first = records.first()) {
         is LogRecord.AppStopped -> first.title(zone)
@@ -378,10 +400,12 @@ private fun LogStep.text(): String = when (this) {
             RemoveReason.ModRemove -> Res.string.log_step_removed_mod
             RemoveReason.StreamEnded -> Res.string.log_step_removed_stream_ended
             RemoveReason.Blacklisted -> Res.string.log_step_removed_blacklisted
+            RemoveReason.NotPlayed -> Res.string.log_step_removed_not_played
         },
     )
     is LogStep.RefundPending -> stringResource(Res.string.log_step_refund_pending)
     LogStep.Refunded -> stringResource(Res.string.log_step_refunded)
+    LogStep.SettledElsewhere -> stringResource(Res.string.log_step_settled_elsewhere)
     LogStep.RefundGaveUp -> stringResource(Res.string.log_step_refund_gave_up)
     LogStep.Fulfilled -> stringResource(Res.string.log_step_fulfilled)
     is LogStep.Resolved -> stringResource(Res.string.log_step_track, track.name)
@@ -412,23 +436,42 @@ private fun LogConnectionState.text(detail: String? = null): String = if (this =
     },
 )
 
+/**
+ * What a row that began with this state says once it is over, [took] after it began. Only a connection that was lost is
+ * called one: with a key about to expire, or messages held back, it was there all the time.
+ */
 @Composable
-private fun LogStreamChange.text(row: LogRow): String = when (this) {
+private fun LogConnectionState.overAfter(took: String): String = when (this) {
+    LogConnectionState.LimitReached -> stringResource(Res.string.log_conn_limit_over_after, took)
+    LogConnectionState.MessagesDropped -> stringResource(Res.string.log_conn_messages_over_after, took)
+    LogConnectionState.LoginExpired, LogConnectionState.KeyRefused, LogConnectionState.KeyExpiring ->
+        stringResource(Res.string.log_conn_solved_after, text(), took)
+    else -> stringResource(Res.string.log_conn_restored_after, took)
+}
+
+@Composable
+private fun LogRecord.StreamChanged.text(row: LogRow): String = when (change) {
     LogStreamChange.Live -> stringResource(Res.string.log_stream_live)
     LogStreamChange.Offline -> stringResource(Res.string.log_stream_offline)
-    LogStreamChange.OpenedByHand -> stringResource(Res.string.log_stream_opened)
-    LogStreamChange.ClosedByHand -> stringResource(Res.string.log_stream_closed)
+    LogStreamChange.OpenedByHand -> byWhom(Res.string.log_stream_opened, Res.string.log_stream_opened_by)
+    LogStreamChange.LastRound -> byWhom(Res.string.log_stream_last_round, Res.string.log_stream_last_round_by)
+    LogStreamChange.ClosedByHand -> byWhom(Res.string.log_stream_closed, Res.string.log_stream_closed_by)
     LogStreamChange.StreamEnded -> stringResource(Res.string.log_stream_ended, row.clearedCount, row.refundedCount)
 }
+
+/** [byStreamer], or [byModerator] with the moderator's name. */
+@Composable
+private fun LogRecord.StreamChanged.byWhom(byStreamer: StringResource, byModerator: StringResource): String =
+    by?.let { stringResource(byModerator, it) } ?: stringResource(byStreamer)
 
 @Composable
 private fun LogRecord.GapNoticed.text(zone: ZoneId): String {
     val what = gapWhat(source)
     val from = fromEpochMs
     return if (from == null) {
-        stringResource(Res.string.log_gap_before, what, timeOf(toEpochMs, zone))
+        stringResource(Res.string.log_gap_before, what, momentOf(toEpochMs, atEpochMs, zone))
     } else {
-        stringResource(Res.string.log_gap, what, timeOf(from, zone), timeOf(toEpochMs, zone))
+        stringResource(Res.string.log_gap, what, momentOf(from, atEpochMs, zone), momentOf(toEpochMs, atEpochMs, zone))
     }
 }
 
@@ -452,11 +495,15 @@ private fun LogService.label(): String = when (this) {
 @Composable
 private fun LogRecord.text(row: LogRow, zone: ZoneId): String = when (this) {
     is LogRecord.RequestReceived -> occurredAtEpochMs?.takeIf { atEpochMs - it >= 60_000 }
-        ?.let { stringResource(Res.string.log_step_received_given_at, timeOf(it, zone)) }
+        ?.let { stringResource(Res.string.log_step_received_given_at, momentOf(it, atEpochMs, zone)) }
         ?: stringResource(Res.string.log_step_received)
     is LogRecord.RequestStep -> step.text()
-    is LogRecord.ConnectionChanged -> state.text(detail)
-    is LogRecord.StreamChanged -> change.text(row)
+    is LogRecord.ConnectionChanged -> if (service == LogService.Files && state == LogConnectionState.Lost) {
+        stringResource(Res.string.log_save_failing, detail.orEmpty())
+    } else {
+        state.text(detail)
+    }
+    is LogRecord.StreamChanged -> text(row)
     is LogRecord.GapNoticed -> text(zone)
     is LogRecord.AppStopped -> crashLine ?: stringResource(Res.string.log_app_no_crash)
     is LogRecord.AppUpdated -> stringResource(Res.string.log_app_updated, from, to)
@@ -468,7 +515,7 @@ private fun LogRecord.text(row: LogRow, zone: ZoneId): String = when (this) {
 /** "Requestify stopped unexpectedly (last active 21:14)", and " · restarted" when it started itself again. */
 @Composable
 private fun LogRecord.AppStopped.title(zone: ZoneId): String =
-    stringResource(Res.string.log_app_stopped, timeOf(lastAliveEpochMs, zone)) +
+    stringResource(Res.string.log_app_stopped, momentOf(lastAliveEpochMs, atEpochMs, zone)) +
         if (restarted) stringResource(Res.string.log_app_restarted) else ""
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -494,7 +541,7 @@ private fun Details(row: LogRow, zone: ZoneId, onClose: () -> Unit) {
                 )
                 row.records.forEach { record ->
                     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.m)) {
-                        Text(timeOf(record.atEpochMs, zone), style = typography.labelLarge, color = scheme.onSurfaceVariant, modifier = Modifier.widthIn(min = 44.dp))
+                        Text(momentOf(record.atEpochMs, row.atEpochMs, zone), style = typography.labelLarge, color = scheme.onSurfaceVariant, modifier = Modifier.widthIn(min = 44.dp))
                         Text(record.text(row, zone), style = typography.bodyMedium)
                     }
                 }
@@ -519,5 +566,21 @@ internal fun shortDuration(ms: Long): String = when {
     else -> "${ms / 3_600_000} h"
 }
 
+private fun dateOf(epochMs: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate()
+
 private fun timeOf(epochMs: Long, zone: ZoneId): String =
     DateTimeFormatter.ofPattern("HH:mm").format(Instant.ofEpochMilli(epochMs).atZone(zone))
+
+/**
+ * [epochMs] in a row of [rowEpochMs]: the time alone on the row's own day, with the weekday when that is another day,
+ * and with the date when the weekday would not say which week.
+ */
+private fun momentOf(epochMs: Long, rowEpochMs: Long, zone: ZoneId): String {
+    val days = abs(ChronoUnit.DAYS.between(dateOf(epochMs, zone), dateOf(rowEpochMs, zone)))
+    val pattern = when {
+        days == 0L -> "HH:mm"
+        days < 7 -> "EEE HH:mm"
+        else -> "d MMM HH:mm"
+    }
+    return DateTimeFormatter.ofPattern(pattern, Locale.getDefault()).format(Instant.ofEpochMilli(epochMs).atZone(zone))
+}

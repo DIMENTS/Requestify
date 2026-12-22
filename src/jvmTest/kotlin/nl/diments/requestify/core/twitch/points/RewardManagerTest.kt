@@ -2,9 +2,7 @@ package nl.diments.requestify.core.twitch.points
 
 import nl.diments.requestify.core.settings.setForTest
 import java.nio.file.Path
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -15,6 +13,7 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,6 +21,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
@@ -30,11 +30,12 @@ import nl.diments.requestify.core.settings.AppLanguage
 import nl.diments.requestify.core.settings.ChannelPointsSettings
 import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.SettingsStore
+import nl.diments.requestify.core.settings.TwitchAccount
 import nl.diments.requestify.core.settings.TwitchSettings
 import nl.diments.requestify.core.storage.JsonFileStore
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.twitch.eventsub.EventSubEvent
 
-@OptIn(ExperimentalPathApi::class)
 class RewardManagerTest {
     private lateinit var dir: Path
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -45,7 +46,7 @@ class RewardManagerTest {
 
     @AfterTest fun tearDown() {
         scope.cancel()
-        dir.deleteRecursively()
+        dir.deleteTestDir() // the manager's threads can still be saving what a test saw in memory
     }
 
     private class Harness(dir: Path, scope: CoroutineScope, language: AppLanguage, points: ChannelPointsSettings) {
@@ -253,6 +254,7 @@ class RewardManagerTest {
     fun rewardUpdatedOnTwitchIsAdopted() = runBlocking {
         val h = harness(points = managedPoints).withOwnReward()
         h.manager.start()
+        eventually("listening") { h.events.subscriptionCount.value == 1 }
         eventually("the first sync") { h.helix.patches.isNotEmpty() }
         val edited = h.helix.reward("rw-1", title = "Request a song", cost = 750, prompt = "Artist - title").copy(isPaused = true)
         h.helix.rewards[0] = edited // as it is on Twitch after the streamer's edit
@@ -273,7 +275,7 @@ class RewardManagerTest {
     fun rewardRemovedShowsCreateAgain() = runBlocking {
         val h = harness(points = managedPoints)
         h.manager.start()
-        Thread.sleep(100)
+        eventually("listening") { h.events.subscriptionCount.value == 1 }
         h.events.emit(EventSubEvent.RewardRemoved("rw-other"))
         Thread.sleep(100)
         assertFalse(h.points.rewardRemoved)
@@ -340,6 +342,52 @@ class RewardManagerTest {
     }
 
     @Test
+    fun theChannelOfEveryLinkedRewardIsRemembered() = runBlocking {
+        val h = harness()
+        fun logIn(userId: String) =
+            h.settings.setForTest { it.copy(twitch = it.twitch.copy(account = TwitchAccount(userId, "login$userId", "Name $userId"))) }
+        logIn("42")
+        h.manager.createNew()
+        logIn("43")
+        h.manager.link(ScannedReward(h.helix.reward("rw-9"), manageable = true))
+        assertEquals(mapOf("new-1" to "42", "rw-9" to "43"), h.points.rewardOwners)
+
+        // Linked by an older version, which did not remember it: Twitch taking a change of it says whose it is.
+        val old = harness(points = managedPoints).withOwnReward()
+        old.settings.setForTest { it.copy(twitch = it.twitch.copy(account = TwitchAccount("42", "l", "N"))) }
+        old.helix.updateStatus = 404 // not of this channel
+        old.manager.start()
+        eventually("asked") { old.points.rewardRemoved }
+        assertEquals(emptyMap(), old.points.rewardOwners)
+        old.manager.stop() // it may not have seen the removal yet, and would then not see that it is undone either
+        old.helix.updateStatus = 200
+        old.settings.setForTest { it.copy(twitch = it.twitch.copy(channelPoints = managedPoints)) }
+        old.manager.start()
+        eventually("remembered") { old.points.rewardOwners == mapOf("rw-1" to "42") }
+        old.manager.stop()
+    }
+
+    /** Chat, cheers and redemptions come over the same flow, and its emitter waits for the slowest listener. */
+    @Test
+    fun aSlowRewardUpdateHoldsUpNoOtherEvent() = runBlocking {
+        val h = harness(points = managedPoints).withOwnReward()
+        h.manager.start()
+        eventually("listening") { h.events.subscriptionCount.value == 1 }
+        eventually("in step") { h.helix.patches.isNotEmpty() }
+        val twitchAnswers = CompletableDeferred<Unit>()
+        h.helix.updateHold = twitchAnswers
+        h.events.emit(EventSubEvent.RewardUpdated(h.helix.reward("rw-1").copy(isPaused = true))) // paused on Twitch: the app undoes it
+        eventually("the change is on its way") { h.helix.patches.size == 2 }
+
+        withTimeout(5_000) { repeat(100) { h.events.emit(EventSubEvent.StreamOnline) } }
+        h.events.emit(EventSubEvent.RewardRemoved("rw-1"))
+        assertFalse(h.points.rewardRemoved, "in order: after the update")
+        twitchAnswers.complete(Unit)
+        eventually("handled after it") { h.points.rewardRemoved }
+        h.manager.stop()
+    }
+
+    @Test
     fun aRefusedLoginIsRetriedLikeAnyFailure() = runBlocking {
         val h = harness(points = managedPoints).withOwnReward()
         h.helix.updateStatus = 401 // a 401 that the forced refresh does not cure
@@ -375,6 +423,27 @@ class RewardManagerTest {
         assertTrue(h.helix.rewards.single().isPaused)
         h.manager.resumeAfterExitPause() // the logout could not go on: still logged in
         assertEquals(h.open.value, !h.helix.rewards.single().isPaused, "back to what the requests want (open: not paused)")
+    }
+
+    @Test
+    fun twitchReportingTheExitPauseDoesNotUndoIt() = runBlocking {
+        val h = harness(points = managedPoints).withOwnReward()
+        h.manager.start()
+        eventually("listening") { h.events.subscriptionCount.value == 1 }
+        eventually("the first sync") { h.helix.patches.isNotEmpty() }
+        h.manager.pauseForExit()
+        val sent = h.helix.patches.size
+
+        // Requests are still open, and everything keeps running until the exit.
+        h.events.emit(EventSubEvent.RewardUpdated(h.helix.rewards.single().copy(title = "Renamed")))
+        eventually("the event") { h.points.title == "Renamed" }
+        h.manager.setEnabled(true) // waits its turn, so the event is handled
+        assertEquals(sent, h.helix.patches.size, "nothing sent after the pause")
+        assertTrue(h.helix.rewards.single().isPaused)
+
+        h.manager.stop() // that was a logout; the next login starts it again
+        h.manager.start()
+        eventually("the reward to follow the requests again") { !h.helix.rewards.single().isPaused }
     }
 
     @Test

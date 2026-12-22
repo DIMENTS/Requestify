@@ -60,6 +60,11 @@ class AboutCardTest {
         onNodeWithText("Update now").assertIsNotEnabled()
         onNodeWithText("You can update while you're offline and requests are closed").assertIsDisplayed()
 
+        // Also shown to someone who is offline already, in the ten minutes a dropped stream may still come back in.
+        state = UpdateState.WaitingForOffline(AppVersion(0, 2, 1))
+        waitForIdle()
+        onNodeWithText("Version 0.2.1 found; it downloads once your stream has really ended (ten minutes offline).").assertIsDisplayed()
+
         state = UpdateState.InstallFailed(AppVersion(0, 2, 1), page)
         waitForIdle()
         onNodeWithText("Update failed").assertIsDisplayed()
@@ -127,6 +132,17 @@ class AboutCardTest {
         }
         onNodeWithText("Version 0.3.1 is ready").assertIsDisplayed()
         onNodeWithText("Checking for updates did not work just now.").assertIsDisplayed()
+    }
+
+    @Test
+    fun anInstallThatCouldNotStartIsSaid() = runDesktopComposeUiTest(width = 900, height = 900) {
+        setContent {
+            RequestifyTheme(BrandSeed, dark = true) {
+                AboutCard("0.3.0", UpdateState.Ready(AppVersion(0, 3, 1), "notes", page), canInstallNow = true, hasWizard = false, actions = AboutActions(), installNotStarted = true)
+            }
+        }
+        onNodeWithText("Update now").assertIsEnabled()
+        onNodeWithText("The update couldn't start. Try again, or download it yourself under What's new.").assertIsDisplayed()
     }
 
     @Test

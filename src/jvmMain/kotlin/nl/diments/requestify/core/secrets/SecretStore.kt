@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -22,6 +23,13 @@ interface SecretStore {
     fun put(key: String, value: String)
     fun remove(key: String)
 
+    /**
+     * True while the saved secrets could not be read yet: a [get] that finds nothing then does not mean that nothing is
+     * saved. They are in place before this turns false, so whoever found nothing looks again then. Never true for a
+     * store that keeps nothing on disk.
+     */
+    val loadFailed: StateFlow<Boolean> get() = NEVER_FAILED
+
     /** Set while the secrets cannot be saved; never for a store that keeps nothing on disk. */
     val saveProblem: StateFlow<SaveProblem?> get() = NO_PROBLEM
 
@@ -34,6 +42,9 @@ interface SecretStore {
 
 /** The save problem of a store that keeps nothing on disk: never one. */
 private val NO_PROBLEM: StateFlow<SaveProblem?> = MutableStateFlow(null)
+
+/** [SecretStore.loadFailed] of a store that keeps nothing on disk. */
+private val NEVER_FAILED: StateFlow<Boolean> = MutableStateFlow(false)
 
 object SecretKeys {
     const val SPOTIFY_REFRESH_TOKEN = "spotify.refresh_token"
@@ -68,9 +79,9 @@ class DpapiSecretStore(
     private var plain: Map<String, String> = emptyMap()
     private var undecryptable: Map<String, String> = emptyMap()
 
-    /** True while the file could not be read; written under this, read by the re-read loop too. */
-    @Volatile
-    private var loadFailed = true
+    /** True until the file is read; written under this. */
+    private val _loadFailed = MutableStateFlow(true)
+    override val loadFailed: StateFlow<Boolean> = _loadFailed.asStateFlow()
 
     init {
         readDecrypted()?.let(::adopt)
@@ -81,7 +92,7 @@ class DpapiSecretStore(
     override val saveProblem: StateFlow<SaveProblem?> get() = writer.problem
 
     init {
-        if (loadFailed) context.scope.launch(context.io) { readAgainUntilItWorks() }
+        if (_loadFailed.value) context.scope.launch(context.io) { readAgainUntilItWorks() }
     }
 
     @Synchronized
@@ -89,14 +100,14 @@ class DpapiSecretStore(
 
     @Synchronized
     override fun put(key: String, value: String) {
-        if (loadFailed) throw StoreReadException(store.path, IOException("secrets.json cannot be read yet"))
+        if (_loadFailed.value) throw StoreReadException(store.path, IOException("secrets.json cannot be read yet"))
         plain = plain + (key to value)
         writer.save(Saved(plain, undecryptable))
     }
 
     @Synchronized
     override fun remove(key: String) {
-        if (loadFailed) throw StoreReadException(store.path, IOException("secrets.json cannot be read yet"))
+        if (_loadFailed.value) throw StoreReadException(store.path, IOException("secrets.json cannot be read yet"))
         if (key !in plain && key !in undecryptable) return
         plain = plain - key
         undecryptable = undecryptable - key
@@ -137,7 +148,7 @@ class DpapiSecretStore(
     private fun adopt(loaded: Loaded) {
         plain = loaded.plain
         undecryptable = loaded.undecryptable
-        loadFailed = false
+        _loadFailed.value = false
     }
 
     private suspend fun readAgainUntilItWorks() {

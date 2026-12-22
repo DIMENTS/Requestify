@@ -264,7 +264,7 @@ class EventSubClientTest {
         assertEquals(listOf(DEFAULT_URL, DEFAULT_URL), h.connector.urls, "a fresh connection, not a reconnect URL")
         assertEquals(35_000L, h.connector.attempts[1])
         assertEquals(1, first.closes)
-        assertEquals(EventSubState.Disconnected(35_000), h.client.state.value)
+        assertEquals(EventSubState.Disconnected(0, noticedAtEpochMs = 35_000), h.client.state.value)
 
         val second = h.connector.last
         second.push(welcome("S2"))
@@ -300,6 +300,47 @@ class EventSubClientTest {
         runCurrent()
         assertEquals(2, h.connector.urls.size)
         assertEquals(95_000L, h.connector.attempts[1])
+    }
+
+    /** A connection that dies without a word shows by its silence only: what Twitch sent meanwhile is missed too. */
+    @Test
+    fun aLostConnectionCountsFromWhenTwitchWasLastHeard() = runTest {
+        val h = Harness(this)
+        h.client.start()
+        runCurrent()
+        val old = h.connector.last
+        old.push(welcome("S1", keepaliveSeconds = 30))
+        runCurrent()
+        advanceTimeBy(20_000)
+        old.push(chat("n1"))
+        runCurrent()
+        old.push(reconnect(RECONNECT_URL))
+        runCurrent()
+        val new = h.connector.last
+        advanceTimeBy(5_000)
+        new.push(welcome("S1", keepaliveSeconds = 30))
+        runCurrent()
+        advanceTimeBy(15_000)
+        new.push(keepalive())
+        runCurrent()
+
+        h.connector.failNext = 3
+        advanceTimeBy(35_000)
+        runCurrent()
+        val lost = EventSubState.Disconnected(40_000, noticedAtEpochMs = 75_000)
+        assertEquals(lost, h.client.state.value)
+        advanceTimeBy(3_000) // it stays the same while reconnecting fails
+        runCurrent()
+        assertEquals(1, h.states.count { it is EventSubState.Disconnected })
+
+        advanceTimeBy(4_000)
+        runCurrent()
+        h.connector.last.push(welcome("S2", keepaliveSeconds = 30))
+        runCurrent()
+        assertEquals(EventSubState.Connected, h.client.state.value)
+        advanceTimeBy(35_000) // silent from the welcome on
+        runCurrent()
+        assertEquals(EventSubState.Disconnected(82_000, noticedAtEpochMs = 117_000), h.client.state.value)
     }
 
     @Test
@@ -399,7 +440,7 @@ class EventSubClientTest {
         h.connector.failNext = 2
         h.connector.last.drop()
         runCurrent()
-        assertEquals(EventSubState.Disconnected(121_000), h.client.state.value)
+        assertEquals(EventSubState.Disconnected(91_000, noticedAtEpochMs = 121_000), h.client.state.value)
         advanceTimeBy(3_000)
         runCurrent()
         assertEquals(listOf(121_000L, 122_000, 124_000), h.connector.attempts.drop(8))
@@ -471,9 +512,12 @@ class EventSubClientTest {
         runCurrent()
         assertEquals(4, h.subs.size)
 
+        var heardFrom = 0
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { h.client.rewardSubscribed.collect { heardFrom = h.subs.size } }
         h.rewardId = "rw-2"
         h.client.rewardChanged()
         runCurrent()
+        assertEquals(7, heardFrom, "said once all of them are in place")
         val reward = mapOf("broadcaster_user_id" to BROADCASTER, "reward_id" to "rw-2")
         assertEquals(
             listOf(

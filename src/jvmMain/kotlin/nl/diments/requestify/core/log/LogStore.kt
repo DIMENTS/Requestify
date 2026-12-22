@@ -1,6 +1,7 @@
 package nl.diments.requestify.core.log
 
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -11,10 +12,11 @@ import java.time.ZoneId
 import java.time.format.DateTimeParseException
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
+import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
-import kotlin.io.path.readLines
+import kotlin.io.path.readBytes
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -75,17 +77,20 @@ class LogStore(
         wake.trySend(Unit)
     }
 
-    /** Every record within the retention, oldest day first, each day in the order written. A corrupt line is skipped. */
+    /**
+     * Every record within the retention, oldest day first, each day in the order written. A corrupt line is skipped,
+     * also one that is no longer UTF-8 (a write cut off inside a character).
+     */
     suspend fun readAll(): List<LogRecord> = withContext(io) {
         if (!dir.isDirectory()) return@withContext emptyList()
         val oldest = today().minusDays(retentionDays.toLong())
         dayFiles().filter { (date, _) -> !date.isBefore(oldest) }.sortedBy { it.first }.flatMap { (_, file) ->
-            val lines = try {
-                file.readLines(StandardCharsets.UTF_8)
+            val text = try {
+                String(file.readBytes(), StandardCharsets.UTF_8)
             } catch (_: IOException) {
-                emptyList()
+                ""
             }
-            lines.mapNotNull { line ->
+            text.lineSequence().mapNotNull { line ->
                 if (line.isBlank()) return@mapNotNull null
                 try {
                     AppJson.instance.decodeFromString(LogRecord.serializer(), line)
@@ -152,9 +157,12 @@ class LogStore(
         for ((date, group) in consecutiveDays(batch)) {
             try {
                 dir.createDirectories()
-                val text = group.joinToString("") { AppJson.instance.encodeToString(LogRecord.serializer(), it.second) + "\n" }
+                val file = dir.resolve("$date.jsonl")
+                val text = group.joinToString("", prefix = if (endsInsideALine(file)) "\n" else "") {
+                    AppJson.instance.encodeToString(LogRecord.serializer(), it.second) + "\n"
+                }
                 Files.write(
-                    dir.resolve("$date.jsonl"),
+                    file,
                     text.toByteArray(StandardCharsets.UTF_8),
                     StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.WRITE,
                 )
@@ -175,6 +183,20 @@ class LogStore(
         }
         if (empty) _writeError.value = null
         return empty
+    }
+
+    /**
+     * Whether [file]'s last line has no newline: a write was cut off (a power loss, a full disk). What is written next
+     * then starts on a line of its own, so only the broken line is lost.
+     */
+    private fun endsInsideALine(file: Path): Boolean {
+        if (!file.exists()) return false
+        return Files.newByteChannel(file, StandardOpenOption.READ).use { channel ->
+            if (channel.size() == 0L) return@use false
+            val last = ByteBuffer.allocate(1)
+            channel.position(channel.size() - 1).read(last)
+            last.get(0) != '\n'.code.toByte()
+        }
     }
 
     /** [batch] split into runs of the same local day, in order. */

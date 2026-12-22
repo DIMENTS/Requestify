@@ -61,12 +61,14 @@ class NowPlayingPaneTest {
         clock: () -> Long,
         modifier: Modifier = Modifier.width(320.dp),
         compact: Boolean = false,
+        canSkip: Boolean = nowPlaying != null,
+        onSkip: () -> Unit = {},
         onBlock: (BlockTarget) -> Unit = {},
     ) {
         RequestifyTheme(BrandSeed, dark = true) {
             NowPlayingPane(
-                nowPlaying, onPrevious = {}, onTogglePause = {}, onSkip = {}, onBlock = onBlock,
-                modifier = modifier, compact = compact, clock = clock,
+                nowPlaying, onPrevious = {}, onTogglePause = {}, onSkip = onSkip, onBlock = onBlock,
+                modifier = modifier, compact = compact, canSkip = canSkip, clock = clock,
             )
         }
     }
@@ -307,6 +309,15 @@ class NowPlayingPaneTest {
         for (button in listOf("Block", "Previous", "Play", "Skip")) onNodeWithContentDescription(button).assertIsEnabled()
     }
 
+    @Test
+    fun aLocalFileCanBeSkipped() = runComposeUiTest {
+        var skips = 0
+        setContent { Pane(nowPlaying = null, clock = { 0L }, canSkip = true, onSkip = { skips++ }) }
+        for (button in listOf("Block", "Previous", "Play")) onNodeWithContentDescription(button).assertIsNotEnabled()
+        onNodeWithContentDescription("Skip").assertIsEnabled().performClick()
+        assertEquals(1, skips)
+    }
+
     private val viewerRequest by lazy {
         Request("r2", midnightCity.copy(artistIds = listOf("m83")), Requester("StreamFan", "streamfan", "42"), RequestSource.CHAT, null, createdAtEpochMs = 1L)
     }
@@ -337,6 +348,24 @@ class NowPlayingPaneTest {
         onNodeWithText("Block artist and skip").assertIsDisplayed()
         onNodeWithText("Block @streamfan").assertDoesNotExist()
         onNodeWithText("Block viewer").assertDoesNotExist()
+    }
+
+    @Test
+    fun anOpenBlockMenuBlocksTheSongItWasOpenedOn() = runComposeUiTest {
+        val blocked = mutableListOf<BlockTarget>()
+        var nowPlaying by mutableStateOf<NowPlaying?>(polled(60_000, viewerRequest))
+        setContent { Pane(nowPlaying, clock = { mainClock.currentTime }, onBlock = { blocked += it }) }
+        onNodeWithContentDescription("Block").performClick()
+
+        nowPlaying = polled(0).copy(track = midnightCity.copy(id = "t2", name = "Wait")) // the next song starts
+        waitForIdle()
+        onNodeWithText("Block song and skip").performClick()
+        waitForIdle()
+        assertEquals(listOf<BlockTarget>(BlockTarget.Song(midnightCity)), blocked)
+
+        onNodeWithContentDescription("Block").performClick()
+        onNodeWithText("Block song and skip").performClick()
+        assertEquals("t2", (blocked.last() as BlockTarget.Song).track.id, "opened again, it is about the song that plays now")
     }
 
     /** The art's bounds one frame after the track changes, and once it has settled. */

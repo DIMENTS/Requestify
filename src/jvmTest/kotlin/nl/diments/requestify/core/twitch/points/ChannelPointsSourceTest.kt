@@ -15,7 +15,10 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -81,6 +84,8 @@ class ChannelPointsSourceTest {
         val outbox: RedemptionOutbox,
         val source: ChannelPointsSource,
         val freshSessions: MutableSharedFlow<Unit>,
+        val rewardSubscribed: MutableSharedFlow<Unit>,
+        val openKnown: MutableStateFlow<Boolean>,
     ) {
         val sends get() = rig.twitch.sends
         val outboxed: List<OutboxEntry> get() = outbox.entries.value
@@ -110,6 +115,8 @@ class ChannelPointsSourceTest {
         helix.unfulfilled += waiting
         val outbox = RedemptionOutbox(outboxFile(), helix.api, backgroundScope, context = inCallerSaveContext())
         val freshSessions = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+        val rewardSubscribed = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+        val openKnown = MutableStateFlow(true)
         val source = ChannelPointsSource(
             events = rig.events,
             freshSessions = freshSessions,
@@ -122,13 +129,15 @@ class ChannelPointsSourceTest {
             sender = rig.sender,
             scope = backgroundScope,
             clock = { testScheduler.currentTime },
+            rewardSubscribed = rewardSubscribed,
+            openKnown = openKnown,
         )
         rig.sender.start()
         if (start) {
             source.startSession() // starts the lifecycle part too
             runCurrent()
         }
-        return Harness(rig, helix, outbox, source, freshSessions)
+        return Harness(rig, helix, outbox, source, freshSessions, rewardSubscribed, openKnown)
     }
 
     /** A Channel Points request of Requestify's own reward, as a request saved by an earlier run. */
@@ -237,6 +246,133 @@ class ChannelPointsSourceTest {
         settle()
         assertTrue(h.rig.settings.settings.value.twitch.channelPoints.rewardRemoved)
         assertEquals(REWARD, h.rig.settings.settings.value.twitch.channelPoints.rewardId, "not recreated by itself")
+    }
+
+    private fun TestScope.listed(h: Harness, times: Int) {
+        awaitUntil("the list asked $times times") { h.helix.lists.size == times }
+        settle()
+    }
+
+    @Test
+    fun aCatchUpTwitchDoesNotAnswerIsTriedAgain() = runTest {
+        val h = harness(start = false, waiting = listOf(waiting("redN", link(idA), "v1")))
+        h.helix.listStatus = 500
+        h.source.startSession()
+        listed(h, 1)
+        h.redeem("live", link(idB))
+        awaitUntil("a new redemption does not wait for it") { h.rig.queued.size == 1 }
+
+        advanceTimeBy(5_001)
+        listed(h, 2)
+        h.helix.listStatus = 200
+        advanceTimeBy(9_000)
+        settle()
+        assertEquals(2, h.helix.lists.size, "10 s the second time")
+        advanceTimeBy(1_001)
+        awaitUntil("queued") { h.rig.queued.size == 2 }
+        assertEquals(listOf("live", "redN"), h.rig.queued.map { it.id })
+        advanceTimeBy(600_000)
+        settle()
+        assertEquals(3, h.helix.lists.size, "answered: not asked again")
+    }
+
+    @Test
+    fun aFreshSessionsCatchUpTakesThePlaceOfTheWaitingOne() = runTest {
+        val h = harness(start = false)
+        h.helix.listStatus = 500
+        h.source.startSession()
+        listed(h, 1)
+        advanceTimeBy(1_000)
+        h.freshSessions.emit(Unit)
+        listed(h, 2)
+        advanceTimeBy(6_000)
+        settle()
+        assertEquals(2, h.helix.lists.size, "one waits at a time")
+        advanceTimeBy(5_000)
+        listed(h, 3)
+
+        h.source.stopSession()
+        advanceTimeBy(600_000)
+        settle()
+        assertEquals(3, h.helix.lists.size, "nothing without a session")
+    }
+
+    @Test
+    fun aCatchUpTwitchRefusesIsNotTriedAgain() = runTest {
+        val h = harness(start = false)
+        h.helix.listStatus = 403
+        h.source.startSession()
+        listed(h, 1)
+        advanceTimeBy(600_000)
+        settle()
+        assertEquals(1, h.helix.lists.size)
+    }
+
+    @Test
+    fun switchingChannelPointsOnPicksUpWhatWaited() = runTest {
+        val h = harness(start = false, waiting = listOf(waiting("redN", link(idA), "v1")))
+        fun switch(on: Boolean) =
+            h.rig.settings.setForTest { it.copy(twitch = it.twitch.copy(channelPoints = it.twitch.channelPoints.copy(enabled = on))) }
+        switch(false)
+        h.source.startSession()
+        listed(h, 1)
+        assertTrue(h.rig.queued.isEmpty(), "switched off: it waits")
+
+        switch(true)
+        awaitUntil("queued") { h.rig.queued.singleOrNull()?.id == "redN" }
+    }
+
+    @Test
+    fun linkingAnotherRewardPicksUpWhatWaited() = runTest {
+        val h = harness()
+        listed(h, 1)
+        h.helix.unfulfilled += Redemption("redN", "rw2", "v1", "login_v1", "Name v1", link(idA), redeemedAtEpochMs = 1_000)
+        h.rig.settings.setForTest { it.copy(twitch = it.twitch.copy(channelPoints = it.twitch.channelPoints.copy(rewardId = "rw2"))) }
+        h.rewardSubscribed.emit(Unit) // from now on its events are heard
+        awaitUntil("queued") { h.rig.queued.singleOrNull()?.id == "redN" }
+        assertEquals(listOf(REWARD, "rw2"), h.helix.lists)
+    }
+
+    @Test
+    fun aRestartDuringTheStreamRefundsNothingBeforeTwitchSaysItIsLive() = runTest {
+        val h = harness(start = false, waiting = listOf(waiting("redN", link(idA), "v1")))
+        h.rig.open.value = false
+        h.openKnown.value = false
+        h.source.startSession()
+        h.redeem("live", link(idB))
+        advanceTimeBy(20_000)
+        settle()
+        assertTrue(h.outboxed.isEmpty(), "closed only because nobody knows yet")
+
+        h.rig.open.value = true
+        h.openKnown.value = true
+        awaitUntil("both queued") { h.rig.queued.size == 2 }
+        assertEquals(listOf("redN", "live"), h.rig.queued.map { it.id })
+        assertTrue(h.outboxed.isEmpty())
+    }
+
+    @Test
+    fun aRedemptionIsAnsweredWithinHalfAMinuteAlsoWhenTwitchDoesNotSay() = runTest {
+        val h = harness(start = false, waiting = listOf(waiting("redN", link(idA), "v1")))
+        h.rig.open.value = false
+        h.openKnown.value = false
+        h.source.startSession()
+        advanceTimeBy(30_001)
+        awaitUntil("refunded") { h.outboxed.isNotEmpty() }
+        h.redeem("live", link(idB))
+        awaitUntil("the next one at once") { h.outboxed.size == 2 }
+    }
+
+    @Test
+    fun aRequestCommandTypedInTheRewardIsNoPartOfTheSong() = runTest {
+        val h = harness()
+        h.redeem("red1", " !SR mr brightside")
+        awaitUntil("answered") { h.sends.isNotEmpty() }
+        assertEquals(listOf("search:mr brightside:5"), h.rig.catalog.calls)
+
+        h.redeem("red2", "!song for you", viewer = "u2") // no request: a title may start like this
+        awaitUntil("answered too") { h.sends.size == 2 }
+        assertEquals("search:!song for you:5", h.rig.catalog.calls.last())
     }
 
     @Test
@@ -394,6 +530,8 @@ class ChannelPointsSourceTest {
         val h = harness()
         h.rig.open.value = false
         h.outbox.start()
+        val handled = mutableListOf<String>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { h.rig.intake.records.collect { handled += it.incoming.id } }
         h.helix.unfulfilled += waiting("red1", link(idA), "u1") // Twitch still lists it until the refund is in
         h.redeem("red1", link(idA))
         h.redeem("red1", link(idA))
@@ -405,7 +543,8 @@ class ChannelPointsSourceTest {
         settle()
         assertEquals(1, h.sends.size)
         assertEquals(1, h.rig.rejectedEntries.size)
-        assertTrue(h.rig.catalog.calls.size == 1, "resolved once: ${h.rig.catalog.calls}")
+        assertEquals(listOf("red1"), handled, "handled once")
+        assertTrue(h.rig.catalog.calls.isEmpty(), "Spotify is not asked while requests are closed: ${h.rig.catalog.calls}")
         assertTrue(h.helix.patches.all { it.redemptionId == "red1" && it.status == "CANCELED" }, "${h.helix.patches}")
     }
 
@@ -486,6 +625,53 @@ class ChannelPointsSourceTest {
 
         assertEquals(listOf("red1:CANCELED"), h.helix.patches.map { "${it.redemptionId}:${it.status}" })
         assertTrue(h.outboxed.isEmpty())
+    }
+
+    @Test
+    fun aRemovedRedemptionThatIsPutBackIsRefundedOnce() = runTest {
+        val h = harness()
+        h.redeem("red1", link(idA))
+        awaitUntil("queued") { h.rig.queued.isNotEmpty() }
+        h.rig.controller.remove("red1") { h.rig.intake.putBack(it) } // undone at once
+        awaitUntil("refunded") { h.outboxed.isNotEmpty() }
+        val back = h.rig.queued.single()
+        assertEquals("red1", back.originId)
+        assertNull(back.sourceRef)
+
+        playHead(h, back.id)
+        h.rig.player.plays(track(idZ, "Zulu"), progressMs = 500) // and it ends
+        settle()
+        h.rig.intake.playAgain(back)
+        settle()
+        h.rig.controller.remove(h.rig.queued.single().id) // out once more
+        settle()
+        assertEquals(listOf(OutboxEntry(REWARD, "red1", CANCELED)), h.outboxed, "the viewer has the points: nothing more to settle")
+
+        h.freshSessions.emit(Unit) // the catch-up
+        settle()
+        assertEquals(listOf(OutboxEntry(REWARD, "red1", CANCELED)), h.outboxed)
+    }
+
+    @Test
+    fun aRedemptionThatSpotifyNeverPlaysIsRefunded() = runTest {
+        val h = harness()
+        h.rig.intake.start()
+        h.redeem("red1", link(idA))
+        awaitUntil("queued") { h.rig.queued.isNotEmpty() }
+        h.rig.controller.enqueue(cp("red2", idZ, "v2").copy(sourceRef = null)) // the next one, which waits for it
+        for (song in 0..11) {
+            val listed = (song + 1..song + 20).map { track("own-$it", "Own") }
+            h.rig.player.queueTracks = SpotifyResult.Ok(listed)
+            h.rig.player.userQueueResult = SpotifyResult.Ok(listed.map { it.id })
+            h.rig.player.plays(track("own-$song", "Own"), progressMs = 190_000)
+            if (song == 0) h.rig.controller.start()
+            advanceTimeBy(15_000)
+            runCurrent()
+        }
+        settle()
+        assertEquals("red2", h.rig.controller.handedOver.value?.id)
+        assertEquals(listOf(OutboxEntry(REWARD, "red1", CANCELED)), h.outboxed)
+        assertEquals(listOf(true), h.rig.rejectedEntries.map { it.refunded })
     }
 
     @Test

@@ -1,8 +1,13 @@
 package nl.diments.requestify.core.blacklist
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import nl.diments.requestify.core.model.RejectReason
+import nl.diments.requestify.core.model.Request
+import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.model.Track
 
@@ -31,5 +36,19 @@ class BlacklistTest {
         assertTrue(list.blocksViewer(Requester("Renamed", "newname", "u1")))
         assertFalse(list.blocksViewer(Requester("Kaas", "kaas", "u2")))
         assertFalse(list.blocksViewer(Requester("Kaas", "kaas", null)))
+    }
+
+    @Test
+    fun aRequestIsBlockedForItsViewerFirstAndNeverWhenTheStreamerWantsIt() {
+        val request = Request("r1", track(listOf("X"), listOf("a1")), Requester("Kaas", "kaas", "u1"), RequestSource.CHAT, null, 1)
+        val track = Blacklist(tracks = listOf(BlockedTrack(request.track, 1)))
+        val artist = Blacklist(artists = listOf(BlockedArtist("a1", "X", 1)))
+        val all = Blacklist(track.tracks, artist.artists, listOf(BlockedViewer("u1", "kaas", 1)))
+        assertNull(Blacklist().blockOf(request))
+        assertEquals(RejectReason.TrackBlocked, track.blockOf(request))
+        assertEquals(RejectReason.ArtistBlocked, artist.blockOf(request))
+        assertEquals(RejectReason.ViewerBlocked, all.blockOf(request))
+        assertNull(all.blockOf(request.copy(source = RequestSource.MANUAL)))
+        assertNull(all.blockOf(request.copy(rulesWaived = true)))
     }
 }

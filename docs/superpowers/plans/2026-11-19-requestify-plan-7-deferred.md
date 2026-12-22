@@ -17,7 +17,7 @@
 - **Paths:** relative to `src/jvmMain/kotlin/nl/diments/requestify/` and `src/jvmTest/kotlin/nl/diments/requestify/`.
 - **Strings:** every new string goes in both `strings.xml` files with identical keys. Dutch says "Kanaalpunten", never "Channel Points".
 - **Saved formats:** no new saved fields or enum values (none are needed).
-- **Commits:** no `Co-Authored-By` trailer and no mention of Claude. Work on branch `plan-7-deferred` only; no push or merge until the user says so.
+- **Commits:** no `Co-Authored-By` trailer and no mention of tools. Work on branch `plan-7-deferred` only; no push or merge until the user says so.
 - **Parallel work:** a parallel session (`ui-audit`) edits UI layout on its own branch. Keep the UI changes here to text and logic.
 - **Test command:** `./gradlew jvmTest --tests "<pattern>"`. Run the whole suite at the end.
 

@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -62,6 +63,7 @@ import nl.diments.requestify.resources.home_queue_total
 import nl.diments.requestify.resources.queue_no_requests_yet
 import nl.diments.requestify.resources.queue_then_in_spotify
 import nl.diments.requestify.ui.common.AppIcons
+import nl.diments.requestify.ui.common.KeepTopInView
 import nl.diments.requestify.ui.common.ProblemBanner
 import nl.diments.requestify.ui.common.formatDuration
 import nl.diments.requestify.ui.theme.Spacing
@@ -77,8 +79,9 @@ private enum class QueueTab { Queue, Played, Rejected }
 
 /**
  * Left side of Home: the queue (drag to reorder, X to remove) with the request Spotify already has on top and
- * what Spotify itself plays after the requests below, the played history and the field to add a track. Spotify's
- * status is in the title bar.
+ * what Spotify itself plays after the requests below, the played history and the field to add a track. A removal can be
+ * undone from a snackbar at the bottom ([HomeUiState.undo]): over the list, and over the add field too where banners leave
+ * the list no room. Spotify's status is in the title bar.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -93,70 +96,93 @@ fun QueuePane(
     onDismiss: (String) -> Unit,
     onMove: (id: String, toIndex: Int) -> Unit,
     modifier: Modifier = Modifier,
+    onPlayAgain: (Request) -> Unit = {},
+    onUndo: (Undo) -> Unit = {},
+    onUndoClose: (Undo) -> Unit = {},
+    onUndoHeld: (Boolean) -> Unit = {},
     addFieldFocus: FocusRequester = remember { FocusRequester() },
     /** The narrow layout: problem banners take one line, so the queue keeps its room. */
     compact: Boolean = false,
 ) {
     var tab by rememberSaveable { mutableStateOf(QueueTab.Queue) }
+    var typing by remember { mutableStateOf(false) }
     val motion = MaterialTheme.motionScheme
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(Spacing.l)) {
-        Column(verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
-            Text(stringResource(Res.string.home_queue_title), style = MaterialTheme.typography.headlineMediumEmphasized)
-            Row {
-                QueueTabs(tab, queueSize = state.queue.size, rejectedBadge = state.rejectedBadge, onSelect = { tab = it }, Modifier.alignByBaseline())
-                Spacer(Modifier.weight(1f))
-                if (state.queueDurationMs > 0) {
-                    Text(
-                        stringResource(Res.string.home_queue_total, formatDuration(state.queueDurationMs)),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.alignByBaseline(),
+    Box(modifier) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Spacing.l)) {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
+                Text(stringResource(Res.string.home_queue_title), style = MaterialTheme.typography.headlineMediumEmphasized)
+                Row {
+                    QueueTabs(tab, queueSize = state.queue.size, rejectedBadge = state.rejectedBadge, onSelect = { tab = it }, Modifier.alignByBaseline())
+                    Spacer(Modifier.weight(1f))
+                    if (state.queueDurationMs > 0) {
+                        Text(
+                            stringResource(Res.string.home_queue_total, formatDuration(state.queueDurationMs)),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.alignByBaseline(),
+                        )
+                    }
+                }
+            }
+            AnimatedVisibility(
+                visible = state.loadFailing,
+                enter = motion.appear(),
+                exit = motion.disappear(),
+            ) {
+                ProblemBanner(stringResource(Res.string.home_load_failing), compact = compact)
+            }
+            AnimatedVisibility(
+                visible = state.blockFailing,
+                enter = motion.appear(),
+                exit = motion.disappear(),
+            ) {
+                ProblemBanner(stringResource(Res.string.home_block_failing), compact = compact)
+            }
+            AddTrackField(
+                results = state.results,
+                resultsStale = state.lookingUp,
+                message = state.addMessage,
+                onInput = onAddInput,
+                onSubmit = onAddSubmit,
+                onPick = onAddTrack,
+                focusRequester = addFieldFocus,
+                modifier = Modifier.onFocusChanged { typing = it.hasFocus },
+            )
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = { motion.fadeThrough() using motion.sizeTransform(clip = true) },
+                modifier = Modifier.weight(1f),
+            ) { shown ->
+                when (shown) {
+                    QueueTab.Queue -> QueueList(
+                        queue = state.queue,
+                        handedOver = state.handedOver,
+                        handedOverRemovable = state.handedOverRemovable,
+                        upcoming = state.upcoming,
+                        onRemove = onRemove,
+                        onBlock = onBlock,
+                        onMove = onMove,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    QueueTab.Played -> PlayedList(state.history, onPlayAgain, Modifier.fillMaxSize())
+                    QueueTab.Rejected -> RejectedList(
+                        entries = state.rejected,
+                        onAddAnyway = onAddAnyway,
+                        onDismiss = onDismiss,
+                        modifier = Modifier.fillMaxSize(),
+                        lookups = state.addAnywayLookups,
                     )
                 }
             }
         }
-        AnimatedVisibility(
-            visible = state.loadFailing,
-            enter = motion.appear(),
-            exit = motion.disappear(),
-        ) {
-            ProblemBanner(stringResource(Res.string.home_load_failing), compact = compact)
-        }
-        AnimatedVisibility(
-            visible = state.blockFailing,
-            enter = motion.appear(),
-            exit = motion.disappear(),
-        ) {
-            ProblemBanner(stringResource(Res.string.home_block_failing), compact = compact)
-        }
-        AddTrackField(
-            results = state.results,
-            resultsStale = state.lookingUp,
-            message = state.addMessage,
-            onInput = onAddInput,
-            onSubmit = onAddSubmit,
-            onPick = onAddTrack,
-            focusRequester = addFieldFocus,
+        UndoSnackbar(
+            undo = state.undo,
+            onUndo = onUndo,
+            onClose = onUndoClose,
+            onHeld = onUndoHeld,
+            typing = typing,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(Spacing.l),
         )
-        AnimatedContent(
-            targetState = tab,
-            transitionSpec = { motion.fadeThrough() using motion.sizeTransform(clip = true) },
-            modifier = Modifier.weight(1f),
-        ) { shown ->
-            when (shown) {
-                QueueTab.Queue -> QueueList(
-                    queue = state.queue,
-                    handedOver = state.handedOver,
-                    upcoming = state.upcoming,
-                    onRemove = onRemove,
-                    onBlock = onBlock,
-                    onMove = onMove,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                QueueTab.Played -> PlayedList(state.history, Modifier.fillMaxSize())
-                QueueTab.Rejected -> RejectedList(state.rejected, onAddAnyway, onDismiss, Modifier.fillMaxSize())
-            }
-        }
     }
 }
 
@@ -221,14 +247,16 @@ private fun QueueTabs(
  * Everything that plays next, in playing order: the [handedOver] request, the queue and then [upcoming], the
  * tracks Spotify itself has lined up. The queue and Spotify's tracks form one connected list with a caption where
  * the requests end; without any request, a quiet line in their place says where they will show up. Only the
- * requests can be dragged, and only among themselves. While a row is dragged the list shows a local order; the move
- * is committed when the row is dropped, and the local order is dropped again once the queue reflects it.
+ * requests can be dragged (or moved from their menu), and only among themselves. While a row is dragged the list
+ * shows a local order; the move is committed when the row is dropped, and the local order is dropped again once the
+ * queue reflects it.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun QueueList(
     queue: List<Request>,
     handedOver: Request?,
+    handedOverRemovable: Boolean,
     upcoming: List<Track>,
     onRemove: (String) -> Unit,
     onBlock: (Request, BlockTarget) -> Unit,
@@ -259,11 +287,25 @@ private fun QueueList(
         if (to == from) dragOrder = null else onMove(id, to)
     }
 
+    // From a row's menu, counted from where the request is now: the queue may have moved on since the menu opened.
+    val moveBy = { id: String, places: Int ->
+        val from = currentQueue.indexOfFirst { it.id == id }
+        val to = from + places
+        if (from >= 0 && to in currentQueue.indices) onMove(id, to)
+    }
+    val playNext = { id: String -> if (currentQueue.indexOfFirst { it.id == id } > 0) onMove(id, 0) }
+
     if (queue.isEmpty() && handedOver == null && upcoming.isEmpty()) {
         EmptyState(stringResource(Res.string.home_queue_empty), modifier)
         return
     }
     val motion = MaterialTheme.motionScheme
+    val firstKey = when {
+        handedOver != null -> HANDED_OVER_KEY
+        shown.isEmpty() -> NO_REQUESTS_KEY
+        else -> shown.first().id
+    }
+    KeepTopInView(listState, firstKey, enabled = draggingId == null) // a dragged row scrolls the list itself
     val connectedRows = shown.size + upcoming.size
     val upcomingKeys = remember(upcoming) { upcomingKeys(upcoming) }
     LazyColumn(
@@ -276,6 +318,7 @@ private fun QueueList(
             item(key = HANDED_OVER_KEY) {
                 HandedOverRow(
                     handedOver,
+                    onRemove = if (handedOverRemovable) ({ onRemove(handedOver.id) }) else null,
                     Modifier
                         .animateItem(motion.defaultEffectsSpec(), motion.defaultSpatialSpec(), motion.fastEffectsSpec())
                         .padding(bottom = Spacing.s),
@@ -303,12 +346,17 @@ private fun QueueList(
                     motion.fastEffectsSpec(),
                 ),
             ) { dragging ->
+                val place = queue.indexOfFirst { it.id == request.id }
                 QueueRow(
                     request = request,
                     shape = connectedShape(index, connectedRows, dragging),
                     dragging = dragging,
                     onRemove = onRemove,
                     onBlock = { target -> onBlock(request, target) },
+                    canMoveUp = place > 0,
+                    canMoveDown = place in 0 until queue.lastIndex,
+                    onPlayNext = { playNext(request.id) },
+                    onMoveBy = { places -> moveBy(request.id, places) },
                     dragHandle = Modifier.draggableHandle(
                         onDragStarted = { draggingId = request.id },
                         onDragStopped = { drop(request.id) },
@@ -400,30 +448,42 @@ private fun ThenInSpotify(modifier: Modifier = Modifier) {
     }
 }
 
+/** What was played, newest first. Its menu puts a request back in the queue. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun PlayedList(history: List<PlayedEntry>, modifier: Modifier = Modifier) {
+private fun PlayedList(history: List<PlayedEntry>, onPlayAgain: (Request) -> Unit, modifier: Modifier = Modifier) {
     if (history.isEmpty()) {
         EmptyState(stringResource(Res.string.home_played_empty), modifier)
         return
     }
     val motion = MaterialTheme.motionScheme
+    val listState = rememberLazyListState()
+    KeepTopInView(listState, playedKey(history.first()))
     LazyColumn(
+        state = listState,
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(RowGap),
         contentPadding = PaddingValues(bottom = Spacing.l),
     ) {
-        itemsIndexed(history, key = { _, entry -> "${entry.request.id}@${entry.playedAtEpochMs}" }) { index, entry ->
+        itemsIndexed(history, key = { _, entry -> playedKey(entry) }) { index, entry ->
             Surface(
                 modifier = Modifier.animateItem(motion.defaultEffectsSpec(), motion.defaultSpatialSpec(), motion.fastEffectsSpec()),
                 shape = connectedShape(index, history.size, dragging = false),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
-                RequestDetails(entry.request, Modifier.padding(horizontal = Spacing.l, vertical = Spacing.s))
+                Row(
+                    Modifier.padding(start = Spacing.l, end = Spacing.xs, top = Spacing.s, bottom = Spacing.s),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RequestDetails(entry.request, Modifier.weight(1f))
+                    PlayedMenu(entry.request, onPlayAgain)
+                }
             }
         }
     }
 }
+
+private fun playedKey(entry: PlayedEntry) = "${entry.request.id}@${entry.playedAtEpochMs}"
 
 @Composable
 internal fun EmptyState(text: String, modifier: Modifier = Modifier) {

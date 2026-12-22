@@ -24,15 +24,23 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import nl.diments.requestify.core.auth.TokenResult
 import nl.diments.requestify.core.secrets.InMemorySecretStore
 import nl.diments.requestify.core.secrets.SecretKeys
@@ -76,12 +84,14 @@ class TwitchAuthTest {
         clock: () -> Long = { 0L },
         requestTimeoutMs: Long = 15_000,
         dispatcher: CoroutineDispatcher? = null,
+        background: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
         handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
     ) = TwitchAuth(
         http = HttpClient(MockEngine(MockEngineConfig().apply { addHandler(handler); this.dispatcher = dispatcher })),
         secrets = secrets,
         clock = clock,
         requestTimeoutMs = requestTimeoutMs,
+        background = background,
     )
 
     /** Virtual time: the mock answers on the test dispatcher, so waiting for it never advances the clock. */
@@ -93,6 +103,7 @@ class TwitchAuthTest {
         secrets,
         clock = { scope.currentTime },
         dispatcher = scope.coroutineContext[ContinuationInterceptor] as CoroutineDispatcher,
+        background = scope.backgroundScope,
         handler = handler,
     )
 
@@ -272,6 +283,51 @@ class TwitchAuthTest {
     }
 
     @Test
+    fun aCallerThatGivesUpNeverLosesTheRotatedToken() = runBlocking {
+        val secrets = secretsWith("r1")
+        val asked = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        val used = java.util.concurrent.CopyOnWriteArrayList<String?>()
+        val a = auth(secrets) { req ->
+            val sent = form(req)["refresh_token"]
+            if (sent in used) {
+                deadRefresh() // Twitch takes a refresh token once
+            } else {
+                used += sent
+                asked.complete(Unit)
+                answer.await()
+                tokens("a${used.size}", "r${used.size + 1}")
+            }
+        }
+        val caller = launch(Dispatchers.Default) { a.token() }
+        asked.await()
+        caller.cancelAndJoin() // e.g. the next key typed in the Blacklist's viewer field; it does not wait for Twitch
+        answer.complete(Unit)
+
+        assertEquals(TokenResult.Ok("a1"), a.token())
+        assertEquals(listOf<String?>("r1"), used.toList(), "one refresh, which the second caller got the answer of")
+        assertEquals("r2", secrets.get(SecretKeys.TWITCH_REFRESH_TOKEN))
+        assertEquals(TwitchAuthStatus.LoggedIn, a.status.value)
+    }
+
+    @Test
+    fun theExitWaitsForARefreshInFlight() = runBlocking {
+        val secrets = secretsWith("r1")
+        val asked = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        val a = auth(secrets) { asked.complete(Unit); answer.await(); tokens("a1", "r2") }
+        a.awaitRefresh() // nothing in flight: at once
+
+        val caller = launch(Dispatchers.Default) { a.token() }
+        asked.await()
+        caller.cancelAndJoin()
+        val exit = async(Dispatchers.Default) { a.awaitRefresh(); secrets.get(SecretKeys.TWITCH_REFRESH_TOKEN) }
+        assertEquals(null, withTimeoutOrNull(100) { exit.join() }, "Twitch has not answered yet")
+        answer.complete(Unit)
+        assertEquals("r2", exit.await())
+    }
+
+    @Test
     fun validateRefreshesOnceOn401() = runBlocking {
         val secrets = secretsWith()
         val validations = mutableListOf<String?>()
@@ -347,6 +403,57 @@ class TwitchAuthTest {
         unreadable = false
         assertEquals(TokenResult.Ok("a1"), a.token())
         assertEquals(TwitchAuthStatus.LoggedIn, a.status.value)
+    }
+
+    /** A store whose file cannot be read at start, like the DPAPI store while a virus scanner holds it; [read] reads it. */
+    private class LateStore(private val inner: SecretStore) : SecretStore by inner {
+        private val failed = MutableStateFlow(true)
+        override val loadFailed: StateFlow<Boolean> get() = failed
+        override fun get(key: String): String? = if (failed.value) null else inner.get(key)
+
+        override fun put(key: String, value: String) {
+            if (failed.value) throw IOException("secrets file in use")
+            inner.put(key, value)
+        }
+
+        override fun remove(key: String) {
+            if (failed.value) throw IOException("secrets file in use")
+            inner.remove(key)
+        }
+
+        fun read() { failed.value = false }
+    }
+
+    @Test
+    fun aSavedLoginThatIsReadLateWorksByItself() = runTest {
+        val secrets = LateStore(secretsWith("r1"))
+        val a = virtual(secrets, this) { tokens("a1", "r2") }
+        runCurrent()
+        assertEquals(TwitchAuthStatus.LoggedOut, a.status.value)
+
+        secrets.read()
+        runCurrent()
+        assertEquals(TwitchAuthStatus.LoggedIn, a.status.value, "nobody has to ask for a token first")
+        assertEquals(TokenResult.Ok("a1"), a.token())
+    }
+
+    @Test
+    fun secretsReadLateWithoutALoginChangeNothing() = runTest {
+        val secrets = LateStore(InMemorySecretStore())
+        val a = virtual(secrets, this) { error("no login, so no request") }
+        secrets.read()
+        runCurrent()
+        assertEquals(TwitchAuthStatus.LoggedOut, a.status.value)
+    }
+
+    @Test
+    fun aLoginRefusedMeanwhileIsNotRevivedByALateRead() = runTest {
+        val secrets = LateStore(secretsWith("r1"))
+        val a = virtual(secrets, this) { tokens("a1", "r2") }
+        a.markLoginNeeded("revoked")
+        secrets.read()
+        runCurrent()
+        assertEquals(TwitchAuthStatus.LoginNeeded("revoked"), a.status.value)
     }
 
     @Test
@@ -588,6 +695,7 @@ class TwitchAuthTest {
             clock = { scope.currentTime },
             secretKey = SecretKeys.TWITCH_BOT_REFRESH_TOKEN,
             scopes = TWITCH_BOT_SCOPES,
+            background = scope.backgroundScope,
         )
 
     @Test

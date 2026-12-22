@@ -187,6 +187,30 @@ class BlacklistViewModelTest {
     }
 
     @Test
+    fun aLinkToASongOrArtistThatDoesNotExistSaysNoResults() = runTest {
+        val shortLinks = FakeShortLinks()
+        shortLinks.leadsTo("https://spotify.link/song", "https://open.spotify.com/track/$trackId")
+        shortLinks.leadsTo("https://spotify.link/artist", "https://open.spotify.com/artist/$artistId")
+        val s = setup(shortLinks = shortLinks) // its catalog knows no linked track or artist
+        for (link in listOf("https://open.spotify.com/track/$trackId", "https://spotify.link/song")) {
+            s.vm.onInput(link)
+            runCurrent()
+            assertEquals(BlacklistMessage.NoResults, s.vm.state.value.message, link)
+        }
+        s.vm.onTab(BlacklistTab.Artists)
+        for (link in listOf("https://open.spotify.com/artist/$artistId", "https://spotify.link/artist")) {
+            s.vm.onInput(link)
+            runCurrent()
+            assertEquals(BlacklistMessage.NoResults, s.vm.state.value.message, link)
+        }
+
+        s.catalog.linkedArtist = SpotifyResult.Failed("HTTP 500")
+        s.vm.onInput("https://open.spotify.com/artist/$artistId?si=x")
+        runCurrent()
+        assertEquals(BlacklistMessage.SpotifyUnavailable, s.vm.state.value.message, "a failure is still one")
+    }
+
+    @Test
     fun trackLinkOnArtistsTabIsRefused() = runTest {
         val s = setup()
         s.vm.onTab(BlacklistTab.Artists)

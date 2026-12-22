@@ -14,12 +14,14 @@ import java.util.Base64
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -210,7 +212,8 @@ class SpotifyAuth(
                 if (forceRefresh) { if (current !== seen) return@withLock Obtained.Token(current) }
                 else if (isFresh(current)) return@withLock Obtained.Token(current)
             }
-            refresh()
+            // Also when the caller is cancelled meanwhile: Spotify replaces the refresh token as it answers.
+            withContext(NonCancellable) { refresh() }
         }
     }
 

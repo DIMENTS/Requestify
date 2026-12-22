@@ -138,6 +138,7 @@ class DpapiSecretStoreTest {
         assertEquals("v", store.get("k"))
         store.remove("k")
         assertNull(store.get("k"))
+        assertFalse(store.loadFailed.value, "nothing to read")
     }
 
     /** The background re-read decrypts outside the store's lock: the UI thread's get() never waits for DPAPI. */

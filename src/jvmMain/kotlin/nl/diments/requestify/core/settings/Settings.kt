@@ -31,6 +31,10 @@ data class Settings(
     val welcomeDone: Boolean = false,
     /** The wizard's card when the window closed halfway: it resumes there. Null: not started, or done. */
     val welcomeStep: WizardStep? = null,
+    /** The overlay for OBS. */
+    val overlay: OverlaySettings = OverlaySettings(),
+    /** The colour (ARGB) of the last [ThemeMode.Custom], kept while the album art sets the colours. Null: none yet. */
+    val lastCustomSeed: Int? = null,
 )
 
 /** The welcome wizard's cards, in order. Names are stable (kept in settings.json). */

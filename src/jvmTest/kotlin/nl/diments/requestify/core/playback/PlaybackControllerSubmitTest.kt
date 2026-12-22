@@ -27,6 +27,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -43,6 +44,7 @@ import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.queue.LastPlayed
 import nl.diments.requestify.core.queue.PersistedPlayback
 import nl.diments.requestify.core.queue.PlayedEntry
+import nl.diments.requestify.core.queue.QueuePlace
 import nl.diments.requestify.core.queue.QueueStore
 import nl.diments.requestify.core.queue.RequestQueue
 import nl.diments.requestify.core.spotify.SpotifyResult
@@ -86,10 +88,14 @@ class PlaybackControllerSubmitTest {
 
     private fun TestScope.fakePlayer() = FakeSpotifyPlayer { testScheduler.currentTime }
 
-    private fun TestScope.controller(player: FakeSpotifyPlayer, store: QueueStore = store()) = PlaybackController(
+    private fun TestScope.controller(
+        player: FakeSpotifyPlayer,
+        store: QueueStore = store(),
+        requestsOpen: StateFlow<Boolean> = MutableStateFlow(true),
+    ) = PlaybackController(
         player = player,
         store = store,
-        requestsOpen = MutableStateFlow(true),
+        requestsOpen = requestsOpen,
         paidPriority = { true },
         scope = backgroundScope,
         clock = { testScheduler.currentTime },
@@ -159,13 +165,86 @@ class PlaybackControllerSubmitTest {
     }
 
     @Test
-    fun waitCountsTheCurrentTrackOnlyWhileItIsLive() = runTest {
+    fun thereIsNoWaitToTellWhileNothingPlays() = runTest {
         store().save(PersistedPlayback(lastPlayed = LastPlayed(trackA, progressMs = 60_000, playedAtEpochMs = 0)))
         val controller = controller(fakePlayer()) // Spotify has nothing active
 
-        assertEquals(SubmitOutcome.Accepted(position = 1, waitMs = 0), controller.submit(r1) { null })
+        assertEquals(SubmitOutcome.Accepted(position = 1, waitMs = null), controller.submit(r1) { null })
         assertEquals(NowPlayingKind.LastPlayed, controller.nowPlaying.value?.kind)
-        assertEquals(SubmitOutcome.Accepted(position = 2, waitMs = 200_000), controller.submit(r2) { null })
+        assertEquals(SubmitOutcome.Accepted(position = 2, waitMs = null), controller.submit(r2) { null })
+    }
+
+    @Test
+    fun thereIsNoWaitToTellWhileSpotifyIsPausedOrNothingGoesThere() = runTest {
+        val open = MutableStateFlow(true)
+        val player = fakePlayer()
+        player.plays(trackA, progressMs = 100_000)
+        val controller = controller(player, requestsOpen = open)
+        controller.start()
+        runCurrent()
+        assertEquals(SubmitOutcome.Accepted(position = 1, waitMs = 100_000), controller.submit(r1) { null })
+
+        controller.togglePause()
+        assertEquals(SubmitOutcome.Accepted(position = 2, waitMs = null), controller.submit(r2) { null })
+        controller.togglePause()
+        assertEquals(100_000L, controller.snapshot().waitMs(0, testScheduler.currentTime))
+
+        open.value = false // paid requests still come in, but wait until requests open
+        val paid = request("r3", payment = Payment.Bits(500), source = RequestSource.BITS)
+        assertEquals(SubmitOutcome.Accepted(position = 1, waitMs = null), controller.submit(paid) { null })
+        assertNull(controller.snapshot().waitMs(0, testScheduler.currentTime))
+    }
+
+    /** With a quota used up or the login gone nothing goes to Spotify, for hours perhaps: any time would be wrong. */
+    @Test
+    fun thereIsNoWaitToTellWhileSpotifyTakesNothing() = runTest {
+        val refusals = listOf(SpotifyResult.RateLimited(4 * 3_600_000L, quota = true), SpotifyResult.LoginNeeded)
+        for ((i, refusal) in refusals.withIndex()) {
+            val player = fakePlayer()
+            player.plays(trackA, progressMs = 100_000)
+            val controller = controller(player)
+            controller.start()
+            runCurrent()
+            assertEquals(100_000L, controller.snapshot().waitMs(0, testScheduler.currentTime))
+
+            player.currentlyPlayingResult = refusal
+            advance(3_000)
+            assertNull(controller.snapshot().waitMs(0, testScheduler.currentTime), "$refusal")
+            assertEquals(SubmitOutcome.Accepted(position = i + 1, waitMs = null), controller.submit(request("q$i")) { null })
+            controller.stop()
+        }
+    }
+
+    /** What Spotify plays is known, but it takes no requests. */
+    @Test
+    fun thereIsNoWaitToTellWhileTheQuotaForAddingIsUsedUp() = runTest {
+        val player = fakePlayer()
+        player.plays(trackA, progressMs = 190_000)
+        player.addToQueueResults += List(50) { SpotifyResult.RateLimited(4 * 3_600_000L, quota = true) }
+        val controller = controller(player)
+        controller.enqueue(r1)
+        controller.start()
+        runCurrent()
+        player.plays(track("B"), progressMs = 20_000)
+        advance(5_000)
+        assertEquals("B", controller.nowPlaying.value?.track?.id)
+        assertNull(controller.snapshot().waitMs(0, testScheduler.currentTime))
+        assertEquals(SubmitOutcome.Accepted(position = 2, waitMs = null), controller.submit(r2) { null })
+    }
+
+    /** One answer that did not come, or a wait of seconds, says nothing about when the queue plays. */
+    @Test
+    fun aHiccupOfSpotifyLeavesTheWait() = runTest {
+        val player = fakePlayer()
+        player.plays(trackA, progressMs = 100_000)
+        val controller = controller(player)
+        controller.start()
+        runCurrent()
+        for (hiccup in listOf(SpotifyResult.Failed("HTTP 503"), SpotifyResult.RateLimited(5_000))) {
+            player.currentlyPlayingResult = hiccup
+            advance(3_000)
+            assertEquals(100_000L, controller.snapshot().waitMs(0, nowMs = 0), "$hiccup")
+        }
     }
 
     @Test
@@ -234,7 +313,7 @@ class PlaybackControllerSubmitTest {
         lock.close()
 
         advance(PlaybackConfig().retryMs)
-        assertEquals(SubmitOutcome.Accepted(position = 1, waitMs = 200_000), outcome.getCompleted()) // after R1
+        assertEquals(SubmitOutcome.Accepted(position = 1, waitMs = null), outcome.getCompleted())
         val saved = store().load()
         assertEquals(r1, saved.handedOver)
         assertEquals(listOf(PlayedEntry(r0, playedAtEpochMs = 1)), saved.history)
@@ -450,6 +529,117 @@ class PlaybackControllerSubmitTest {
         advance(3_000)
         assertEquals(1, player.callsTo("addToQueue").size, "not sent again")
         assertEquals(1, seen.size, "removed once")
+    }
+
+    /** The removed request under a new id, as the intake puts it back. */
+    private fun RemovedRequest.again(id: String) = request.copy(id = id, originId = request.origin)
+
+    @Test
+    fun aRemovedRequestGoesBackOnceWhereItWas() = runTest {
+        val controller = controller(fakePlayer())
+        val r3 = request("r3")
+        listOf(r1, r2, r3).forEach(controller::enqueue)
+        runCurrent()
+        val removed = mutableListOf<RemovedRequest>()
+        controller.remove("r2") { removed += it }
+        controller.remove("r2") { removed += it } // a double click
+        runCurrent()
+        val back = removed.single().again("n1")
+
+        controller.putBack(back, removed.single().place)
+        controller.putBack(back, removed.single().place)
+        controller.putBack(removed.single().again("n2"), removed.single().place)
+        controller.enqueue(r2) // the same payment, reported again by its service
+        runCurrent()
+        assertEquals(listOf(r1, back, r3), controller.queue.value.items)
+        assertEquals(listOf(r1, back, r3), store().load().queue.items)
+    }
+
+    @Test
+    fun aRemovedRequestIsNotPutBackBesideTheOneSpotifyHas() = runTest {
+        val player = fakePlayer()
+        player.plays(trackA, progressMs = 185_000)
+        val controller = controller(player)
+        controller.enqueue(r1)
+        runCurrent()
+        val removed = mutableListOf<RemovedRequest>()
+        controller.remove("r1") { removed += it }
+        controller.putBack(removed.single().again("n1"), removed.single().place)
+        controller.start()
+        runCurrent()
+        assertEquals("n1", controller.handedOver.value?.id)
+
+        controller.putBack(removed.single().again("n2"), removed.single().place)
+        runCurrent()
+        assertTrue(controller.queue.value.items.isEmpty())
+    }
+
+    @Test
+    fun aPlayingRequestCanBeQueuedToPlayAgain() = runTest {
+        val player = fakePlayer()
+        val controller = startWithR1HandedOver(player)
+        player.plays(r1.track, progressMs = 1_000)
+        advance(1_000)
+        controller.enqueue(r2)
+        val again = r1.copy(id = "n1", originId = "r1")
+        controller.putBack(again, place = null)
+        runCurrent()
+        assertEquals(listOf(again, r2), controller.queue.value.items)
+    }
+
+    @Test
+    fun aRemovalAskedForDuringTheHandOverCanBeUndoneOnlyWhenItHappened() = runTest {
+        val player = fakePlayer()
+        player.addToQueueResults.add(SpotifyResult.Failed("HTTP 503"))
+        val controller = controller(player)
+        val removed = mutableListOf<RemovedRequest>()
+        val gate = startHandingOverR1(player, controller, behind = listOf(r2))
+        controller.remove("r1") { removed += it }
+        runCurrent()
+        assertEquals(emptyList(), removed, "Spotify may still take it")
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(RemovedRequest(r1, QueuePlace(before = emptyList(), after = listOf("r2")))), removed)
+    }
+
+    @Test
+    fun nothingIsRemovedToUndoWhenSpotifyTookTheRequest() = runTest {
+        val player = fakePlayer()
+        val controller = controller(player)
+        val removed = mutableListOf<RemovedRequest>()
+        val gate = startHandingOverR1(player, controller)
+        controller.remove("r1") { removed += it }
+        gate.complete(Unit)
+        runCurrent()
+        controller.remove("r1") { removed += it } // Spotify has it
+        controller.remove("unknown") { removed += it }
+        runCurrent()
+        assertEquals(emptyList(), removed)
+        assertEquals(r1, controller.handedOver.value)
+    }
+
+    @Test
+    fun aRequestPutBackWhileNothingCanBeSavedIsSavedOnceItCan() = runTest {
+        val controller = controller(fakePlayer())
+        val seen = eventsOf(controller)
+        controller.enqueue(r1)
+        controller.enqueue(r2)
+        runCurrent()
+        val blocker = dir.resolve("queue.json.tmp").createDirectory()
+        val removed = mutableListOf<RemovedRequest>()
+        controller.remove("r1") { removed += it }
+        val back = removed.single().again("n1")
+        controller.putBack(back, removed.single().place)
+        runCurrent()
+        assertEquals(listOf(back, r2), controller.queue.value.items)
+        assertEquals(listOf(r1, r2), store().load().queue.items, "a restart now finds R1 as it was")
+
+        blocker.deleteExisting()
+        controller.move("r2", 0) // the next change saves everything
+        runCurrent()
+        assertEquals(listOf(r2, back), store().load().queue.items)
+        assertEquals(listOf<RequestEvent>(RequestEvent.Removed(r1, RemoveReason.Streamer)), seen.map { it.event }, "R1 itself is gone, once")
     }
 
     @Test

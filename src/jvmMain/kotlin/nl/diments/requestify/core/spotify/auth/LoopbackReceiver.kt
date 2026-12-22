@@ -31,9 +31,12 @@ val SPOTIFY_SCOPES = listOf(
 /**
  * One-shot loopback HTTP server for the OAuth redirect. Binds on construction
  * (throws [java.net.BindException] if the port is taken) and stops after the first callback,
- * on timeout, or on [close].
+ * on timeout, or on [close]. [page] is what the browser shows then.
  */
-class LoopbackReceiver(port: Int = SPOTIFY_REDIRECT_PORT) : AutoCloseable {
+class LoopbackReceiver(
+    port: Int = SPOTIFY_REDIRECT_PORT,
+    private val page: suspend (success: Boolean) -> String = ::resultPage,
+) : AutoCloseable {
     private val result = CompletableDeferred<Result<String>>()
     private val expectedState = CompletableDeferred<String>()
     private val server: HttpServer = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 0)
@@ -68,20 +71,15 @@ class LoopbackReceiver(port: Int = SPOTIFY_REDIRECT_PORT) : AutoCloseable {
                 params["code"].isNullOrEmpty() -> Result.failure(IllegalStateException("no code"))
                 else -> Result.success(params.getValue("code"))
             }
-            val body = runBlocking { page(outcome.isSuccess) }.toByteArray(Charsets.UTF_8)
-            it.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
-            it.sendResponseHeaders(200, body.size.toLong())
-            it.responseBody.use { out -> out.write(body) }
-            result.complete(outcome)
+            try {
+                val body = runBlocking { page(outcome.isSuccess) }.toByteArray(Charsets.UTF_8)
+                it.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+                it.sendResponseHeaders(200, body.size.toLong())
+                it.responseBody.use { out -> out.write(body) }
+            } finally {
+                result.complete(outcome) // after the page, as this stops the server; also when the browser hung up
+            }
         }
-    }
-
-    private suspend fun page(success: Boolean): String {
-        val title = getString(if (success) Res.string.oauth_success_title else Res.string.app_name)
-        val body = getString(if (success) Res.string.oauth_success_body else Res.string.oauth_failed_body)
-        return "<!doctype html><html><head><meta charset=\"utf-8\"><title>$title</title></head>" +
-            "<body style=\"font-family:sans-serif;text-align:center;margin-top:20vh\">" +
-            "<h1>$title</h1><p>$body</p></body></html>"
     }
 
     private fun parseQuery(raw: String?): Map<String, String> =
@@ -89,4 +87,12 @@ class LoopbackReceiver(port: Int = SPOTIFY_REDIRECT_PORT) : AutoCloseable {
             val (k, v) = it.split('=', limit = 2)
             URLDecoder.decode(k, Charsets.UTF_8) to URLDecoder.decode(v, Charsets.UTF_8)
         }
+}
+
+private suspend fun resultPage(success: Boolean): String {
+    val title = getString(if (success) Res.string.oauth_success_title else Res.string.app_name)
+    val body = getString(if (success) Res.string.oauth_success_body else Res.string.oauth_failed_body)
+    return "<!doctype html><html><head><meta charset=\"utf-8\"><title>$title</title></head>" +
+        "<body style=\"font-family:sans-serif;text-align:center;margin-top:20vh\">" +
+        "<h1>$title</h1><p>$body</p></body></html>"
 }

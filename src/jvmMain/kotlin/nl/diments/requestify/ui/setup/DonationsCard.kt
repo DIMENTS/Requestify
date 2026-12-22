@@ -37,8 +37,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
+import java.math.RoundingMode
+import java.text.DecimalFormatSymbols
 import java.text.NumberFormat
-import java.text.ParseException
 import java.util.Locale
 import nl.diments.requestify.core.donations.DonationStatus
 import nl.diments.requestify.core.settings.DonationSourceKind
@@ -47,6 +48,8 @@ import nl.diments.requestify.resources.donations_donolink_help
 import nl.diments.requestify.resources.donations_intro
 import nl.diments.requestify.resources.donations_jwt_label
 import nl.diments.requestify.resources.donations_key_expires_in
+import nl.diments.requestify.resources.donations_key_expires_in_hours
+import nl.diments.requestify.resources.donations_key_expires_in_one_day
 import nl.diments.requestify.resources.donations_key_label
 import nl.diments.requestify.resources.donations_key_refused_donolink
 import nl.diments.requestify.resources.donations_key_refused_streamelements
@@ -64,8 +67,10 @@ import nl.diments.requestify.resources.donations_open_dashboard
 import nl.diments.requestify.resources.donations_save_test
 import nl.diments.requestify.resources.donations_streamelements_help
 import nl.diments.requestify.resources.donations_test_failed
+import nl.diments.requestify.resources.donations_test_rate_limited
 import nl.diments.requestify.resources.donations_testing
 import nl.diments.requestify.resources.donations_title
+import nl.diments.requestify.resources.save_failed
 import nl.diments.requestify.ui.common.formatShortDate
 import nl.diments.requestify.ui.common.PlatformLogo
 import nl.diments.requestify.ui.common.PlatformMark
@@ -223,22 +228,43 @@ private fun KeyStatus(state: DonationsCardState) {
             if (streamElements) Res.string.donations_key_refused_streamelements else Res.string.donations_key_refused_donolink,
         ) to true
         state.test == DonationTest.Testing -> stringResource(Res.string.donations_testing) to false
-        state.test is DonationTest.Failed ->
-            stringResource(Res.string.donations_test_failed, if (streamElements) "StreamElements" else "DonoLink", state.test.message) to true
+        state.test is DonationTest.Failed -> {
+            val platform = if (streamElements) "StreamElements" else "DonoLink"
+            when (state.test.problem) {
+                DonationTestProblem.SaveFailed -> stringResource(Res.string.save_failed)
+                DonationTestProblem.RateLimited -> stringResource(Res.string.donations_test_rate_limited, platform)
+                DonationTestProblem.Unreachable -> stringResource(Res.string.donations_test_failed, platform)
+            } to true
+        }
         state.test is DonationTest.Ok -> {
             val linked = stringResource(Res.string.donations_linked, state.test.name)
-            val days = state.keyDaysLeft
-            val expires = state.test.keyExpiresAtEpochMs
-            when {
-                days != null && days <= 7 -> "$linked · ${stringResource(Res.string.donations_key_expires_in, days)}" to true
-                expires != null -> "$linked · ${stringResource(Res.string.donations_key_valid_until, formatShortDate(expires))}" to false
-                else -> linked to false
-            }
+            val expiry = keyExpiry(state, state.test.keyExpiresAtEpochMs)
+            if (expiry == null) linked to false else "$linked · ${expiry.first}" to expiry.second
         }
-        state.hasKey -> stringResource(Res.string.donations_key_saved) to false
+        // Not tested in this run, e.g. after a restart: the source itself knows until when the key works.
+        state.hasKey -> {
+            val saved = stringResource(Res.string.donations_key_saved)
+            val expiry = keyExpiry(state, state.health.keyExpiresAtEpochMs)
+            if (expiry == null) saved to false else "$saved ${expiry.first}" to expiry.second
+        }
         else -> return
     }
     Text(text, style = MaterialTheme.typography.bodyMedium, color = if (problem) scheme.error else scheme.onSurfaceVariant)
+}
+
+/** Until when the key works, and whether that is soon enough to be a problem; null when it is not known. */
+@Composable
+private fun keyExpiry(state: DonationsCardState, expiresAtEpochMs: Long?): Pair<String, Boolean>? {
+    val days = state.keyDaysLeft
+    return when {
+        days != null && days <= 7 -> when (days) {
+            0 -> stringResource(Res.string.donations_key_expires_in_hours)
+            1 -> stringResource(Res.string.donations_key_expires_in_one_day)
+            else -> stringResource(Res.string.donations_key_expires_in, days)
+        } to true
+        expiresAtEpochMs != null -> stringResource(Res.string.donations_key_valid_until, formatShortDate(expiresAtEpochMs)) to false
+        else -> null
+    }
 }
 
 @Composable
@@ -276,17 +302,30 @@ private fun MinimumField(state: DonationsCardState, vm: DonationsSetupViewModel)
 private fun formatAmount(cents: Long, locale: Locale): String = NumberFormat.getNumberInstance(locale).apply {
     minimumFractionDigits = 2
     maximumFractionDigits = 2
+    isGroupingUsed = false
 }.format(BigDecimal.valueOf(cents, 2))
 
-/** "1,50", "1.50" or "2" as cents; null when it is no amount. */
+/** Whole groups of three digits, as in "1.000" or "1,000,000.50", with either separator for the thousands. */
+private val GroupedAmount = Regex("""([1-9]\d{0,2}(?:([.,])\d{3})(?:\2\d{3})*)(?:(?!\2)[.,](\d*))?""")
+private val PlainAmount = Regex("""(\d*)(?:[.,](\d*))?""")
+
+/**
+ * "1,50", "1.50", "2" or "1.000,50" as cents, in every language; null when it is no amount. Only a lone separator
+ * before three digits ("1.000") depends on [locale]: it is the thousands separator where that is what the language
+ * uses it for, else the decimal one.
+ */
 internal fun parseCents(text: String, locale: Locale): Long? {
-    val trimmed = text.trim()
-    if (trimmed.isEmpty()) return null
-    val normalized = trimmed.replace(',', '.')
-    normalized.toBigDecimalOrNull()?.let { return it.movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).toLong() }
-    return try {
-        BigDecimal(NumberFormat.getNumberInstance(locale).parse(trimmed).toString()).movePointRight(2).toLong()
-    } catch (_: ParseException) {
-        null
+    // Some languages separate the thousands with a space or an apostrophe, which cannot mean anything else.
+    val typed = text.filterNot { it.isWhitespace() || it == '\'' || it == '’' }
+    if (typed.none { it.isDigit() }) return null
+    val thousands = DecimalFormatSymbols.getInstance(locale).groupingSeparator
+    val grouped = GroupedAmount.matchEntire(typed)?.takeIf { typed.count { c -> c == '.' || c == ',' } > 1 || thousands in typed }
+    val (whole, decimals) = if (grouped != null) {
+        grouped.groupValues[1].filter { it.isDigit() } to grouped.groupValues[3]
+    } else {
+        val plain = PlainAmount.matchEntire(typed) ?: return null
+        plain.groupValues[1] to plain.groupValues[2]
     }
+    val cents = BigDecimal("0$whole.${decimals}0").movePointRight(2).setScale(0, RoundingMode.HALF_UP)
+    return if (cents > BigDecimal.valueOf(Long.MAX_VALUE)) null else cents.toLong()
 }

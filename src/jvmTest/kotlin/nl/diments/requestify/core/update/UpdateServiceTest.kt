@@ -11,14 +11,20 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import nl.diments.requestify.core.storage.JsonFileStore
+import nl.diments.requestify.core.storage.SaveContext
 import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.stream.GateStatus
+import nl.diments.requestify.core.stream.RequestsGate
+import nl.diments.requestify.core.stream.StreamState
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class UpdateServiceTest {
@@ -47,7 +53,7 @@ class UpdateServiceTest {
         release.version.toString(), release.msi.name, "ab", release.notes, release.pageUrl, attempts, from,
     )
 
-    private fun TestScope.service(running: AppVersion? = AppVersion(0, 2, 0)) = UpdateService(
+    private fun TestScope.service(running: AppVersion? = AppVersion(0, 2, 0), gate: StateFlow<GateStatus> = this@UpdateServiceTest.gate) = UpdateService(
         running = running,
         latestRelease = { checks++; answer },
         download = { r ->
@@ -276,6 +282,85 @@ class UpdateServiceTest {
     }
 
     @Test
+    fun aVanishedInstallerIsFetchedAgain() = runTest {
+        store.savePending(pendingOf(release("0.2.1")))
+        answer = ReleaseCheck.Found(release("0.2.1"))
+        val service = service()
+        val requests = mutableListOf<PendingUpdate>()
+        backgroundScope.launch { service.installRequests.collect { requests += it } }
+        runCurrent()
+        service.installNow()
+        runCurrent()
+        store.clearPending() // the launcher found the MSI gone (a virus scanner took it) or changed
+        service.installRequestFailed()
+        runCurrent()
+        assertEquals(1, downloads, "not a button that does nothing until the next automatic check")
+        assertIs<UpdateState.Ready>(service.state.value)
+        assertEquals(false, service.installNotStarted.value)
+
+        service.installNow()
+        runCurrent()
+        assertEquals(2, requests.size, "and then it installs")
+    }
+
+    @Test
+    fun anUpdateNoLongerOnDiskIsFetchedOnTheFirstClick() = runTest {
+        store.savePending(pendingOf(release("0.2.1")))
+        answer = ReleaseCheck.Found(release("0.2.1"))
+        val service = service()
+        store.clearPending() // the start wanted to install it and found the MSI gone
+        service.installNow()
+        runCurrent()
+        assertEquals(1, downloads)
+        assertIs<UpdateState.Ready>(service.state.value)
+    }
+
+    @Test
+    fun aHelperThatCannotStartIsSaid() = runTest {
+        store.savePending(pendingOf(release("0.2.1")))
+        val service = service()
+        service.installNow()
+        service.installRequestFailed() // PowerShell is blocked on this PC, say
+        runCurrent()
+        assertEquals(true, service.installNotStarted.value, "a click never does nothing")
+        assertIs<UpdateState.Ready>(service.state.value, "it can be tried again")
+        assertEquals(1, store.pending()?.attempts, "the attempt stays counted: after two, a start offers the download by hand")
+        assertEquals(0, checks)
+
+        service.installNow()
+        assertEquals(false, service.installNotStarted.value, "a new try clears it")
+    }
+
+    @Test
+    fun anUpdateWhoseInstallerIsGoneDoesNotStayReady() = runTest {
+        store.savePending(pendingOf(release("0.2.1")))
+        val service = service()
+        store.clearPending() // a newer download replaced it, and then failed itself
+        answer = ReleaseCheck.Found(release("0.2.2"))
+        downloadFails = "the file is held by another program"
+        service.checkNow()
+        runCurrent()
+        assertEquals(UpdateState.CheckFailed(manual = true), service.state.value, "nothing waits: no \"Nu bijwerken\"")
+    }
+
+    @Test
+    fun anUpdateWhoseInstallerIsGoneIsFetchedAfterTheStream() = runTest {
+        store.savePending(pendingOf(release("0.2.1")))
+        val service = service()
+        store.clearPending() // the start wanted to install it and found the MSI gone
+        answer = ReleaseCheck.Found(release("0.2.1"))
+        gate.value = gate.value.copy(live = true)
+        service.start()
+        advanceTimeBy(120_001)
+        assertEquals(UpdateState.WaitingForOffline(AppVersion(0, 2, 1)), service.state.value)
+
+        gate.value = gate.value.copy(live = false)
+        runCurrent()
+        assertEquals(1, downloads, "not only at the next automatic check")
+        assertIs<UpdateState.Ready>(service.state.value)
+    }
+
+    @Test
     fun aNewerVersionInstalledByHandShowsNoCard() = runTest {
         store.savePending(pendingOf(release("0.2.1"), attempts = 1, from = "0.2.0"))
         val service = service(running = AppVersion(0, 2, 2))
@@ -350,6 +435,52 @@ class UpdateServiceTest {
         runCurrent()
         assertEquals(1, downloads)
         assertIs<UpdateState.Ready>(service.state.value)
+    }
+
+    @Test
+    fun aDropIsNotTheEndOfTheStream() = runTest {
+        answer = ReleaseCheck.Found(release("0.2.1"))
+        gate.value = gate.value.copy(live = true)
+        val service = service()
+        service.start()
+        advanceTimeBy(120_001)
+        gate.value = gate.value.copy(live = false, inGrace = true) // the connection dropped: OBS is reconnecting
+        runCurrent()
+        assertEquals(0, downloads, "the stream may come back any moment")
+        service.checkNow()
+        runCurrent()
+        assertEquals(0, downloads, "nor after a check by hand meanwhile")
+        assertEquals(UpdateState.WaitingForOffline(AppVersion(0, 2, 1)), service.state.value)
+
+        gate.value = gate.value.copy(inGrace = false) // it did not
+        runCurrent()
+        assertEquals(1, downloads)
+        assertIs<UpdateState.Ready>(service.state.value)
+    }
+
+    @Test
+    fun aRestartDuringAStreamThatTwitchDoesNotConfirmIsStillAStream() = runTest {
+        answer = ReleaseCheck.Found(release("0.2.1"))
+        val file = JsonFileStore(dir.resolve("stream.json"), StreamState.serializer(), retryDelaysMs = emptyList()) { StreamState() }
+        file.write(StreamState(live = true, lastSeenLiveMs = -60_000))
+        val requests = RequestsGate(
+            file = file,
+            twitchConnected = MutableStateFlow(true),
+            scope = backgroundScope,
+            clock = { testScheduler.currentTime },
+            onStreamEnded = {},
+            context = SaveContext(backgroundScope, { testScheduler.currentTime }, StandardTestDispatcher(testScheduler)),
+        )
+        requests.start()
+        val service = service(gate = requests.status)
+        service.start()
+        advanceTimeBy(120_001) // the login is dead: Twitch says nothing
+        assertEquals(0, downloads, "the stream that ran a minute before the start most likely still runs")
+        assertEquals(UpdateState.WaitingForOffline(AppVersion(0, 2, 1)), service.state.value)
+
+        advanceTimeBy(12 * 3_600_000L - 120_000) // twelve hours after the start, before the next automatic check
+        assertEquals(1, downloads, "a login that stays dead does not keep updates away for good")
+        assertEquals(true, service.canInstallNow.value)
     }
 
     @Test

@@ -88,5 +88,16 @@ class UpdatePolicyTest {
         assertTrue(canInstallNow(status()))
         assertFalse(canInstallNow(status(live = true)), "never during a stream")
         assertFalse(canInstallNow(status(open = true)), "nor while requests are open")
+        assertFalse(canInstallNow(status().copy(lastRound = true)), "nor while the last round still plays")
+        assertFalse(canInstallNow(status().copy(unconfirmed = true)), "nor while Twitch did not say that the stream is over")
+        assertTrue(canInstallNow(status().copy(inGrace = true)), "a drop leaves the choice to the streamer")
+    }
+
+    @Test
+    fun nothingIsDownloadedWhileAStreamMayRun() {
+        assertFalse(streamMayRun(status()))
+        assertTrue(streamMayRun(status(live = true)))
+        assertTrue(streamMayRun(status().copy(inGrace = true)), "it may come back any moment")
+        assertTrue(streamMayRun(status().copy(unconfirmed = true)), "Twitch did not say that it is over")
     }
 }

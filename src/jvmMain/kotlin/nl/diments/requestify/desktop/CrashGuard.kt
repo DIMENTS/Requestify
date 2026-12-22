@@ -39,8 +39,10 @@ data class RunMarker(
  * `crash/<time>.txt` (the newest [keepFiles] are kept), and ends the broken process: a half-alive app is worse than a
  * restart, and the music keeps playing in Spotify meanwhile. An installed app starts itself again once ([relaunch] with
  * `--after-crash`); a second crash within [restartWindowMs] of such a restart (or a crash without a launcher, under
- * `gradlew run`) stops for good with a message instead ([showFatal]), so it can never loop. The running marker tells
- * the next start that this run did not end properly; Quit, Windows shutting down and logging off are orderly ends.
+ * `gradlew run`, or a restart that fails) stops for good with a message instead ([showFatal]), so it can never loop. The
+ * crash file is only for diagnosis: one that cannot be written (a full disk) never costs the restart or the message. The
+ * running marker tells the next start that this run did not end properly; Quit, Windows shutting down and logging off are
+ * orderly ends.
  */
 class CrashGuard(
     private val dir: Path,
@@ -74,7 +76,7 @@ class CrashGuard(
     /** Guarded by [lock]: the run ended in order; a late [touch] writes nothing. */
     private var ended = false
 
-    /** Set when the JVM starts ending (Windows shutting down, logoff, Quit): an error after that is no crash. */
+    /** Set when the app starts ending (Quit, Windows shutting down, logoff): an error after that is no crash. */
     @Volatile
     var shuttingDown = false
         private set
@@ -103,6 +105,14 @@ class CrashGuard(
             // nothing more to do: the process ends anyway
         }
     }, "requestify-orderly-end")
+
+    /**
+     * Quit has begun to stop the app: an error from now on is no crash ([shuttingDown]). For the moment from which Quit
+     * itself surely ends this process, not earlier: until then an error must still end it.
+     */
+    fun markQuitting() {
+        shuttingDown = true
+    }
 
     /** The run before this one, when it did not end properly. Read before [markRunning]. */
     fun previousRun(): PreviousRun? {
@@ -150,8 +160,8 @@ class CrashGuard(
 
     fun onUncaught(t: Throwable) {
         if (shuttingDown || isShuttingDown()) {
-            // The JVM is ending already (Windows shuts down or signs out): keep the error for diagnosis, but no restart
-            // and no message. Exiting here would block until the shutdown hooks are done; the end comes anyway.
+            // The end is coming already (Quit, or Windows shuts down or signs out): keep the error for diagnosis, but no
+            // restart and no message. Exiting here would cut Quit's last saves short, or block on the shutdown hooks.
             try {
                 writeCrashFile(t)
             } catch (_: Throwable) {
@@ -166,14 +176,22 @@ class CrashGuard(
             crashing = true
         }
         try {
-            val file = writeCrashFile(t)
+            val file = try {
+                writeCrashFile(t)
+            } catch (_: Throwable) {
+                null
+            }
             synchronized(lock) { marker }?.let { write(it.copy(crashFile = file)) }
                 ?: write(RunMarker(clock(), clock(), crashFile = file, runId = runId))
             val exe = installation.launcherExe
             val loop = mode == LaunchMode.AfterCrash && clock() - (synchronized(lock) { marker }?.startedAtEpochMs ?: 0) < restartWindowMs
-            if (exe != null && !loop) {
+            val restarted = exe != null && !loop && try {
                 relaunch(listOf(exe.toString(), AFTER_CRASH_ARG))
-            } else {
+                true
+            } catch (_: Throwable) {
+                false
+            }
+            if (!restarted) {
                 try {
                     beforeFatal()
                 } catch (_: Throwable) {
@@ -200,15 +218,19 @@ class CrashGuard(
         return CoroutineExceptionHandler { _, t -> onUncaught(t) }
     }
 
-    /** Writes the crash file and keeps the newest [keepFiles]; returns its name. */
+    /** Writes the crash file and keeps the newest [keepFiles] (an old one that cannot go stays); returns its name. */
     private fun writeCrashFile(t: Throwable): String {
         Files.createDirectories(crashDir)
         val name = "${FILE_TIME.format(Instant.ofEpochMilli(clock()))}.txt"
         val trace = StringWriter().also { t.printStackTrace(PrintWriter(it)) }
         Files.writeString(crashDir.resolve(name), "$t\nRequestify $version, ${Instant.ofEpochMilli(clock())}\n\n$trace")
-        Files.list(crashDir).use { files ->
-            files.filter { it.fileName.toString().endsWith(".txt") }.sorted(Comparator.reverseOrder()).skip(keepFiles.toLong())
-                .forEach { Files.deleteIfExists(it) }
+        try {
+            Files.list(crashDir).use { files ->
+                files.filter { it.fileName.toString().endsWith(".txt") }.sorted(Comparator.reverseOrder()).skip(keepFiles.toLong())
+                    .forEach { Files.deleteIfExists(it) }
+            }
+        } catch (_: Exception) {
+            // another program holds one: a later crash cleans it up
         }
         return name
     }

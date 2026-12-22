@@ -77,7 +77,7 @@ class TwitchSessionTest {
             dispatcher = scope.coroutineContext[ContinuationInterceptor] as CoroutineDispatcher,
         )
         val secrets = InMemorySecretStore().apply { if (loggedIn) put(SecretKeys.TWITCH_REFRESH_TOKEN, "r0") }
-        val auth = TwitchAuth(twitch.http, secrets, clock = { scope.currentTime })
+        val auth = TwitchAuth(twitch.http, secrets, clock = { scope.currentTime }, background = scope.backgroundScope)
         val settings = SettingsStore(JsonFileStore(dir.resolve("settings-${UUID.randomUUID()}.json"), Settings.serializer()) { Settings() }, inCallerSaveContext())
             .apply { setForTest { it.copy(twitch = TwitchSettings(account = account)) } }
         val connector = FakeConnector()
@@ -216,6 +216,50 @@ class TwitchSessionTest {
         assertFalse(h.session.health.value.disconnected)
     }
 
+    /** Its silence began longer ago, but reconnecting only began now: that is usually done at once. */
+    @Test
+    fun aConnectionFoundDeadGetsTheWholeGrace() = runTest {
+        val h = Harness(this)
+        h.session.start()
+        runCurrent()
+        assertEquals(EventSubState.Connected, h.eventSub.state.value)
+        h.connector.down = true
+        advanceTimeBy(35.seconds) // the 30 s keepalive and its margin
+        runCurrent()
+        assertIs<EventSubState.Disconnected>(h.eventSub.state.value)
+
+        advanceTimeBy(29.seconds)
+        runCurrent()
+        assertFalse(h.session.health.value.disconnected, "still within the grace")
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        assertTrue(h.session.health.value.disconnected)
+    }
+
+    @Test
+    fun aFirstConnectionThatDoesNotGetReadyShowsAfter30s() = runTest {
+        val h = Harness(this)
+        h.twitch.subscriptionDown = "channel.chat.message" // no !sr arrives, though the socket is fine
+        h.session.start()
+        runCurrent()
+        advanceTimeBy(29.seconds)
+        runCurrent()
+        assertEquals(EventSubState.Connecting, h.eventSub.state.value)
+        assertFalse(h.session.health.value.disconnected, "still within the grace")
+
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        assertEquals(EventSubState.Connecting, h.eventSub.state.value)
+        assertTrue(h.session.health.value.disconnected)
+
+        h.twitch.subscriptionDown = null
+        h.connector.sockets.last().push(keepalive())
+        advanceTimeBy(31.seconds) // the next retry subscribes
+        runCurrent()
+        assertEquals(EventSubState.Connected, h.eventSub.state.value)
+        assertFalse(h.session.health.value.disconnected)
+    }
+
     @Test
     fun aRemovedRewardShowsInTheHealthOnlyWhileChannelPointsAreUsed() = runTest {
         val h = Harness(this)
@@ -267,6 +311,9 @@ class TwitchSessionTest {
             """{"metadata":{"message_id":"${UUID.randomUUID()}","message_type":"session_welcome","message_timestamp":"$TIMESTAMP"},""" +
                 """"payload":{"session":{"id":"S1","status":"connected","connected_at":"$TIMESTAMP",""" +
                 """"keepalive_timeout_seconds":30,"reconnect_url":null}}}"""
+
+        fun keepalive() =
+            """{"metadata":{"message_id":"${UUID.randomUUID()}","message_type":"session_keepalive","message_timestamp":"$TIMESTAMP"},"payload":{}}"""
 
         fun revocation(status: String) =
             """{"metadata":{"message_id":"${UUID.randomUUID()}","message_type":"revocation","message_timestamp":"$TIMESTAMP",""" +

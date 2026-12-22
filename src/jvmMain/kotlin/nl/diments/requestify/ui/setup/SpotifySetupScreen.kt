@@ -115,7 +115,7 @@ private const val COPIED_CONFIRMATION_MS = 2_000L
 
 /** The connection badge is as tall as an M3 chip. */
 private val BadgeHeight = 32.dp
-private val StepBadgeSize = 36.dp
+internal val StepBadgeSize = 36.dp
 
 /**
  * Connections: the guided Spotify setup, one numbered step at a time, with a live result at the end, and under it the
@@ -248,7 +248,7 @@ private fun Step(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun StepBadge(number: Int, done: Boolean) {
+internal fun StepBadge(number: Int, done: Boolean) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     AnimatedContent(
@@ -275,10 +275,10 @@ private fun StepBadge(number: Int, done: Boolean) {
     }
 }
 
-/** [text] in a monospace box with a copy button that confirms briefly with "Copied". */
+/** [text] in a monospace box with a copy button ([copyLabel]) that confirms briefly with "Copied". */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalComposeUiApi::class)
 @Composable
-private fun CopyableText(text: String) {
+internal fun CopyableText(text: String, copyLabel: StringResource = Res.string.setup_copy) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var copied by remember { mutableStateOf(false) }
@@ -325,7 +325,7 @@ private fun CopyableText(text: String) {
             ) { isCopied ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     ButtonIcon(if (isCopied) AppIcons.Check else AppIcons.ContentCopy)
-                    Text(stringResource(if (isCopied) Res.string.setup_copied else Res.string.setup_copy))
+                    Text(stringResource(if (isCopied) Res.string.setup_copied else copyLabel))
                 }
             }
         }

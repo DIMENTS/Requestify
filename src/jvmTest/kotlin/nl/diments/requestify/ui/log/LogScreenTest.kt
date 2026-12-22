@@ -27,6 +27,7 @@ import nl.diments.requestify.core.log.LogConnectionState
 import nl.diments.requestify.core.log.LogRecord
 import nl.diments.requestify.core.log.LogService
 import nl.diments.requestify.core.log.LogStep
+import nl.diments.requestify.core.log.LogStreamChange
 import nl.diments.requestify.core.log.foldRows
 import nl.diments.requestify.core.model.Payment
 import nl.diments.requestify.core.model.RequestSource
@@ -44,6 +45,11 @@ class LogScreenTest {
     @AfterTest fun restore() {
         Locale.setDefault(originalLocale)
         scope.cancel()
+    }
+
+    private companion object {
+        const val MINUTE = 60_000L
+        const val HOUR = 60 * MINUTE
     }
 
     private val at = Instant.parse("2026-11-18T21:42:00Z").toEpochMilli()
@@ -84,6 +90,29 @@ class LogScreenTest {
         onNodeWithText("Jan · Mr. Brightside").assertIsDisplayed()
         onNodeWithText("Played").assertIsDisplayed()
         onNodeWithText("DonoLink €3").assertIsDisplayed()
+    }
+
+    @Test
+    fun aModeratorWhoStartedTheLastRoundIsNamed() = runComposeUiTest {
+        val rows = foldRows(
+            listOf(
+                LogRecord.StreamChanged("s1", at, LogStreamChange.LastRound, by = "Mod_Anna"),
+                LogRecord.StreamChanged("s2", at + 1, LogStreamChange.ClosedByHand),
+            ),
+        )
+        val vm = LogViewModel(MutableStateFlow(rows), MutableStateFlow(null), scope, ZoneOffset.UTC, Dispatchers.Unconfined)
+        setContent { RequestifyTheme(BrandSeed, dark = true) { LogScreen(vm) } }
+        onNodeWithText("Last round started by Mod_Anna").assertIsDisplayed()
+        onNodeWithText("Requests closed by hand").assertIsDisplayed()
+    }
+
+    /** Back from a drop, or confirmed after a restart: then requests can just as well be closed, or in the last round. */
+    @Test
+    fun goingLiveDoesNotSayThatRequestsOpened() = runComposeUiTest {
+        val rows = foldRows(listOf(LogRecord.StreamChanged("s1", at, LogStreamChange.Live)))
+        val vm = LogViewModel(MutableStateFlow(rows), MutableStateFlow(null), scope, ZoneOffset.UTC, Dispatchers.Unconfined)
+        setContent { RequestifyTheme(BrandSeed, dark = true) { LogScreen(vm) } }
+        onNodeWithText("You’re live").assertIsDisplayed()
     }
 
     @Test
@@ -153,6 +182,105 @@ class LogScreenTest {
         rows.value = foldRows(listOf(limited, LogRecord.ConnectionChanged("c1", at + 40_000, LogService.Spotify, LogConnectionState.Restored)))
         waitForIdle()
         onNodeWithText("Spotify limit reached · over after 40 s").assertIsDisplayed()
+    }
+
+    /** The Log with only [records]. */
+    private fun vmOf(vararg records: LogRecord) =
+        LogViewModel(MutableStateFlow(foldRows(records.toList())), MutableStateFlow(null), scope, ZoneOffset.UTC, Dispatchers.Unconfined)
+
+    private fun change(row: String, atMs: Long, service: LogService, state: LogConnectionState, detail: String? = null) =
+        LogRecord.ConnectionChanged(row, atMs, service, state, detail)
+
+    @Test
+    fun onlyALostConnectionIsCalledOne() = runComposeUiTest {
+        val vm = vmOf(
+            change("c1", at, LogService.TwitchChat, LogConnectionState.MessagesDropped, "Slow mode"),
+            change("c1", at + 12 * MINUTE, LogService.TwitchChat, LogConnectionState.Restored),
+            // Renewed three days later; a short drop in between does not make it three days without donations.
+            change("c2", at, LogService.DonoLink, LogConnectionState.KeyExpiring),
+            change("c2", at + 24 * HOUR, LogService.DonoLink, LogConnectionState.Lost),
+            change("c2", at + 24 * HOUR + MINUTE, LogService.DonoLink, LogConnectionState.KeyExpiring),
+            change("c2", at + 72 * HOUR, LogService.DonoLink, LogConnectionState.Restored),
+            change("c3", at, LogService.Twitch, LogConnectionState.LoginExpired),
+            change("c3", at + 2 * HOUR, LogService.Twitch, LogConnectionState.Restored),
+        )
+        setContent { RequestifyTheme(BrandSeed, dark = true) { LogScreen(vm) } }
+
+        onAllNodesWithText("Connection lost", substring = true).assertCountEquals(0)
+        onNodeWithText("Messages held back · over after 12 min").assertIsDisplayed()
+        onNodeWithText("Key expires soon · solved after 72 h").assertIsDisplayed()
+        onNodeWithText("Login expired · solved after 2 h").assertIsDisplayed()
+    }
+
+    @Test
+    fun aDropInOneRowWithAKeyAboutToExpireLastedOnlyUntilThen() = runComposeUiTest {
+        // As an older version saved it: the key was renewed three days after a drop of one minute.
+        val vm = vmOf(
+            change("c1", at, LogService.DonoLink, LogConnectionState.Lost),
+            change("c1", at + MINUTE, LogService.DonoLink, LogConnectionState.KeyExpiring),
+            change("c1", at + 72 * HOUR, LogService.DonoLink, LogConnectionState.Restored),
+        )
+        setContent { RequestifyTheme(BrandSeed, dark = true) { LogScreen(vm) } }
+
+        onNodeWithText("Connection lost · restored after 1 min").assertIsDisplayed()
+    }
+
+    @Test
+    fun aFileThatCouldNotBeSavedIsNoLostConnectionInItsDetails() = runComposeUiTest {
+        val vm = vmOf(
+            change("c1", at, LogService.Files, LogConnectionState.Lost, "queue.json: disk full"),
+            change("c1", at + MINUTE, LogService.Files, LogConnectionState.Restored),
+        )
+        setContent { RequestifyTheme(BrandSeed, dark = true) { LogScreen(vm) } }
+
+        onAllNodesWithTag(LOG_ROW_TAG).onFirst().performClick()
+        waitForIdle()
+        onNodeWithText("Can’t save: queue.json: disk full").assertIsDisplayed()
+        onAllNodesWithText("Connection lost", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun aMomentOnAnotherDayThanItsRowNamesThatDay() = runComposeUiTest {
+        fun gap(id: String, fromMs: Long) = LogRecord.GapNoticed(id, at, RequestSource.STREAMELEMENTS, fromMs, at)
+        val vm = vmOf(
+            gap("g1", at - 28 * MINUTE),
+            gap("g2", at - 70 * HOUR), // Sunday, seen on Wednesday
+            gap("g3", at - 240 * HOUR), // ten days before: the weekday alone would not say which week
+            LogRecord.AppStopped("app:1", at, lastAliveEpochMs = at - 70 * HOUR),
+        )
+        setContent { RequestifyTheme(BrandSeed, dark = true) { LogScreen(vm) } }
+
+        onNodeWithText("Possible missed tips between 21:14 and 21:42").assertIsDisplayed()
+        onNodeWithText("Possible missed tips between Sun 23:42 and 21:42").assertIsDisplayed()
+        onNodeWithText("Possible missed tips between 8 Nov 21:42 and 21:42").assertIsDisplayed()
+        onNodeWithText("Requestify stopped unexpectedly (last active Sun 23:42)").assertIsDisplayed()
+    }
+
+    @Test
+    fun theDetailsOfAnOutageOfDaysNameTheDays() = runComposeUiTest {
+        val vm = vmOf(
+            change("c1", at, LogService.Twitch, LogConnectionState.Lost),
+            change("c1", at + 36 * HOUR, LogService.Twitch, LogConnectionState.Restored),
+        )
+        setContent { RequestifyTheme(BrandSeed, dark = true) { LogScreen(vm) } }
+
+        onAllNodesWithTag(LOG_ROW_TAG).onFirst().performClick()
+        waitForIdle()
+        onNodeWithText("Fri 09:42").assertIsDisplayed()
+    }
+
+    @Test
+    fun yesterdaysRowsStopBeingTodaysAfterMidnight() = runComposeUiTest {
+        var now = Instant.parse("2026-11-18T23:59:30Z").toEpochMilli()
+        val vm = vm()
+        setContent { RequestifyTheme(BrandSeed, dark = true) { LogScreen(vm, clock = { now }) } }
+        onNodeWithText("Today").assertIsDisplayed()
+
+        now += MINUTE // nothing new is logged meanwhile
+        mainClock.advanceTimeBy(MINUTE)
+        waitForIdle()
+        onNodeWithText("Yesterday").assertIsDisplayed()
+        onAllNodesWithText("Today").assertCountEquals(0)
     }
 
     @Test

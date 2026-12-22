@@ -32,13 +32,20 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
+import nl.diments.requestify.core.storage.JsonFileStore
+import nl.diments.requestify.core.storage.SaveContext
 import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.secrets.SecretKeys
 import nl.diments.requestify.core.settings.ChannelPointsSettings
 import nl.diments.requestify.core.settings.ChatCommandNames
 import nl.diments.requestify.core.settings.ChatPermission
+import nl.diments.requestify.core.settings.Settings
+import nl.diments.requestify.core.settings.SettingsStore
 import nl.diments.requestify.core.settings.TwitchAccount
+import nl.diments.requestify.core.settings.TwitchSettings
+import nl.diments.requestify.core.settings.setForTest
 import nl.diments.requestify.core.twitch.FakeTwitch
 import nl.diments.requestify.core.twitch.auth.TwitchAuthStatus
 import nl.diments.requestify.core.twitch.points.FakeRewardsHelix
@@ -199,6 +206,79 @@ class TwitchSetupViewModelTest {
         assertTrue(p.vm.commandErrors.value.isEmpty())
     }
 
+    /** A streamer who had a "voteskip" already is not stopped by a command that came later with that name. */
+    @Test
+    fun theDefaultNameOfALaterCommandGivesWayToTheStreamersOwn() = runTest {
+        val p = parts(loggedIn = true, account = account)
+        p.vm.onCommandName { it.copy(skip = "voteskip") }
+        assertEquals("voteskip", p.settings.settings.value.twitch.commands.skip, "saved")
+        assertEquals(mapOf(CommandField.VoteSkip to CommandError.GivesWay), p.vm.commandErrors.value)
+
+        p.vm.onCommandName { it.copy(song = "nu") }
+        assertEquals("nu", p.settings.settings.value.twitch.commands.song, "the other names can still be changed")
+
+        p.vm.onCommandName { it.copy(voteSkip = "nu") } // a name of its own that is taken
+        assertEquals("voteskip", p.settings.settings.value.twitch.commands.voteSkip, "not saved")
+        assertEquals(CommandError.Duplicate, p.vm.commandErrors.value[CommandField.VoteSkip])
+        assertEquals(CommandError.Duplicate, p.vm.commandErrors.value[CommandField.Song])
+
+        p.vm.onCommandName { it.copy(voteSkip = "weg") }
+        assertEquals("weg", p.settings.settings.value.twitch.commands.voteSkip)
+        assertTrue(p.vm.commandErrors.value.isEmpty())
+    }
+
+    /** Neither of the two is the older one, and chat would only know one of them: it is an error, not a name that gives way. */
+    @Test
+    fun aLaterCommandDoesNotTakeTheDefaultNameOfAnotherLaterOne() = runTest {
+        val p = parts(loggedIn = true, account = account)
+        p.vm.onCommandName { it.copy(voteSkip = "requests") }
+        assertEquals(
+            mapOf(CommandField.Requests to CommandError.Duplicate, CommandField.VoteSkip to CommandError.Duplicate),
+            p.vm.commandErrors.value,
+        )
+        assertEquals("voteskip", p.settings.settings.value.twitch.commands.voteSkip, "not saved")
+    }
+
+    @Test
+    fun aNameThatGivesWaySaysSoFromTheStart() = runTest {
+        val p = parts(loggedIn = true, account = account)
+        p.vm.onCommandName { it.copy(skip = "voteskip") }
+        val next = TwitchSetupParts(dir, backgroundScope, settings = p.settings).vm
+        assertEquals(mapOf(CommandField.VoteSkip to CommandError.GivesWay), next.commandErrors.value)
+    }
+
+    @Test
+    fun theVotesNeededStayBetweenTwoAndFifty() = runTest {
+        val p = parts(loggedIn = true, account = account)
+        assertEquals(5, p.settings.settings.value.twitch.voteSkipVotes)
+        p.vm.onVoteSkipVotes(1)
+        assertEquals(2, p.settings.settings.value.twitch.voteSkipVotes)
+        p.vm.onVoteSkipVotes(51)
+        assertEquals(50, p.settings.settings.value.twitch.voteSkipVotes)
+    }
+
+    @Test
+    fun commandNamesThatCouldNotBeReadAtStartAreNotReplacedByTheDefaults() = runTest {
+        val file = dir.resolve("settings.json").createDirectory() // cannot be read, like a file another program holds
+        val store = JsonFileStore(file, Settings.serializer(), retryDelaysMs = emptyList()) { Settings() }
+        val io = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+        val settings = SettingsStore(store, SaveContext(backgroundScope, { currentTime }, io))
+        val vm = TwitchSetupParts(dir, backgroundScope, settings = settings).vm
+        runCurrent()
+        vm.onCommandName { it.copy(song = "skip") } // refused: used twice
+        assertTrue(settings.loadFailed.value)
+
+        file.deleteExisting()
+        store.write(Settings(twitch = TwitchSettings(commands = ChatCommandNames(request = "plaatje", song = "nu", skip = "volgende"))))
+        advanceTimeBy(6.seconds) // read again in the background
+        runCurrent()
+        assertEquals("plaatje", vm.commands.value.request, "the fields show the streamer's own names")
+        assertTrue(vm.commandErrors.value.isEmpty())
+
+        vm.onCommandName { it.copy(skip = "next") }
+        assertEquals(ChatCommandNames(request = "plaatje", song = "nu", skip = "next"), settings.settings.value.twitch.commands)
+    }
+
     @Test
     fun aCommandNameWithASpaceIsRefused() = runTest {
         val p = parts(loggedIn = true, account = account)
@@ -206,6 +286,50 @@ class TwitchSetupViewModelTest {
         assertEquals("sr", p.settings.settings.value.twitch.commands.request, "not saved")
         assertEquals(mapOf(CommandField.Request to CommandError.Whitespace), p.vm.commandErrors.value)
         assertEquals(mapOf(CommandField.Song to CommandError.Whitespace), commandNameErrors(ChatCommandNames(song = "now\tplaying")))
+    }
+
+    /** The name of a command that came with an update may be in use: the card says so before anything is typed. */
+    @Test
+    fun aNewCommandWhoseNameIsTakenShowsSoAtOnce() = runTest {
+        val p = parts(loggedIn = true, account = account)
+        p.vm.onCommandName { it.copy(requests = "requests", request = "aanvraag") }
+        assertTrue(p.vm.commandErrors.value.isEmpty())
+        p.settings.setForTest { it.copy(twitch = it.twitch.copy(commands = ChatCommandNames(request = "requests"))) } // as an older version saved it
+        val vm = TwitchSetupParts(dir, backgroundScope, settings = p.settings).vm
+        assertEquals(mapOf(CommandField.Requests to CommandError.GivesWay), vm.commandErrors.value)
+        vm.onCommandName { it.copy(requests = "verzoeken") }
+        assertEquals(ChatCommandNames(request = "requests", requests = "verzoeken"), p.settings.settings.value.twitch.commands)
+        assertTrue(vm.commandErrors.value.isEmpty())
+    }
+
+    @Test
+    fun aLoginSavesTheAccountBeforeItsProfileIsKnown() = runTest {
+        // The Twitch session connects as soon as the login works: without the channel's id nothing would be heard.
+        val gate = CompletableDeferred<Unit>()
+        val p = parts { usersGate = gate }
+        p.vm.onLogin()
+        runCurrent()
+        advanceTimeBy(10.seconds) // approved; the profile request is now waiting
+        runCurrent()
+        assertEquals(TwitchAuthStatus.LoggedIn, p.auth.status.value)
+        assertEquals(TwitchAccount("42", "diments", "diments", ""), p.settings.settings.value.twitch.account)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(TwitchLoginState.Idle, p.vm.login.value)
+        assertEquals(TwitchAccount("42", "diments", "DIMENTS", "affiliate"), p.settings.settings.value.twitch.account)
+    }
+
+    @Test
+    fun loggingInAgainKeepsTheKnownProfileWhileItIsLookedUp() = runTest {
+        val known = TwitchAccount("42", "diments", "DIMENTS", "partner")
+        val p = parts(account = known) { usersDown = true }
+        p.vm.onLogin()
+        runCurrent()
+        advanceTimeBy(10.seconds)
+        runCurrent()
+        assertEquals(TwitchLoginState.Idle, p.vm.login.value)
+        assertEquals(known, p.settings.settings.value.twitch.account)
     }
 
     @Test
@@ -275,6 +399,126 @@ class TwitchSetupViewModelTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    private fun TestScope.costParts(): TwitchSetupParts {
+        val dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+        val helix = FakeRewardsHelix(dispatcher).apply {
+            rewards += reward("rw-1")
+            manageable += "rw-1"
+        }
+        val points = ChannelPointsSettings(enabled = true, rewardId = "rw-1", managed = true, title = "Song request", cost = 500)
+        val twitch = FakeTwitch(now = { currentTime }, dispatcher = dispatcher)
+        return TwitchSetupParts(dir, backgroundScope, twitch, loggedIn = true, account = account, points = points, helix = helix)
+    }
+
+    private val TwitchSetupParts.savedCost get() = settings.settings.value.twitch.channelPoints.cost
+    private val TwitchSetupParts.sentCosts get() = helix.patches.map { it.body!!["cost"]!!.jsonPrimitive.int }
+
+    @Test
+    fun quickCostStepsSendOnlyWhereTheyEnd() = runTest {
+        val p = costParts()
+        p.vm.onRewardCost(::stepUp)
+        p.vm.onRewardCost(::stepUp)
+        assertEquals(600, p.vm.pendingRewardCost.value, "shown at once")
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        assertEquals(listOf(600), p.sentCosts)
+        assertEquals(600, p.savedCost)
+        assertNull(p.vm.pendingRewardCost.value)
+    }
+
+    @Test
+    fun aCostStepDuringAnEarlierAnswerCountsFromTheNewCost() = runTest {
+        val p = costParts()
+        val answer = CompletableDeferred<Unit>()
+        p.helix.updateHold = answer
+        p.vm.onRewardCost(::stepUp)
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        assertEquals(listOf(550), p.sentCosts, "sent, and Twitch has not answered yet")
+
+        p.vm.onRewardCost(::stepUp)
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals(600, p.vm.pendingRewardCost.value, "the answer to the earlier step does not take the newer one back")
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        assertEquals(listOf(550, 600), p.sentCosts)
+        assertEquals(600, p.savedCost)
+        assertNull(p.vm.pendingRewardCost.value)
+    }
+
+    @Test
+    fun aRefusedEarlierStepSaysNothingAboutTheSameCostClickedAgain() = runTest {
+        val p = costParts()
+        val answer = CompletableDeferred<Unit>()
+        p.helix.updateHold = answer
+        p.helix.updateStatus = 403
+        p.vm.onRewardCost(::stepUp)
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        assertEquals(listOf(550), p.sentCosts, "sent, and Twitch has not answered yet")
+
+        p.vm.onRewardCost(::stepUp)
+        p.vm.onRewardCost(::stepDown)
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals(550, p.vm.pendingRewardCost.value, "still to be sent, so the next click counts from it")
+        assertNull(p.vm.rewardProblem.value)
+
+        p.helix.updateStatus = 200
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        assertEquals(550, p.savedCost)
+        assertNull(p.vm.pendingRewardCost.value)
+        assertNull(p.vm.rewardProblem.value)
+    }
+
+    @Test
+    fun aCostTwitchRefusesGoesBackAndSaysSo() = runTest {
+        val p = costParts()
+        p.helix.updateStatus = 403
+        p.vm.onRewardCost(::stepUp)
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        assertNull(p.vm.pendingRewardCost.value, "the card shows what Twitch has")
+        assertEquals(500, p.savedCost)
+        assertEquals(RewardProblem.NotAffiliate, p.vm.rewardProblem.value)
+    }
+
+    /** "Log in again as DIMENTS", approved by somebody else: another account of the streamer, or a viewer who saw the code. */
+    @Test
+    fun loggingInAgainRefusesAnotherAccount() = runTest {
+        for (status in listOf("the login is dead", "the login is gone")) {
+            val p = parts(loggedIn = status == "the login is dead", account = account) {
+                userId = "99"
+                login = "amod"
+            }
+            p.auth.markLoginNeeded("Twitch refused the login")
+            p.vm.onLogin()
+            runCurrent()
+            advanceTimeBy(10.seconds)
+            runCurrent()
+
+            assertEquals(account, p.settings.settings.value.twitch.account, "$status: the streamer's account stays")
+            assertEquals(TwitchLoginState.OtherAccount(login = "amod", expected = "DIMENTS"), p.vm.login.value, status)
+            assertTrue(p.auth.status.value != TwitchAuthStatus.LoggedIn, status)
+        }
+    }
+
+    @Test
+    fun loggingInAgainAsTheSameAccountWorks() = runTest {
+        val p = parts(loggedIn = true, account = account.copy(displayName = "Old name"))
+        p.auth.markLoginNeeded("Twitch refused the login")
+        p.vm.onLogin()
+        runCurrent()
+        advanceTimeBy(10.seconds)
+        runCurrent()
+
+        assertEquals(TwitchLoginState.Idle, p.vm.login.value)
+        assertEquals(TwitchAuthStatus.LoggedIn, p.auth.status.value)
+        assertEquals(account, p.settings.settings.value.twitch.account)
     }
 
     /** The reverse mistake: the browser is still logged in as the bot, and the streamer's own login is approved there. */

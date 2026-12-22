@@ -1,6 +1,8 @@
 package nl.diments.requestify.desktop
 
 import java.awt.EventQueue
+import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.io.path.createTempDirectory
@@ -35,13 +37,14 @@ class CrashGuardTest {
         mode: LaunchMode = LaunchMode.Normal,
         installation: Installation = Installation(exe),
         isShuttingDown: () -> Boolean = { false },
+        relaunch: (List<String>) -> Unit = { relaunched += it },
     ) = CrashGuard(
         dir = dir,
         clock = { now },
         mode = mode,
         installation = installation,
         version = "0.1.0",
-        relaunch = { relaunched += it },
+        relaunch = relaunch,
         showFatal = { fatal += it },
         exit = { exits += it },
         fatalText = { "Requestify is gestopt door een fout. Start het opnieuw." },
@@ -69,6 +72,40 @@ class CrashGuardTest {
         assertEquals(listOf(listOf(exe.toString(), "--after-crash")), relaunched)
         assertEquals(emptyList(), fatal)
         assertEquals(listOf(1), exits, "and the broken process ends")
+    }
+
+    @Test
+    fun aCrashThatCannotWriteItsFileStillRestarts() {
+        dir.resolve("crash").writeText("a file where the folder goes") // like a full disk: no crash file can be written
+        val guard = guard()
+        guard.markRunning()
+        guard.onUncaught(IllegalStateException("boom"))
+        assertEquals(listOf(listOf(exe.toString(), "--after-crash")), relaunched, "the crash file is only for diagnosis")
+        assertEquals(listOf(1), exits)
+        assertEquals(PreviousRun(now, crashLine = null, restarted = false), guard().previousRun(), "the next start still knows")
+    }
+
+    @Test
+    fun anOldCrashFileThatCannotGoDoesNotStopTheRestart() {
+        // In the place of an old crash file, something that cannot be deleted (on Windows: a file another program holds open).
+        Files.createDirectories(dir.resolve("crash").resolve("20200101-000000-000.txt").resolve("held"))
+        repeat(10) {
+            now += 1_000
+            guard().onUncaught(IllegalStateException("boom $it"))
+        }
+        assertEquals(10, relaunched.size)
+        assertEquals("java.lang.IllegalStateException: boom 9", guard().previousRun()?.crashLine)
+    }
+
+    @Test
+    fun aRestartThatFailsShowsTheMessage() {
+        val guard = guard(relaunch = { throw IOException("cannot start Requestify.exe") })
+        var stopped = false
+        guard.beforeFatal = { stopped = true }
+        guard.onUncaught(IllegalStateException("boom"))
+        assertEquals(1, fatal.size, "no restart: the streamer must know that Requestify is gone")
+        assertTrue(stopped)
+        assertEquals(listOf(1), exits)
     }
 
     @Test
@@ -177,6 +214,20 @@ class CrashGuardTest {
             dir.resolve("crash").listDirectoryEntries("*.txt").single().readText().contains("while shutting down"),
             "the error is still kept for diagnosis",
         )
+    }
+
+    @Test
+    fun anErrorDuringQuitIsNoRestart() {
+        val guard = guard()
+        guard.markRunning()
+        guard.markQuitting()
+        guard.onUncaught(IllegalStateException("while quitting"))
+        assertEquals(emptyList(), relaunched, "the streamer quit Requestify: it does not come back")
+        assertEquals(emptyList(), fatal)
+        assertEquals(emptyList(), exits, "Quit itself ends the process, once everything is saved")
+        guard.markOrderlyEnd()
+        assertNull(guard().previousRun(), "and the next start sees no crash")
+        assertTrue(dir.resolve("crash").listDirectoryEntries("*.txt").single().readText().contains("while quitting"))
     }
 
     @Test

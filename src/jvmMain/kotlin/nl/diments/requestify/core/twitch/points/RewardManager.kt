@@ -4,6 +4,7 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -92,6 +93,10 @@ class RewardManager(
     private var known: Known? = null
     private var jobs: List<Job> = emptyList()
 
+    /** The app is closing or logging out: the reward stays paused, until [resumeAfterExitPause] or the next [start]. */
+    @Volatile
+    private var pausedForExit = false
+
     /** Bumped by every sync outcome: a retry that was scheduled before the latest one is stale and does nothing. */
     private var retryGeneration = 0L
     private var retryDelayMs = retryFirstMs
@@ -167,21 +172,29 @@ class RewardManager(
         sync()
     }
 
-    /** Pauses Requestify's own reward when the app closes; nothing for a switched-off or a foreign reward. */
+    /**
+     * Pauses Requestify's own reward when the app closes; nothing for a switched-off or a foreign reward. It then stays
+     * paused, also when Twitch reports this very change while requests are still open.
+     */
     suspend fun pauseForExit() = lock.withLock {
         val p = points()
         val id = p.rewardId
         if (id == null || !p.managed || !p.enabled || p.rewardRemoved) return@withLock
+        pausedForExit = true
         if (api.updateReward(id, RewardPatch(isPaused = true)) is TwitchResult.Ok) known = null
     }
 
     /** The exit pause was not followed by an exit (a logout that could not go on): back to what the requests want. */
-    suspend fun resumeAfterExitPause() = sync()
+    suspend fun resumeAfterExitPause() {
+        pausedForExit = false
+        sync()
+    }
 
     /** Follows the switch, the reward and whether requests are open, and Twitch's own reward events. */
     @Synchronized
     fun start() {
         if (jobs.isNotEmpty()) return
+        pausedForExit = false
         jobs = listOf(
             scope.launch {
                 combine(requestsOpen, settings.settings.map { it.twitch.channelPoints.wanted() }) { open, wanted -> open to wanted }
@@ -189,21 +202,27 @@ class RewardManager(
                     .collect { sync() }
             },
             scope.launch {
-                events.collect { event ->
-                    try {
-                        when (event) {
-                            is EventSubEvent.RewardUpdated -> onUpdated(event.reward)
-                            is EventSubEvent.RewardRemoved -> onRemoved(event.rewardId)
-                            else -> Unit
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        // One bad event never stops the next.
-                    }
-                }
+                // Handled on their own, in order: chat and redemptions come over the same flow, and must not wait for
+                // a Twitch that is slow to take a change of the reward.
+                val rewardEvents = Channel<EventSubEvent>(Channel.UNLIMITED)
+                launch { for (event in rewardEvents) handle(event) }
+                events.collect { if (it is EventSubEvent.RewardUpdated || it is EventSubEvent.RewardRemoved) rewardEvents.trySend(it) }
             },
         )
+    }
+
+    private suspend fun handle(event: EventSubEvent) {
+        try {
+            when (event) {
+                is EventSubEvent.RewardUpdated -> onUpdated(event.reward)
+                is EventSubEvent.RewardRemoved -> onRemoved(event.rewardId)
+                else -> Unit
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // One bad event never stops the next.
+        }
     }
 
     @Synchronized
@@ -229,7 +248,7 @@ class RewardManager(
     private suspend fun trySync(): Synced {
         val p = points()
         val id = p.rewardId
-        if (id == null || !p.managed || p.rewardRemoved) return Synced.Yes
+        if (id == null || !p.managed || p.rewardRemoved || pausedForExit) return Synced.Yes
         val current = known?.takeIf { it.id == id }
         val wantPaused = !requestsOpen.value
         val patch = RewardPatch(
@@ -241,6 +260,7 @@ class RewardManager(
         return when (val result = api.updateReward(id, patch)) {
             is TwitchResult.Ok -> {
                 known = Known(id, result.value.isEnabled, result.value.isPaused)
+                rememberOwner(id)
                 Synced.Yes
             }
             is TwitchResult.NotFound -> {
@@ -306,6 +326,7 @@ class RewardManager(
                     cost = reward.cost,
                     prompt = reward.prompt,
                     rewardRemoved = false,
+                    rewardOwners = p.rewardOwners.withOwner(reward.id, it.twitch.account?.userId),
                 )
             }
         }
@@ -314,6 +335,13 @@ class RewardManager(
         rewardChanged()
         return true
     }
+
+    /** Twitch took a change of reward [id], so it is of the channel that is logged in (an older version did not save that). */
+    private fun rememberOwner(id: String) {
+        settings.tryUpdate { s -> s.withPoints { it.copy(rewardOwners = it.rewardOwners.withOwner(id, s.twitch.account?.userId)) } }
+    }
+
+    private fun Map<String, String>.withOwner(rewardId: String, userId: String?) = if (userId == null) this else this + (rewardId to userId)
 
     private fun adoptText(reward: Reward) {
         settings.tryUpdate { s ->

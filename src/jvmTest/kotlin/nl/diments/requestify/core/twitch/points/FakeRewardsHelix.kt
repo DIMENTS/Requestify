@@ -1,5 +1,6 @@
 package nl.diments.requestify.core.twitch.points
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -50,6 +51,9 @@ class FakeRewardsHelix(dispatcher: CoroutineDispatcher? = null) {
     /** The message of a 400 (create or update). */
     @Volatile var badRequestMessage = "The title must be unique (case-insensitive) amongst all of the broadcaster's custom rewards."
 
+    /** An update that comes in while this is set waits for it; one that is in [calls] already does not. */
+    @Volatile var updateHold: CompletableDeferred<Unit>? = null
+
     private var created = 0
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
 
@@ -68,6 +72,7 @@ class FakeRewardsHelix(dispatcher: CoroutineDispatcher? = null) {
                 addHandler { request ->
                 val body = (request.body as? TextContent)?.text?.let { Json.parseToJsonElement(it).jsonObject }
                 val query = request.url.parameters.entries().associate { it.key to it.value.first() }
+                val hold = updateHold
                 calls += Call(request.method, query, body)
                 when (request.method) {
                     HttpMethod.Get -> {
@@ -110,6 +115,7 @@ class FakeRewardsHelix(dispatcher: CoroutineDispatcher? = null) {
                         else -> respond("{}", HttpStatusCode.fromValue(createStatus), json)
                     }
                     HttpMethod.Patch -> {
+                        hold?.await()
                         if (updateStatus != 200) {
                             return@addHandler respond("""{"status":$updateStatus,"message":"$badRequestMessage"}""", HttpStatusCode.fromValue(updateStatus), json)
                         }

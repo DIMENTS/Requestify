@@ -17,6 +17,8 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -84,36 +86,221 @@ class PlaybackControllerPaceTest {
 
     private fun FakeSpotifyPlayer.pollTimes() = callsTo("currentlyPlaying").map { it.atMs }
 
-    /** A Spotify that really plays: each song for as long as it lasts, then what was queued, or else its own music. */
-    private class PlayingSpotify(val calls: FakeSpotifyPlayer, private val now: () -> Long) : SpotifyPlayer by calls {
+    /**
+     * A Spotify that really plays: each song for as long as it lasts, then what was queued, or else its own music. It
+     * lists the first 20 of those. [ahead]: how many songs the streamer queued before the first request.
+     */
+    private class PlayingSpotify(val calls: FakeSpotifyPlayer, ahead: Int = 0, private val now: () -> Long) : SpotifyPlayer by calls {
         private var own = 0
         private var song = ownSong()
         private var startedAt = 0L
-        private val queued = ArrayDeque<String>()
+        private val queued = ArrayDeque((1..ahead).map { "queued-$it" })
 
         /** When each song really started. */
         val starts = linkedMapOf(song.id to 0L)
 
+        /** Every song that played, in order, also one that played again. */
+        val played = mutableListOf(song.id)
+
         private fun ownSong() = Track("own-${own}", "spotify:track:own-${own++}", "Own", listOf("Artist"), 200_000, false, null)
+
+        private fun queuedSong(id: String) = Track(id, "spotify:track:$id", "Song", listOf("Artist"), 200_000, false, null)
 
         /** The quota for adding to the queue is used up until then. */
         var queueHeldUntil = 0L
 
+        /** Says yes to this many songs that it then forgets. */
+        var forgets = 0
+
+        /** Says yes to these songs (ids) and never plays them, as with explicit ones on an account that blocks those. */
+        var neverPlays = emptySet<String>()
+
+        /** How many songs of its own it lists after what was queued. */
+        var listsOwn = 20
+
         override suspend fun addToQueue(trackUri: String): SpotifyResult<Unit> {
             if (now() < queueHeldUntil) return SpotifyResult.RateLimited(queueHeldUntil - now(), quota = true, detail = "quota")
-            queued += trackUri.removePrefix("spotify:track:")
+            playOn()
+            val id = trackUri.removePrefix("spotify:track:")
+            if (forgets > 0) forgets-- else if (id !in neverPlays) queued += id
             return calls.addToQueue(trackUri)
         }
 
         override suspend fun currentlyPlaying(): SpotifyResult<CurrentlyPlaying?> {
-            while (now() - startedAt >= song.durationMs) {
-                startedAt += song.durationMs
-                song = queued.removeFirstOrNull()?.let { Track(it, "spotify:track:$it", "Song", listOf("Artist"), 200_000, false, null) } ?: ownSong()
-                starts[song.id] = startedAt
-            }
+            playOn()
             calls.plays(song, progressMs = now() - startedAt)
             return calls.currentlyPlaying()
         }
+
+        override suspend fun userQueue(): SpotifyResult<List<Track>> {
+            playOn()
+            calls.queueTracks = SpotifyResult.Ok(listed().map(::queuedSong))
+            return calls.userQueue()
+        }
+
+        override suspend fun userQueueTrackIds(): SpotifyResult<List<String>> {
+            playOn()
+            calls.userQueueResult = SpotifyResult.Ok(listed())
+            return calls.userQueueTrackIds()
+        }
+
+        private fun listed() = (queued + (own until own + listsOwn).map { "own-$it" }).take(20)
+
+        private fun playOn() {
+            while (now() - startedAt >= song.durationMs) {
+                startedAt += song.durationMs
+                song = queued.removeFirstOrNull()?.let(::queuedSong) ?: ownSong()
+                starts[song.id] = startedAt
+                played += song.id
+            }
+        }
+    }
+
+    @Test
+    fun aRequestThatSpotifyForgotPlaysOneSongLater() = runTest {
+        val spotify = PlayingSpotify(fakePlayer()) { testScheduler.currentTime }
+        spotify.forgets = 1
+        val controller = started(spotify)
+        controller.enqueue(request("r1"))
+        controller.enqueue(request("r2"))
+        advance(1_000_000)
+        assertEquals(listOf("own-0", "own-1", "t-r1", "t-r2"), spotify.played.take(4))
+    }
+
+    @Test
+    fun aRequestBehind60SongsOfTheStreamersOwnIsAddedTwiceAtMost() = runTest {
+        val spotify = PlayingSpotify(fakePlayer(), ahead = 60) { testScheduler.currentTime }
+        val controller = started(spotify)
+        controller.enqueue(request("r1"))
+        controller.enqueue(request("r2"))
+        advance(60 * 200_000L)
+        assertEquals(listOf("spotify:track:t-r1", "spotify:track:t-r1"), spotify.calls.callsTo("addToQueue").map { it.arg })
+        assertEquals(request("r1"), controller.handedOver.value)
+
+        advance(4 * 200_000L)
+        assertEquals(listOf("t-r1", "t-r1", "t-r2"), spotify.played.drop(61).take(3))
+        assertEquals(listOf(request("r2"), request("r1")), controller.history.value.map { it.request })
+    }
+
+    @Test
+    fun aRequestThatSpotifyKeepsForgettingCanBeRemovedAndTheNextOnePlays() = runTest {
+        val spotify = PlayingSpotify(fakePlayer()) { testScheduler.currentTime }
+        spotify.forgets = Int.MAX_VALUE
+        val controller = started(spotify)
+        controller.enqueue(request("r1"))
+        controller.enqueue(request("r2"))
+        advance(600_000)
+        assertEquals(true, controller.handedOverOutOfSight.value)
+
+        controller.remove("r1")
+        spotify.forgets = 0
+        advance(250_000)
+        assertEquals(request("r2"), controller.nowPlaying.value?.request)
+        assertEquals("t-r2", spotify.played.last())
+        assertEquals(false, controller.handedOverOutOfSight.value)
+    }
+
+    /** Gives up on what is stuck once another request waits for it, as the intake does. Returns whom it gave up on. */
+    private fun TestScope.givesUp(controller: PlaybackController): List<String> {
+        val givenUp = mutableListOf<String>()
+        backgroundScope.launch {
+            controller.stuck.filterNotNull().collect {
+                if (controller.awaitInTheWay(it.id) && controller.giveUp(it.id) { true }) givenUp += it.id
+            }
+        }
+        return givenUp
+    }
+
+    private fun FakeSpotifyPlayer.sent() = callsTo("addToQueue").map { it.arg?.removePrefix("spotify:track:") }
+
+    @Test
+    fun aRequestThatSpotifyNeverPlaysMakesWayWithinAnHourOfAtMost450Calls() = runTest {
+        val spotify = PlayingSpotify(fakePlayer()) { testScheduler.currentTime }
+        spotify.neverPlays = setOf("t-r1")
+        val controller = started(spotify)
+        val givenUp = givesUp(controller)
+        listOf("r1", "r2", "r3").forEach { controller.enqueue(request(it)) }
+        advance(3_600_000)
+
+        assertEquals(listOf("r1"), givenUp)
+        assertEquals(listOf("t-r1", "t-r1", "t-r2", "t-r3"), spotify.calls.sent(), "sent twice, then the others")
+        assertEquals(listOf("own-10", "own-11", "t-r2", "t-r3"), spotify.played.subList(10, 14), "ten songs without it")
+        assertTrue(spotify.calls.calls.size in 250..450, "${spotify.calls.calls.size} calls: ${spotify.calls.calls.groupingBy { it.name }.eachCount()}")
+    }
+
+    @Test
+    fun aRequestThatNeverPlaysAlsoMakesWayWhenSpotifyListsFewSongs() = runTest {
+        val spotify = PlayingSpotify(fakePlayer()) { testScheduler.currentTime }
+        spotify.neverPlays = setOf("t-r1")
+        spotify.listsOwn = 5 // the end of an album: a request that is missing is gone for sure, and is sent again
+        val controller = started(spotify)
+        val givenUp = givesUp(controller)
+        listOf("r1", "r2").forEach { controller.enqueue(request(it)) }
+        advance(3_600_000)
+        assertEquals(listOf("r1"), givenUp)
+        assertEquals("t-r2", spotify.played[12])
+        assertEquals("t-r2", spotify.calls.sent().last())
+        assertTrue(spotify.calls.calls.size <= 450, "${spotify.calls.calls.size} calls")
+    }
+
+    @Test
+    fun aRequestThatNeverPlaysIsNotSentForEverAndMakesWayForTheNextOneAtOnce() = runTest {
+        val spotify = PlayingSpotify(fakePlayer()) { testScheduler.currentTime }
+        spotify.neverPlays = setOf("t-r1")
+        spotify.listsOwn = 5
+        val controller = started(spotify)
+        val givenUp = givesUp(controller)
+        controller.enqueue(request("r1"))
+        advance(3_600_000)
+        assertEquals(List(11) { "t-r1" }, spotify.calls.sent(), "after ten songs that is no use any more")
+        assertEquals(emptyList(), givenUp, "it holds up nobody")
+        assertEquals(request("r1"), controller.handedOver.value)
+
+        controller.enqueue(request("r2"))
+        advance(200_000)
+        assertEquals(listOf("r1"), givenUp)
+        assertEquals("t-r2", spotify.calls.sent().last())
+    }
+
+    @Test
+    fun aRequestBehind21To30SongsOfTheStreamersOwnIsNotGivenUp() = runTest {
+        for (ahead in listOf(21, 25, 30)) {
+            val start = testScheduler.currentTime
+            val spotify = PlayingSpotify(fakePlayer(), ahead) { testScheduler.currentTime - start }
+            val controller = PlaybackController(
+                player = spotify,
+                store = QueueStore(JsonFileStore(dir.resolve("queue-$ahead.json"), PersistedPlayback.serializer()) { PersistedPlayback() }),
+                requestsOpen = MutableStateFlow(true),
+                paidPriority = { true },
+                scope = backgroundScope,
+                clock = { now() },
+                ioDispatcher = StandardTestDispatcher(testScheduler),
+                engaged = MutableStateFlow(true),
+            )
+            controller.start()
+            runCurrent()
+            val givenUp = givesUp(controller)
+            listOf("r1", "r2").forEach { controller.enqueue(request(it)) }
+            advance((ahead + 6) * 200_000L)
+            controller.stop()
+            assertEquals(emptyList(), givenUp, "$ahead songs ahead")
+            assertEquals(listOf("t-r1", "t-r1", "t-r2"), spotify.calls.sent(), "$ahead songs ahead")
+            assertEquals("t-r1", spotify.played[ahead + 1], "right behind the $ahead songs")
+            assertEquals(setOf("r1", "r2"), controller.history.value.map { it.request.id }.toSet())
+        }
+    }
+
+    @Test
+    fun aRequestThatHoldsUpNobodyWaitsBehindAnyNumberOfTheStreamersOwnSongs() = runTest {
+        val spotify = PlayingSpotify(fakePlayer(), ahead = 40) { testScheduler.currentTime }
+        val controller = started(spotify)
+        val givenUp = givesUp(controller)
+        controller.enqueue(request("r1"))
+        advance(44 * 200_000L)
+        assertEquals(emptyList(), givenUp)
+        assertEquals(listOf("t-r1", "t-r1"), spotify.calls.sent())
+        assertEquals("t-r1", spotify.played[41], "right behind the 40 songs")
+        assertEquals(listOf(request("r1")), controller.history.value.map { it.request })
     }
 
     @Test

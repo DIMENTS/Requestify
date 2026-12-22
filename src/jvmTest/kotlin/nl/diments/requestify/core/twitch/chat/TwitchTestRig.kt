@@ -59,13 +59,12 @@ class TwitchTestRig(scope: TestScope, dir: Path) {
         inCallerSaveContext(),
     )
     val shortLinks = FakeShortLinks()
+    val pending = PendingResolveStore(
+        JsonFileStore(dir.resolve("pending.json"), ListSerializer(IncomingRequest.serializer())) { emptyList() },
+        inCallerSaveContext(),
+    )
     val intake = RequestIntake(
-        controller, catalog, settings, blacklist, rejected,
-        PendingResolveStore(
-            JsonFileStore(dir.resolve("pending.json"), ListSerializer(IncomingRequest.serializer())) { emptyList() },
-            inCallerSaveContext(),
-        ),
-        open,
+        controller, catalog, settings, blacklist, rejected, pending, open,
         CoroutineScope(scope.backgroundScope.coroutineContext + Job(scope.backgroundScope.coroutineContext[Job])),
         clock = { scope.testScheduler.currentTime },
         shortLinks = shortLinks,

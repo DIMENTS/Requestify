@@ -42,7 +42,7 @@ sealed interface UpdateState {
     /** Installing [version] failed twice: only a download by hand from [pageUrl] now. */
     data class InstallFailed(val version: AppVersion, val pageUrl: String) : UpdateState
 
-    /** [version] was found while live: it downloads once the stream is offline (never ~90 MB during a stream). */
+    /** [version] was found while live: it downloads once the stream has ended (never ~90 MB during a stream or a drop). */
     data class WaitingForOffline(val version: AppVersion) : UpdateState
 }
 
@@ -98,6 +98,10 @@ class UpdateService(
     /** A check asked for by hand failed while an update is ready (or failed): it says so next to it (F-2). */
     private val _checkFailedNote = MutableStateFlow(false)
     val checkFailedNote: StateFlow<Boolean> = _checkFailedNote.asStateFlow()
+
+    /** The last "Nu bijwerken" could not start the install: the card says so until the next try or check. */
+    private val _installNotStarted = MutableStateFlow(false)
+    val installNotStarted: StateFlow<Boolean> = _installNotStarted.asStateFlow()
 
     /** "Nu bijwerken" asked once this run: a double click is no second attempt (F-3). */
     private val installRequested = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -167,10 +171,10 @@ class UpdateService(
                 delay(everyMs)
             }
         }
-        // A release found while live downloads as soon as the stream is offline.
+        // A release found while live downloads as soon as the stream has ended (a drop is not the end).
         scope.launch {
-            gate.map { it.live }.distinctUntilChanged().collect { live ->
-                if (!live && _state.value is UpdateState.WaitingForOffline) check(manual = false)
+            gate.map(::streamMayRun).distinctUntilChanged().collect { mayRun ->
+                if (!mayRun && _state.value is UpdateState.WaitingForOffline) check(manual = false)
             }
         }
     }
@@ -187,6 +191,7 @@ class UpdateService(
     private suspend fun check(manual: Boolean) = checking.withLock {
         val before = _state.value
         _checkFailedNote.value = false
+        _installNotStarted.value = false
         try {
             checkOnce(manual, before)
         } catch (e: CancellationException) {
@@ -215,8 +220,9 @@ class UpdateService(
         }
     }
 
-    /** A Ready or InstallFailed state survives a check that found nothing newer. */
-    private fun settled(state: UpdateState): UpdateState? = (state as? UpdateState.Ready) ?: (state as? UpdateState.InstallFailed)
+    /** A Ready or InstallFailed state survives a check that found nothing newer; Ready only while its update still waits. */
+    private fun settled(state: UpdateState): UpdateState? =
+        (state as? UpdateState.Ready)?.takeIf { store.pending() != null } ?: (state as? UpdateState.InstallFailed)
 
     private suspend fun onRelease(release: Release, before: UpdateState, manual: Boolean) {
         val running = running ?: return
@@ -231,10 +237,11 @@ class UpdateService(
             _state.value = before // two attempts failed: by hand only
             return
         }
-        // Never ~90 MB during a stream: it downloads once the stream is offline.
-        if (gate.value.live) {
+        // Never ~90 MB during a stream, or while it may come back from a drop: it downloads once the stream has ended.
+        if (streamMayRun(gate.value)) {
             // Downloaded already: it waits for its install, and stays ready (the next start or "Nu bijwerken").
-            _state.value = if (before is UpdateState.Ready && before.version == release.version) before else UpdateState.WaitingForOffline(release.version)
+            _state.value = (settled(before) as? UpdateState.Ready)?.takeIf { it.version == release.version }
+                ?: UpdateState.WaitingForOffline(release.version)
             return
         }
         // A download of this version failed less than a day ago (a bad checksum, say): not fetched again yet.
@@ -261,18 +268,32 @@ class UpdateService(
 
     /** "Nu bijwerken": only while offline with requests closed and an update ready; the shell does the rest. */
     fun installNow() {
-        if (_state.value !is UpdateState.Ready || !canInstallNow(gate.value)) return
+        if (!installable(_state.value) || !canInstallNow(gate.value)) return
         if (!installRequested.compareAndSet(false, true)) return // asked already: one attempt per run
+        _installNotStarted.value = false
         val pending = prepareInstallAtStart()
         if (pending == null) {
-            installRequested.set(false)
+            installRequestFailed()
             return
         }
         _installRequests.tryEmit(pending)
     }
 
-    /** The shell could not start the install: "Nu bijwerken" may be asked again. */
-    fun installRequestFailed() = installRequested.set(false)
+    /**
+     * The install could not start: "Nu bijwerken" may be asked again. An update that no longer waits (its installer is
+     * gone, by a virus scanner say, or changed) is fetched again at once; otherwise the card says so
+     * ([installNotStarted]). The attempt stays counted: where the helper can never start, the next starts end in
+     * [UpdateState.InstallFailed], with the download by hand.
+     */
+    fun installRequestFailed() {
+        installRequested.set(false)
+        if (store.pending() == null) {
+            _state.value = UpdateState.Idle
+            checkNow()
+        } else {
+            _installNotStarted.value = true
+        }
+    }
 
     /** Counts the attempt (and which version starts it) before the install; null when nothing is pending. */
     fun prepareInstallAtStart(): PendingUpdate? {

@@ -73,6 +73,10 @@ internal class LastPlayedBook(private val config: PlaybackConfig, private val cl
         return live ?: if (cp == null) lastPlayedCard(shown) else null
     }
 
+    /** The request of the last played song, when that song is [trackId] and stopped well before its end. */
+    fun interrupted(trackId: String?): Request? =
+        lastPlayed?.takeIf { it.track.id == trackId && it.progressMs < it.track.durationMs - config.endGraceMs }?.request
+
     private fun lastPlayedOf(shown: NowPlaying, now: Long) =
         LastPlayed(shown.track, shown.positionAt(now), playedAtEpochMs = now, request = shown.request)
 

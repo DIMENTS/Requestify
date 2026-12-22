@@ -9,8 +9,16 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.ListSerializer
+import nl.diments.requestify.core.storage.SaveContext
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.model.Payment
 import nl.diments.requestify.core.model.RejectReason
@@ -18,7 +26,7 @@ import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.storage.JsonFileStore
 
-@OptIn(ExperimentalPathApi::class)
+@OptIn(ExperimentalPathApi::class, ExperimentalCoroutinesApi::class)
 class RejectedStoreTest {
     private lateinit var dir: Path
 
@@ -76,6 +84,48 @@ class RejectedStoreTest {
     }
 
     @Test
+    fun aDismissedEntryGoesBackWhereItWas() {
+        val store = store()
+        listOf("a", "b", "c").forEach { store.add(entry(it, paid = it == "b")) }
+        fun ids() = store.entries.value.map { it.id }
+        val dismissed = assertNotNull(store.take("b"))
+        assertNull(store.take("b"))
+        assertEquals(listOf("c", "a"), ids())
+        assertEquals(0, store.paidCount.value)
+        store.add(entry("d"))
+
+        store.putBack(dismissed)
+        store.putBack(dismissed) // a double click
+        assertEquals(listOf("d", "c", "b", "a"), ids())
+        assertEquals(1, store.paidCount.value)
+        assertEquals(listOf("d", "c", "b", "a"), store().entries.value.map { it.id }, "saved")
+    }
+
+    @Test
+    fun aDismissedEntryGoesBackAboveTheOlderOnesThatAreLeft() {
+        val store = store()
+        listOf("a", "b", "c", "d").forEach { store.add(entry(it)) }
+        val c = assertNotNull(store.take("c"))
+        val a = assertNotNull(store.take("a"))
+        store.remove("b")
+        store.putBack(c)
+        assertEquals(listOf("d", "c"), store.entries.value.map { it.id }, "nothing older is left: last")
+        store.putBack(a)
+        assertEquals(listOf("d", "c", "a"), store.entries.value.map { it.id })
+    }
+
+    @Test
+    fun aFullListTakesADismissedEntryBack() {
+        val store = store()
+        repeat(RejectedStore.MAX) { store.add(entry("free$it")) }
+        val oldest = assertNotNull(store.take("free0"))
+        store.add(entry("new"))
+        store.putBack(oldest)
+        assertEquals(RejectedStore.MAX + 1, store.entries.value.size)
+        assertEquals("free0", store.entries.value.last().id)
+    }
+
+    @Test
     fun roundTripAcrossRestart() {
         val store = store()
         store.add(entry("a", paid = true, at = 1))
@@ -84,5 +134,28 @@ class RejectedStoreTest {
         assertEquals(listOf("b", "a"), again.entries.value.map { it.id })
         assertEquals(1, again.paidCount.value)
         assertFalse(again.loadFailed.value)
+    }
+
+    @Test
+    fun theBadgeFollowsAFileReadLate() = runTest {
+        store().apply {
+            add(entry("a", paid = true))
+            add(entry("b"))
+        }
+        val file = dir.resolve("rejected.json").toFile()
+        val saved = file.readText()
+        file.delete()
+        file.mkdirs() // a folder in its place cannot be read
+        val store = RejectedStore(
+            JsonFileStore(file.toPath(), ListSerializer(RejectedEntry.serializer()), retryDelaysMs = emptyList()) { emptyList() },
+            SaveContext(backgroundScope, { testScheduler.currentTime }, StandardTestDispatcher(testScheduler)),
+        )
+        assertTrue(store.loadFailed.value)
+        file.delete()
+        file.writeText(saved)
+        advanceTimeBy(5_001)
+        runCurrent()
+        assertEquals(listOf("b", "a"), store.entries.value.map { it.id })
+        assertEquals(1, store.paidCount.value)
     }
 }

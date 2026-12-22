@@ -6,14 +6,18 @@ import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteRecursively
+import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -21,6 +25,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import nl.diments.requestify.core.storage.SaveContext
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.donations.Donation
 import nl.diments.requestify.core.donations.DonationCursor
@@ -54,6 +59,9 @@ class DonoLinkSourceTest {
         var meCalls = 0
         lateinit var now: () -> Long
 
+        /** DonoLink's own time (the Date header of its answers); null: it does not say. */
+        var serverNow: (() -> Long)? = null
+
         override suspend fun me(): DonoLinkResult<DonoLinkMe> = me.also { meCalls++ }
 
         override suspend fun activity(since: String, cursor: String?): DonoLinkResult<DonoLinkPage> {
@@ -66,7 +74,7 @@ class DonoLinkSourceTest {
             val offset = cursor?.toInt() ?: 0
             val page = matching.drop(offset).take(pageSize)
             val more = offset + page.size < matching.size
-            return DonoLinkResult.Ok(DonoLinkPage(page, more, if (more) (offset + page.size).toString() else null))
+            return DonoLinkResult.Ok(DonoLinkPage(page, more, if (more) (offset + page.size).toString() else null, serverNow?.invoke()))
         }
     }
 
@@ -89,6 +97,21 @@ class DonoLinkSourceTest {
         inCallerSaveContext(),
     )
 
+    /** A store whose donations.json cannot be read yet (a folder is in its place); [becomesReadable] ends that. */
+    private fun TestScope.unreadableCursors(): DonationCursorStore {
+        dir.resolve("donations.json").resolve("blocker").createDirectories()
+        return DonationCursorStore(
+            JsonFileStore(dir.resolve("donations.json"), DonationCursors.serializer(), retryDelaysMs = emptyList()) { DonationCursors() },
+            SaveContext(backgroundScope, { now() }, StandardTestDispatcher(testScheduler)),
+        )
+    }
+
+    /** donations.json can be read again, with DonoLink's cursor at [sinceMs]; the store reads it within 5 s. */
+    private fun becomesReadable(sinceMs: Long) {
+        dir.resolve("donations.json").deleteRecursively()
+        dir.resolve("donations.json").writeText("""{"donoLink":{"since":"${iso(sinceMs)}"}}""")
+    }
+
     /** Every hand-over (calls) and what a handler that drops known ids would keep (kept). */
     private class Sink {
         val calls = mutableListOf<String>()
@@ -101,8 +124,8 @@ class DonoLinkSourceTest {
 
     private fun TestScope.now() = base + testScheduler.currentTime
 
-    private fun TestScope.source(feed: FakeFeed, sink: Sink, store: DonationCursorStore = cursors()) =
-        DonoLinkSource(feed, sink::handle, store, backgroundScope, clock = { now() }).also {
+    private fun TestScope.source(feed: FakeFeed, sink: Sink, store: DonationCursorStore = cursors(), allSaved: suspend () -> Boolean = { true }) =
+        DonoLinkSource(feed, sink::handle, store, backgroundScope, clock = { now() }, allSaved = allSaved).also {
             feed.now = { now() }
             it.start()
             runCurrent()
@@ -145,7 +168,7 @@ class DonoLinkSourceTest {
         val feed = FakeFeed()
         val onDisk = CompletableDeferred<Unit>() // the handler returns once the request is on disk
         val handled = mutableListOf<String>()
-        DonoLinkSource(feed, { d -> onDisk.await(); handled += d.id }, cursors(), backgroundScope, clock = { now() }).also {
+        DonoLinkSource(feed, { d -> onDisk.await(); handled += d.id }, cursors(), backgroundScope, clock = { now() }, allSaved = { true }).also {
             feed.now = { now() }
             it.start()
             runCurrent()
@@ -158,6 +181,44 @@ class DonoLinkSourceTest {
         runCurrent()
         assertEquals(listOf("dl-don_a"), handled)
         assertEquals(DonationCursor(iso(base + 1_000), setOf("don_a")), cursors().get(DonationSourceKind.DonoLink))
+    }
+
+    /** It waits for Spotify while pending.json cannot be read, say. */
+    @Test
+    fun theSavedCursorStaysBeforeADonationThatIsOnlyInMemory() = runTest {
+        val feed = FakeFeed()
+        val sink = Sink()
+        var onDisk = false
+        val first = source(feed, sink) { onDisk }
+        assertEquals(DonationCursor(iso(base)), cursors().get(DonationSourceKind.DonoLink), "the first start is remembered at once")
+        feed.items += item("don_a", base + 1_000)
+        wait(5_000)
+        feed.items += item("don_b", base + 6_000)
+        wait(10_000)
+        assertEquals(listOf("dl-don_a", "dl-don_b"), sink.calls, "the next one does not wait for it, and none comes twice")
+        assertEquals(DonationCursor(iso(base)), cursors().get(DonationSourceKind.DonoLink))
+
+        first.stop() // the PC loses its power
+        val afterwards = Sink()
+        source(feed, afterwards) { onDisk }
+        assertEquals(listOf("dl-don_a", "dl-don_b"), afterwards.calls)
+
+        onDisk = true
+        wait(5_000)
+        assertEquals(DonationCursor(iso(base + 6_000), setOf("don_b")), cursors().get(DonationSourceKind.DonoLink))
+        assertEquals(2, afterwards.calls.size)
+    }
+
+    /** The queue cannot be saved: a poll that brings nothing new does not wait for that. */
+    @Test
+    fun aPollWithoutNewDonationsWaitsForNoSave() = runTest {
+        val feed = FakeFeed()
+        val sink = Sink()
+        source(feed, sink) { awaitCancellation() }
+        wait(20_000)
+        feed.items += item("don_a", base + 21_000)
+        wait(5_000)
+        assertEquals(listOf("dl-don_a"), sink.calls)
     }
 
     @Test
@@ -244,6 +305,73 @@ class DonoLinkSourceTest {
     }
 
     @Test
+    fun aWaitOfNoTimeStillWaitsForTheNextPoll() = runTest {
+        val feed = FakeFeed()
+        repeat(3) { feed.scripted += DonoLinkResult.RateLimited(0) }
+        source(feed, Sink())
+        wait(5_000)
+        assertEquals(listOf(0L, 5_000L), feed.calls.map { it.first - base }, "never more often than the normal poll")
+    }
+
+    @Test
+    fun aLongMaintenanceShowsAsRetrying() = runTest {
+        val feed = FakeFeed()
+        val src = source(feed, Sink())
+        wait(5_000)
+        assertEquals(DonationStatus.Connected, src.health.value.status)
+
+        repeat(3) { feed.scripted += DonoLinkResult.RateLimited(30_000) }
+        wait(5_000)
+        assertEquals(DonationStatus.Connected, src.health.value.status, "one short wait is nothing")
+        wait(30_000)
+        assertEquals(DonationStatus.Retrying, src.health.value.status)
+        assertEquals(base + 10_000, src.health.value.retryingSinceMs, "since the first wait")
+        wait(30_000)
+        assertEquals(base + 10_000, src.health.value.retryingSinceMs)
+
+        wait(30_000)
+        assertEquals(DonationStatus.Connected, src.health.value.status)
+        assertEquals(null, src.health.value.retryingSinceMs)
+    }
+
+    @Test
+    fun aWaitOfMinutesShowsAsRetryingAtOnce() = runTest {
+        val feed = FakeFeed()
+        feed.scripted += DonoLinkResult.RateLimited(300_000)
+        val src = source(feed, Sink())
+        assertEquals(DonationStatus.Retrying, src.health.value.status)
+        assertEquals(base, src.health.value.retryingSinceMs)
+    }
+
+    /** The PC's clock is five minutes ahead of DonoLink's. */
+    @Test
+    fun aFastPcClockSkipsNoDonation() = runTest {
+        val behind = 300_000L
+        val feed = FakeFeed()
+        feed.serverNow = { now() - behind }
+        feed.items += item("don_old", base - behind - 60_000)
+        val sink = Sink()
+        source(feed, sink)
+        wait(60_000)
+        feed.items += item("don_test", now() - behind)
+        wait(5_000)
+        assertEquals(listOf("dl-don_test"), sink.calls, "and nothing from before it was switched on")
+        assertEquals(DonationCursor(iso(base + 60_000 - behind), setOf("don_test")), cursors().get(DonationSourceKind.DonoLink))
+    }
+
+    /** The Date header is in whole seconds: a donation of this very second looks later than it. */
+    @Test
+    fun aDonationOfThisSecondIsNotHandedOverAgain() = runTest {
+        val feed = FakeFeed()
+        feed.serverNow = { base + 4_000 }
+        val sink = Sink()
+        source(feed, sink)
+        feed.items += item("don_a", base + 4_900)
+        wait(15_000)
+        assertEquals(listOf("dl-don_a"), sink.calls)
+    }
+
+    @Test
     fun failuresBackOffAndRecover() = runTest {
         val feed = FakeFeed()
         repeat(3) { feed.scripted += DonoLinkResult.Failed("down") }
@@ -318,5 +446,64 @@ class DonoLinkSourceTest {
         feed.me = DonoLinkResult.KeyRefused(0) // no key saved yet
         val src = source(feed, Sink())
         assertEquals(DonationStatus.NoKey, src.health.value.status, "no key yet is not a refused key")
+    }
+
+    @Test
+    fun aCursorReadLateStillCatchesUpTheTimeTheAppWasOff() = runTest {
+        val store = unreadableCursors()
+        val feed = FakeFeed()
+        feed.items += item("don_off", base - 600_000) // while Requestify was off
+        feed.items += item("don_live", base + 1_000)
+        val sink = Sink()
+        source(feed, sink, store)
+        wait(5_000)
+        assertEquals(listOf("dl-don_live"), sink.calls, "live donations do not wait for the file")
+
+        becomesReadable(sinceMs = base - 3_600_000)
+        wait(10_000)
+        assertEquals(listOf("dl-don_live", "dl-don_off"), sink.calls, "caught up, and the live one not handed over again")
+        assertEquals(DonationCursor(iso(base + 1_000), setOf("don_live")), cursors().get(DonationSourceKind.DonoLink))
+    }
+
+    @Test
+    fun aCursorReadWhileAPageIsHandledIsNotOverwritten() = runTest {
+        val store = unreadableCursors()
+        val feed = FakeFeed()
+        feed.items += item("don_off", base - 600_000)
+        feed.items += item("don_live", base + 1_000)
+        val saved = CompletableDeferred<Unit>()
+        val handled = mutableListOf<String>()
+        val src = DonoLinkSource(feed, { d -> saved.await(); handled += d.id }, store, backgroundScope, clock = { now() }, allSaved = { true })
+        feed.now = { now() }
+        src.start()
+        wait(5_000) // the live one is being handled
+        becomesReadable(sinceMs = base - 3_600_000)
+        wait(5_000)
+        assertFalse(store.loadFailed.value)
+        saved.complete(Unit)
+        runCurrent()
+        src.stop() // the app closes right after that page
+        assertEquals(listOf("dl-don_live"), handled)
+        assertEquals(iso(base - 3_600_000), cursors().get(DonationSourceKind.DonoLink)?.since)
+
+        src.start()
+        wait(5_000)
+        assertEquals(listOf("dl-don_live", "dl-don_off"), handled)
+    }
+
+    @Test
+    fun switchedOnWhileTheCursorIsUnreadableSkipsTheOffPeriod() = runTest {
+        val store = unreadableCursors()
+        assertFalse(store.resetToNow(DonationSourceKind.DonoLink, iso(base)), "cannot be saved yet")
+        val feed = FakeFeed()
+        feed.items += item("don_while_off", base - 600_000)
+        val sink = Sink()
+        source(feed, sink, store)
+        becomesReadable(sinceMs = base - 3_600_000)
+        feed.items += item("don_live", base + 1_000)
+        wait(15_000)
+
+        assertEquals(listOf("dl-don_live"), sink.calls)
+        assertEquals(DonationCursor(iso(base + 1_000), setOf("don_live")), cursors().get(DonationSourceKind.DonoLink))
     }
 }

@@ -38,9 +38,9 @@ import nl.diments.requestify.core.intake.IncomingRequest
 import nl.diments.requestify.core.intake.PendingResolveStore
 import nl.diments.requestify.core.intake.RejectedEntry
 import nl.diments.requestify.core.intake.RejectedStore
+import nl.diments.requestify.core.intake.RememberingCatalog
 import nl.diments.requestify.core.intake.RequestIntake
-import nl.diments.requestify.core.model.Request
-import nl.diments.requestify.core.model.isFreeViewerRequest
+import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.donations.DonationCursorStore
 import nl.diments.requestify.core.donations.DonationCursors
 import nl.diments.requestify.core.donations.DonationHandler
@@ -50,12 +50,14 @@ import nl.diments.requestify.core.donations.DonationStatus
 import nl.diments.requestify.core.donations.donolink.DonoLinkApi
 import nl.diments.requestify.core.donations.donolink.DonoLinkSource
 import nl.diments.requestify.core.donations.streamelements.AstroClient
+import nl.diments.requestify.core.donations.streamelements.AstroConnector
 import nl.diments.requestify.core.donations.streamelements.KtorAstroConnector
 import nl.diments.requestify.core.donations.streamelements.astroHttpClient
 import nl.diments.requestify.core.donations.streamelements.SeResult
 import nl.diments.requestify.core.donations.streamelements.StreamElementsApi
 import nl.diments.requestify.core.donations.streamelements.StreamElementsSource
 import nl.diments.requestify.core.donations.streamelements.channelIdFromJwt
+import nl.diments.requestify.core.donations.streamelements.refreshCurrency
 import nl.diments.requestify.core.log.BitsGapWatcher
 import nl.diments.requestify.core.log.ConnectionReport
 import nl.diments.requestify.core.log.ConnectionSnapshot
@@ -70,6 +72,9 @@ import nl.diments.requestify.core.update.UpdateEvent
 import nl.diments.requestify.desktop.Autostart
 import nl.diments.requestify.desktop.NoAutostart
 import nl.diments.requestify.core.log.Logbook
+import nl.diments.requestify.core.overlay.OVERLAY_PORT
+import nl.diments.requestify.core.overlay.Overlay
+import nl.diments.requestify.core.playback.NowPlaying
 import nl.diments.requestify.core.playback.PlaybackController
 import nl.diments.requestify.core.playback.SpotifyHealth
 import nl.diments.requestify.core.health.ConnectionProblem
@@ -79,7 +84,6 @@ import nl.diments.requestify.core.health.connectionProblems
 import nl.diments.requestify.core.health.problemsOverTime
 import nl.diments.requestify.ui.log.LogViewModel
 import nl.diments.requestify.ui.setup.DonationsSetupViewModel
-import nl.diments.requestify.core.playback.RemoveReason
 import nl.diments.requestify.core.queue.PersistedPlayback
 import nl.diments.requestify.core.queue.QueueStore
 import nl.diments.requestify.core.secrets.SecretKeys
@@ -103,6 +107,7 @@ import nl.diments.requestify.core.storage.SaveContext
 import nl.diments.requestify.core.storage.SaveHealth
 import nl.diments.requestify.core.stream.GateStatus
 import nl.diments.requestify.core.stream.RequestsGate
+import nl.diments.requestify.core.stream.RequestsMode
 import nl.diments.requestify.core.stream.StreamState
 import nl.diments.requestify.core.twitch.StreamWatcher
 import nl.diments.requestify.core.twitch.TwitchApi
@@ -115,9 +120,11 @@ import nl.diments.requestify.core.twitch.bot.TwitchBotHealth
 import nl.diments.requestify.core.twitch.bits.BitsSource
 import nl.diments.requestify.core.twitch.chat.ChatReplies
 import nl.diments.requestify.core.twitch.chat.ChatReplySender
+import nl.diments.requestify.core.twitch.chat.SongStartPing
 import nl.diments.requestify.core.twitch.chat.TwitchChat
 import nl.diments.requestify.core.twitch.eventsub.EventSubClient
 import nl.diments.requestify.core.twitch.eventsub.EventSubConnector
+import nl.diments.requestify.core.twitch.eventsub.EventSubState
 import nl.diments.requestify.core.twitch.eventsub.KtorEventSubConnector
 import nl.diments.requestify.core.twitch.points.ChannelPointsSource
 import nl.diments.requestify.core.twitch.points.OutboxEntry
@@ -131,11 +138,21 @@ import nl.diments.requestify.core.update.UpdateStore
 import nl.diments.requestify.core.update.updateHttpClient
 import nl.diments.requestify.ui.blacklist.BlacklistViewModel
 import nl.diments.requestify.ui.settings.AboutViewModel
+import nl.diments.requestify.ui.settings.OverlaySetupViewModel
+import nl.diments.requestify.ui.theme.albumSeedOf
+import nl.diments.requestify.ui.theme.overlayPalette
+import nl.diments.requestify.ui.theme.selectSeeds
 import nl.diments.requestify.ui.home.HomeViewModel
 import nl.diments.requestify.ui.setup.SpotifySetupViewModel
 import nl.diments.requestify.ui.setup.TwitchBotSetupViewModel
 import nl.diments.requestify.ui.setup.confirmed
 import nl.diments.requestify.ui.setup.TwitchSetupViewModel
+
+/** The most the exit waits for Twitch to answer a login that is being refreshed; part of the time for the saves. */
+private const val EXIT_REFRESH_TIMEOUT_MS = 1_500L
+
+/** The most the exit waits for the Log to take in what was reported; it only has to write it down. */
+private const val EXIT_LOG_TIMEOUT_MS = 1_000L
 
 /** The most the exit waits for Twitch to pause the reward. */
 internal const val EXIT_PAUSE_TIMEOUT_MS = 3_000L
@@ -155,6 +172,8 @@ class AppGraph(
     private val scope: CoroutineScope,
     /** Null: Ktor's WebSocket. Tests drive EventSub with a fake one. */
     eventSubConnector: EventSubConnector? = null,
+    /** Null: Ktor's WebSocket. Tests drive StreamElements with a fake one. */
+    astroConnector: AstroConnector? = null,
     /** The run before this one, when it did not end properly: one row in the Log. */
     previousRun: PreviousRun? = null,
     /** Starting with Windows: the installed app's Run key, or nothing (tests, `gradlew run`). */
@@ -165,6 +184,8 @@ class AppGraph(
     includePrereleases: Boolean = false,
     /** Whether the welcome wizard may show (the app: yes; tests of the rest of the app: no). */
     welcomeWizard: Boolean = false,
+    /** Where the overlay's page is; tests take any free port (0). */
+    overlayPort: Int = OVERLAY_PORT,
 ) {
     private val http = HttpClient(httpEngine) {
         install(ContentNegotiation) { json(AppJson.instance) }
@@ -210,9 +231,12 @@ class AppGraph(
         twitchConnected = twitchConnected,
         scope = scope,
         clock = System::currentTimeMillis,
-        onStreamEnded = { controller.removeMatching(RemoveReason.StreamEnded) { it.filter(Request::isFreeViewerRequest) } },
+        onStreamEnded = {
+            controller.clearFreeRequests()
+            controller.awaitSaved()
+        },
         context = saveContext,
-        sessionConnected = { twitchSession.connected.value },
+        sessionConnected = { eventSub.state.value == EventSubState.Connected },
     )
 
     /** The window is on screen (not hidden in the tray or minimized). */
@@ -221,13 +245,14 @@ class AppGraph(
     private val controller = PlaybackController(
         player = spotify,
         store = QueueStore(JsonFileStore(paths.queueFile, PersistedPlayback.serializer()) { PersistedPlayback() }),
-        requestsOpen = gate.open,
+        requestsOpen = gate.playing, // not only while new ones come in: the last round plays the queue out
         paidPriority = { settings.settings.value.paidPriority },
         scope = scope,
         clock = System::currentTimeMillis,
         ioDispatcher = Dispatchers.IO,
         engaged = combine(gate.status, windowShown, ::playbackMatters)
             .stateIn(scope, SharingStarted.Eagerly, playbackMatters(gate.status.value, windowShown.value)),
+        isBlocked = { blacklist.blacklist.value.blockOf(it) != null },
     )
 
     /** The window came on screen, or was hidden or minimized: Spotify is asked less while nobody looks. */
@@ -235,8 +260,38 @@ class AppGraph(
         windowShown.value = shown
     }
 
+    /** What the tray shows of Spotify. */
+    val nowPlaying: StateFlow<NowPlaying?> get() = controller.nowPlaying
+    val spotifyHealth: StateFlow<SpotifyHealth> get() = controller.health
+
+    /** Skip and pause from the tray, one after the other as they were clicked; never on the UI thread, which calls them. */
+    private val trayCommands = CoroutineScope(scope.coroutineContext + Dispatchers.Default.limitedParallelism(1))
+
+    fun skip() {
+        trayCommands.launch { controller.skip() }
+    }
+
+    fun togglePause() {
+        trayCommands.launch { controller.togglePause() }
+    }
+
     /** The streamer turned to the window: what it shows of Spotify is brought up to date. */
     fun onWindowFocused() = controller.lookAgain()
+
+    /** The overlay for OBS. It only follows what is known already: an open one does not make playback matter. */
+    private val overlay = Overlay(
+        settings = settings.settings,
+        nowPlaying = controller.nowPlaying,
+        handedOver = controller.handedOver,
+        queue = controller.queue,
+        queuePlays = gate.playing,
+        palette = { artUrl, mode -> overlayPalette(selectSeeds(mode, artUrl?.let { albumSeedOf(it) }).nowPlaying) },
+        scope = scope,
+        port = overlayPort,
+    )
+
+    /** Settings → Overlay voor OBS. */
+    val overlaySetup = OverlaySetupViewModel(settings, overlay.status, retry = overlay::retry, openUrl = { url -> browse(url) })
 
     private var loginFollower: Job? = null
 
@@ -249,7 +304,7 @@ class AppGraph(
 
     val intake = RequestIntake(
         controller = controller,
-        catalog = spotify,
+        catalog = RememberingCatalog(spotify, clock = System::currentTimeMillis),
         settings = settings,
         blacklist = blacklist,
         rejected = rejected,
@@ -305,7 +360,7 @@ class AppGraph(
 
     // The Twitch sources. Built once; they run while the Twitch session is connected (see [startTwitchSources]).
 
-    private val chatReplies = ChatReplies()
+    private val chatReplies = ChatReplies(lastRound = { gate.status.value.mode == RequestsMode.LastRound })
 
     /** Sends the replies of chat, Bits and Channel Points, one at a time: as the bot when one is connected. */
     private val chatSender = ChatReplySender(twitchApi, scope, bot = twitchBot)
@@ -319,6 +374,16 @@ class AppGraph(
         replies = chatReplies,
         sender = chatSender,
         broadcasterId = { settings.settings.value.twitch.account?.userId },
+        scope = scope,
+        clock = System::currentTimeMillis,
+        gate = gate,
+    )
+
+    private val songStartPing = SongStartPing(
+        controller = controller,
+        settings = settings,
+        replies = chatReplies,
+        sender = chatSender,
         scope = scope,
         clock = System::currentTimeMillis,
     )
@@ -339,6 +404,11 @@ class AppGraph(
         api = twitchApi,
         scope = scope,
         context = saveContext,
+        ownReward = { rewardId ->
+            val twitch = settings.settings.value.twitch
+            val owner = twitch.channelPoints.rewardOwners[rewardId]
+            owner == null || twitch.account == null || twitch.account.userId == owner
+        },
     )
 
     private val channelPoints = ChannelPointsSource(
@@ -352,6 +422,7 @@ class AppGraph(
         sender = chatSender,
         scope = scope,
         clock = System::currentTimeMillis,
+        openKnown = gate.openKnown,
     )
 
     /** Opens and closes requests with the stream. */
@@ -405,12 +476,11 @@ class AppGraph(
 
     private val logStore = LogStore(paths.logDir, scope, clock = System::currentTimeMillis)
 
-    /** Notices the times Bits could have been missed: EventSub down during the stream, or the app off. */
+    /** Notices the times Bits could have been missed: EventSub not connected during the stream, or the app off. */
     private val bitsGaps = BitsGapWatcher(
         eventSubState = eventSub.state,
         gateEvents = gate.events,
         loadedLastSeenLiveMs = gate.loadedLastSeenLiveMs,
-        appStartMs = System.currentTimeMillis(),
         scope = scope,
         clock = System::currentTimeMillis,
     )
@@ -433,18 +503,23 @@ class AppGraph(
 
     private val streamElementsSource = StreamElementsSource(
         feed = AstroClient(
-            connector = KtorAstroConnector(astroHttpClient(httpEngine)), // its own client: it pings, EventSub must not
+            connector = astroConnector ?: KtorAstroConnector(astroHttpClient(httpEngine)), // its own client: it pings, EventSub must not
             jwt = { secrets.get(SecretKeys.STREAMELEMENTS_JWT) },
             room = {
                 when (val channel = streamElementsApi.channel()) {
-                    is SeResult.Ok -> channel.value.id
+                    is SeResult.Ok -> channel.value.id.also { id ->
+                        // The streamer can change it at StreamElements; the connection does not wait for the answer.
+                        scope.launch { streamElementsApi.refreshCurrency(id, settings) }
+                    }
                     else -> secrets.get(SecretKeys.STREAMELEMENTS_JWT)?.let(::channelIdFromJwt)
                 }
             },
             scope = scope,
             clock = System::currentTimeMillis,
         ),
-        handle = { donationHandler.handle(it) },
+        arrive = donationHandler::arrive,
+        handle = { donationHandler.decide(it) },
+        keep = donationHandler::keepForLater,
         ignore = { donation, reason -> donationHandler.ignore(donation, reason) },
         cursors = donationCursors,
         scope = scope,
@@ -455,10 +530,14 @@ class AppGraph(
     val donationSources = DonationSources(
         settings = settings,
         donoLink = {
-            DonoLinkSource(donoLinkApi, { donationHandler.handle(it) }, donationCursors, scope, clock = System::currentTimeMillis)
+            DonoLinkSource(
+                donoLinkApi, { donationHandler.handle(it) }, donationCursors, scope,
+                clock = System::currentTimeMillis, allSaved = { intake.awaitAllSaved(RequestSource.DONOLINK) },
+            )
         },
         streamElements = { streamElementsSource },
         scope = scope,
+        keysUnread = secrets.loadFailed,
     )
 
     val donationsSetup = DonationsSetupViewModel(
@@ -546,10 +625,13 @@ class AppGraph(
     /** Settings → Over Requestify. */
     val about = AboutViewModel(updates, version = runningVersion?.toString() ?: "dev", openUrl = { url -> browse(url) }, openWizard = welcome::reopen)
 
-    /** The Log: it listens to what the app already reports. */
+    /**
+     * The Log: it listens to what the app already reports. Not on the UI thread: what becomes of the last tips is
+     * reported while a fatal error blocks that.
+     */
     val logbook = Logbook(
         store = logStore,
-        scope = scope,
+        scope = CoroutineScope(scope.coroutineContext + Dispatchers.Default.limitedParallelism(1)),
         clock = System::currentTimeMillis,
         inputs = LogInputs(
             intake = intake.records,
@@ -558,7 +640,7 @@ class AppGraph(
             gate = gate.events,
             connections = merge(
                 twitchSession.health.map { LogService.Twitch to it.toSnapshot() },
-                donationConnections(donationSources.health, System::currentTimeMillis),
+                donationConnections(donationSources.health, clockTicks(System::currentTimeMillis, ZoneId.systemDefault()), System::currentTimeMillis),
             ),
             gaps = merge(bitsGaps.gaps, streamElementsSource.gaps),
             saves = saveHealth.problems,
@@ -605,13 +687,18 @@ class AppGraph(
         followTwitchSession()
         twitchSession.start()
         twitchBot.start()
+        overlay.start()
     }
 
     /**
-     * Stops everything [start] started, in reverse. A queue save still in flight when the app exits right after can be
-     * cut off; the atomic write then keeps the previous file, so at most the last change is lost.
+     * Stops everything [start] started, in reverse but for the gate. A queue save still in flight when the app exits
+     * right after can be cut off; the atomic write then keeps the previous file, so at most the last change is lost.
+     * [heardUntilMs] is until when Twitch was listened to.
      */
-    fun stop() {
+    fun stop(heardUntilMs: Long = System.currentTimeMillis()) {
+        // While Twitch is still connected: remembers that the stream was live until then, for the next start.
+        gate.stop(heardUntilMs)
+        overlay.stop()
         twitchBot.stop()
         twitchSession.stop()
         stopFollowingTwitchSession()
@@ -619,7 +706,6 @@ class AppGraph(
         donationHandler.stop()
         loginFollower?.cancel()
         controller.stop()
-        gate.stop() // remembers that the stream was live until now, for the next start
         channelPoints.stopLifecycle() // a change the controller still saves is settled too
         bitsGaps.stop()
         logbook.stop() // last: everything above is in the Log (its store writes what is left in stopGracefully)
@@ -662,6 +748,7 @@ class AppGraph(
         chatSender.start()
         redemptionOutbox.start()
         chat.start()
+        songStartPing.start()
         bits.start()
         channelPoints.startSession()
         rewardManager.start() // its pausing and its events need a login, so it follows the session
@@ -674,6 +761,7 @@ class AppGraph(
         rewardManager.stop()
         channelPoints.stopSession()
         bits.stop()
+        songStartPing.stop()
         chat.stop()
         redemptionOutbox.stop()
         chatSender.stop()
@@ -681,13 +769,27 @@ class AppGraph(
 
     /**
      * The exit: pauses Requestify's own Channel Points reward (when it is switched on, so viewers cannot redeem it
-     * while nobody is listening), then [stop]s everything, then waits for what the Log still holds and for every change
-     * still being saved. The pause gets [EXIT_PAUSE_TIMEOUT_MS] at most, and so do the Log and the saves together: a
-     * file that keeps failing never holds the exit up longer.
+     * while nobody is listening) and meanwhile handles the StreamElements tips that were received (they are sent only
+     * once), then [stop]s everything, the Log first, then waits for what the Log still holds and for every change still
+     * being saved. The pause and the tips get [EXIT_PAUSE_TIMEOUT_MS] at most, and so do the Log and the saves together:
+     * a file that keeps failing never holds the exit up longer. Tips that take longer are kept for the next start.
+     *
+     * A fatal error blocks the UI thread with this (Quit and an update do not), so nothing it waits for may need
+     * [scope]: the tips and the Log run elsewhere.
      */
     suspend fun stopGracefully() {
-        withTimeoutOrNull(EXIT_PAUSE_TIMEOUT_MS) { withContext(Dispatchers.IO) { rewardManager.pauseForExit() } }
-        stop()
+        // After a fatal error nothing hears Twitch during the pause: a cheer from now on is in the gap of the next start.
+        // (At Quit it still is heard: that gap then only begins a few seconds early.)
+        val heardUntilMs = System.currentTimeMillis()
+        donationSources.stop()
+        coroutineScope {
+            launch { withTimeoutOrNull(EXIT_PAUSE_TIMEOUT_MS) { withContext(Dispatchers.IO) { rewardManager.pauseForExit() } } }
+            launch {
+                withTimeoutOrNull(EXIT_PAUSE_TIMEOUT_MS) { streamElementsSource.awaitHandled() } ?: streamElementsSource.keepUnhandled()
+            }
+        }
+        withTimeoutOrNull(EXIT_LOG_TIMEOUT_MS) { logbook.finish() }
+        stop(heardUntilMs)
         coroutineScope {
             launch { withTimeoutOrNull(EXIT_PAUSE_TIMEOUT_MS) { logStore.stop() } }
             launch { flushAll(EXIT_PAUSE_TIMEOUT_MS) }
@@ -726,9 +828,17 @@ class AppGraph(
             { donationCursors.flush(timeoutMs) },
             { gate.flush(timeoutMs) },
             { redemptionOutbox.flush(timeoutMs) },
-            { secrets.flush(timeoutMs) },
+            {
+                withTimeoutOrNull(timeoutMs) {
+                    launch { secrets.flush(timeoutMs) } // what waits for its next try goes now, however slow Twitch is
+                    // A login being refreshed: Twitch no longer takes the saved token, only the one it answers with.
+                    withTimeoutOrNull(EXIT_REFRESH_TIMEOUT_MS) { twitchAuth.awaitRefresh(); twitchBot.auth.awaitRefresh() }
+                    secrets.flush(timeoutMs)
+                } == true
+            },
             { withTimeoutOrNull(timeoutMs) { controller.awaitSaved() } != null },
             { withTimeoutOrNull(timeoutMs) { intake.awaitRejectionsSavedLater() } != null },
+            { withTimeoutOrNull(timeoutMs) { intake.awaitPendingSavedLater() } != null },
         ).map { flush -> async { flush() } }.awaitAll().all { it }
     }
 
@@ -746,12 +856,12 @@ class AppGraph(
         false
     }
 
-    /** Puts [text] on the system clipboard; nothing happens when another program holds it. */
-    private fun copyToClipboard(text: String) {
-        try {
-            Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
-        } catch (_: Exception) {
-        }
+    /** Puts [text] on the system clipboard; false (and nothing copied) when another program holds it. */
+    private fun copyToClipboard(text: String): Boolean = try {
+        Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+        true
+    } catch (_: Exception) {
+        false
     }
 }
 
@@ -767,11 +877,12 @@ private fun botReport(health: TwitchBotHealth, dropping: String?): ConnectionRep
 }
 
 /**
- * Whether what Spotify plays matters to somebody right now: the window is shown, or a stream that takes requests is on
- * (with Twitch, live or opened by hand; without it nobody can tell, but a request itself wakes playback).
+ * Whether what Spotify plays matters to somebody right now: the window is shown, or a stream whose requests play is on
+ * (with Twitch, live or opened or in a last round by hand; without it nobody can tell, but a request itself wakes
+ * playback).
  */
 internal fun playbackMatters(status: GateStatus, windowShown: Boolean): Boolean =
-    windowShown || status.live || (status.twitch && status.open)
+    windowShown || status.live || (status.twitch && status.mode != RequestsMode.Closed)
 
 private fun TwitchHealth.toSnapshot(): ConnectionSnapshot = when {
     loginNeeded -> ConnectionSnapshot.LoginExpired

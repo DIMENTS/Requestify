@@ -14,6 +14,7 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import java.awt.EventQueue
 import java.awt.Frame
+import java.awt.GraphicsEnvironment
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.beans.PropertyChangeListener
@@ -21,9 +22,10 @@ import java.util.Locale
 import kotlin.system.exitProcess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -51,7 +53,6 @@ import nl.diments.requestify.desktop.NoticeTarget
 import nl.diments.requestify.desktop.Notifier
 import nl.diments.requestify.desktop.RunKeyAutostart
 import nl.diments.requestify.desktop.SingleInstance
-import nl.diments.requestify.desktop.TrayLabels
 import nl.diments.requestify.desktop.applyAutostartAtStart
 import nl.diments.requestify.desktop.UNINSTALL_CLEANUP_ARG
 import nl.diments.requestify.desktop.cleanUpForUninstall
@@ -60,15 +61,15 @@ import nl.diments.requestify.desktop.detachedProcess
 import nl.diments.requestify.desktop.restoreAutostartAfterReinstall
 import nl.diments.requestify.desktop.launchMode
 import nl.diments.requestify.desktop.noticeText
-import nl.diments.requestify.desktop.trayLook
+import nl.diments.requestify.desktop.trayLabels
+import nl.diments.requestify.desktop.trayLooks
 import nl.diments.requestify.desktop.windowsMessageBox
 import nl.diments.requestify.resources.Res
 import nl.diments.requestify.resources.app_name
 import nl.diments.requestify.resources.crash_fatal
-import nl.diments.requestify.resources.tray_open
-import nl.diments.requestify.resources.tray_quit
 import nl.diments.requestify.ui.AppScaffold
 import nl.diments.requestify.ui.window.awtMinimumSize
+import nl.diments.requestify.ui.window.firstWindow
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
@@ -129,6 +130,13 @@ fun main(args: Array<String>) {
         exit = { code -> exitProcess(code) },
         fatalText = { runBlocking { getString(Res.string.crash_fatal) } },
     )
+    // The fatal message says to start Requestify again: that start ends this process (and its message) and runs.
+    val endForAStart = { instance.endForAStart { exitProcess(1) } }
+    // Until there is an app to stop.
+    crashGuard.beforeFatal = {
+        instance.markQuitting()
+        endForAStart()
+    }
     val previousRun = crashGuard.previousRun()
     val crashHandler = crashGuard.install()
     crashGuard.markRunning()
@@ -182,6 +190,7 @@ fun main(args: Array<String>) {
     graph.start()
 
     lateinit var tray: AwtTray
+    var quit: Job? = null // choosing Quit again changes nothing
     var lastNoticeTarget = NoticeTarget.Connections
     val notify: (Notice) -> Unit = { notice ->
         appScope.launch {
@@ -191,14 +200,17 @@ fun main(args: Array<String>) {
         }
     }
     tray = AwtTray(
-        labels = runBlocking { TrayLabels(getString(Res.string.tray_open), getString(Res.string.tray_quit)) },
+        labels = runBlocking { trayLabels() },
         onOpen = { shell.showRequested() },
         onQuit = {
-            quitApp(
+            quit = quit ?: appScope.quitApp(
                 markQuitting = instance::markQuitting,
                 hideTray = { tray.remove() },
                 hideWindow = shell::hideNow,
-                stopGracefully = graph::stopGracefully,
+                stopGracefully = {
+                    crashGuard.markQuitting() // an error elsewhere while everything stops: Quit stays Quit
+                    graph.stopGracefully()
+                },
                 markOrderlyEnd = crashGuard::markOrderlyEnd,
                 // The OS lets go of the instance lock when this process has ended (after the shutdown hook's save): a
                 // start meanwhile is told "quitting" and waits for that.
@@ -206,19 +218,28 @@ fun main(args: Array<String>) {
             )
         },
         onMessageClick = { shell.noticeClicked(lastNoticeTarget) },
+        onSkip = graph::skip,
+        onTogglePause = graph::togglePause,
+        onMode = { mode -> graph.gate.setMode(mode) },
     )
-    // A fatal error: everything stops and the window goes before the message shows (nothing runs on behind it).
+    // A fatal error: everything stops and the window goes before the message shows (nothing runs on behind it). The
+    // instance lock stays until this process ends: its last saves may still run.
     crashGuard.beforeFatal = {
-        shell.hideNow()
-        runCatching { tray.remove() }
-        runBlocking { withTimeoutOrNull(FATAL_STOP_MS) { graph.stopGracefully() } }
+        stopForFatal(
+            markQuitting = instance::markQuitting,
+            hideWindow = shell::hideNow,
+            hideTray = { tray.remove() },
+            stop = { runBlocking { withTimeoutOrNull(FATAL_STOP_MS) { graph.stopGracefully() } } },
+            endForAStart = endForAStart,
+        )
     }
-    appScope.launch {
-        combine(graph.problems, graph.saveHealth.problems, graph.nothingConnected) { problems, saves, nothing -> trayLook(problems, saves, nothing) }
-            .collect(tray::show)
-    }
-    // The icon is there before anything is notified (a notice at start would otherwise find no icon to show it on).
-    tray.show(runBlocking { trayLook(graph.problems.value, graph.saveHealth.problems.value, graph.nothingConnected.value) })
+    val looks = trayLooks(
+        graph.problems, graph.saveHealth.problems, graph.nothingConnected, graph.nowPlaying, graph.spotifyHealth, graph.gate.status,
+    )
+    // The icon is there before anything is notified (a notice at start would otherwise find no icon to show it on). Only
+    // then does it follow what changes, on the UI thread, so this first look never replaces a newer one.
+    tray.show(runBlocking { looks.first() })
+    appScope.launch { looks.collect(tray::show) }
     Notifier(graph.problems, graph.saveHealth.problems, graph.settings, appScope, System::currentTimeMillis, notify).start()
     if (mode == LaunchMode.AfterCrash) notify(Notice.RestartedAfterCrash)
     // "Nu bijwerken" (only allowed offline with requests closed): hand the MSI to the helper (it waits for this process
@@ -228,7 +249,7 @@ fun main(args: Array<String>) {
             val exe = launcherExe ?: return@collect
             val hidden = !shell.visible
             if (!UpdateLauncher().launch(pending, graph.updateStore, exe, hidden)) {
-                graph.updates.installRequestFailed() // "Nu bijwerken" may be asked again
+                graph.updates.installRequestFailed() // fetched again, or said on the card; "Nu bijwerken" may be asked again
                 return@collect
             }
             // Not marked as quitting: a start during this update's shutdown steps aside; the helper starts Requestify again.
@@ -259,8 +280,10 @@ fun main(args: Array<String>) {
     val windowIcon = BitmapPainter(AppIconImages.awt(256).toComposeImageBitmap())
     // Windows' "Animation effects", read once: off means the welcome wizard's play stays still.
     val reducedMotion = windowsAnimationsOff()
+    val workArea = GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
+    val firstWindow = firstWindow(DefaultWindowSize, DpSize(workArea.width.dp, workArea.height.dp), MinimumWindowSize)
     application(exitProcessOnExit = false) {
-        val windowState = rememberWindowState(size = DpSize(1180.dp, 760.dp))
+        val windowState = rememberWindowState(size = firstWindow.size, position = firstWindow.position)
         val onScreen = shell.visible && !windowState.isMinimized
         LaunchedEffect(onScreen) { graph.onWindowShown(onScreen) }
         Window(
@@ -308,8 +331,31 @@ fun main(args: Array<String>) {
     }
 }
 
+/** The window at start, on a screen it fits on. */
+private val DefaultWindowSize = DpSize(1180.dp, 760.dp)
+
 /** The smallest the window gets: Home's narrow layout still shows a whole row of the queue under Now Playing. */
 internal val MinimumWindowSize = DpSize(720.dp, 640.dp)
+
+/**
+ * Before the fatal message: a later start is told this one is on its way out ([markQuitting]: it waits for this one to
+ * end, instead of bringing back a window that handles no request any more), the window and the tray icon go, and [stop]
+ * ends the app's work. Only after that may such a start end this process, without a click on the message
+ * ([endForAStart]).
+ */
+internal fun stopForFatal(
+    markQuitting: () -> Unit,
+    hideWindow: () -> Unit,
+    hideTray: () -> Unit,
+    stop: () -> Unit,
+    endForAStart: () -> Unit,
+) {
+    markQuitting()
+    hideWindow()
+    runCatching { hideTray() }
+    runCatching { stop() }
+    endForAStart()
+}
 
 /** Null for [AppLanguage.System]: the JVM default (from Windows) stays. */
 private fun localeFor(language: AppLanguage): Locale? = when (language) {

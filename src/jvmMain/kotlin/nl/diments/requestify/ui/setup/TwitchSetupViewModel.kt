@@ -5,11 +5,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import nl.diments.requestify.core.settings.ChatCommandNames
@@ -17,6 +20,7 @@ import nl.diments.requestify.core.settings.ChatPermission
 import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.SettingsStore
 import nl.diments.requestify.core.settings.TwitchAccount
+import nl.diments.requestify.core.settings.TwitchSettings
 import nl.diments.requestify.core.twitch.Reward
 import nl.diments.requestify.core.twitch.TwitchApi
 import nl.diments.requestify.core.twitch.TwitchResult
@@ -51,10 +55,23 @@ sealed interface TwitchLoginState {
 
     /** The streamer's code was approved by the connected bot account (the browser was still logged in as the bot). */
     data object BotAccount : TwitchLoginState
+
+    /**
+     * "Log in again as [expected]" was approved by [login]: another account in the streamer's browser, or somebody who
+     * read the code from the screen. Nothing was saved; switching accounts goes through logging out.
+     */
+    data class OtherAccount(val login: String, val expected: String) : TwitchLoginState
 }
 
-/** The seven chat commands, in the order the card shows them. */
-enum class CommandField(val get: (ChatCommandNames) -> String, val set: (ChatCommandNames, String) -> ChatCommandNames) {
+/**
+ * The chat commands, in the order the card shows them. One that is [addedLater] came when streamers had names of their
+ * own already: its default name gives way to those.
+ */
+enum class CommandField(
+    val get: (ChatCommandNames) -> String,
+    val set: (ChatCommandNames, String) -> ChatCommandNames,
+    val addedLater: Boolean = false,
+) {
     Request({ it.request }, { n, v -> n.copy(request = v) }),
     Song({ it.song }, { n, v -> n.copy(song = v) }),
     Queue({ it.queue }, { n, v -> n.copy(queue = v) }),
@@ -62,24 +79,39 @@ enum class CommandField(val get: (ChatCommandNames) -> String, val set: (ChatCom
     Skip({ it.skip }, { n, v -> n.copy(skip = v) }),
     Remove({ it.remove }, { n, v -> n.copy(remove = v) }),
     Blacklist({ it.blacklist }, { n, v -> n.copy(blacklist = v) }),
+    Requests({ it.requests }, { n, v -> n.copy(requests = v) }, addedLater = true),
+    VoteSkip({ it.voteSkip }, { n, v -> n.copy(voteSkip = v) }, addedLater = true),
 }
 
-enum class CommandError { Blank, Duplicate, Whitespace }
+/** What is wrong with a command name. The names are not saved until it is fixed, except with [GivesWay]. */
+enum class CommandError {
+    Blank,
+    Duplicate,
+    Whitespace,
+
+    /** Another command has the default name of this [CommandField.addedLater] one, which does nothing until it gets its own. */
+    GivesWay,
+}
 
 /** A command name as it is stored: without the `!`, trimmed and lower-case. */
 fun normalizeCommandName(raw: String): String = raw.trim().trimStart('!').trim().lowercase()
 
 /**
  * What is wrong with [names] (as typed): blank names, names with a space inside (a command is the first word of a
- * message, so those could never match), and every name another command uses too. Empty when fine.
+ * message, so those could never match), and every name another command uses too. The default name of a command that came
+ * later counts as no name when the streamer uses it for an older one: then only the later one is wrong, as in
+ * [parseChatCommand][nl.diments.requestify.core.twitch.chat.parseChatCommand]. Empty when fine.
  */
 fun commandNameErrors(names: ChatCommandNames): Map<CommandField, CommandError> {
     val normalized = CommandField.entries.associateWith { normalizeCommandName(it.get(names)) }
-    val counts = normalized.values.groupingBy { it }.eachCount()
+    val older = normalized.filterKeys { !it.addedLater }.values.toSet()
+    val giveWay = normalized.keys.filter { it.addedLater && normalized[it] == it.get(ChatCommandNames()) && normalized[it] in older }.toSet()
+    val counts = (normalized - giveWay).values.groupingBy { it }.eachCount()
     return normalized.mapNotNull { (field, name) ->
         when {
             name.isEmpty() -> field to CommandError.Blank
             name.any { it.isWhitespace() } -> field to CommandError.Whitespace
+            field in giveWay -> field to CommandError.GivesWay
             counts.getValue(name) > 1 -> field to CommandError.Duplicate
             else -> null
         }
@@ -94,6 +126,9 @@ const val BITS_MINIMUM_MAX = 10_000
 
 const val REWARD_COST_MIN = 1
 const val REWARD_COST_MAX = 1_000_000
+
+/** How long the cost has to stay the same before Twitch gets it. */
+const val REWARD_COST_SETTLE_MS = 400L
 
 /** Twitch's longest reward name. */
 const val REWARD_TITLE_MAX = 45
@@ -132,12 +167,12 @@ class TwitchSetupViewModel(
     settings: SettingsStore,
     private val scope: CoroutineScope,
     private val openBrowser: (String) -> Unit,
-    private val copyToClipboard: (String) -> Unit,
+    private val copyToClipboard: (String) -> Boolean,
 ) {
     private val store = settings
     private val _login = MutableStateFlow<TwitchLoginState>(TwitchLoginState.Idle)
     private val _commands = MutableStateFlow(settings.settings.value.twitch.commands)
-    private val _commandErrors = MutableStateFlow<Map<CommandField, CommandError>>(emptyMap())
+    private val _commandErrors = MutableStateFlow(commandNameErrors(_commands.value))
     private val _saveFailed = MutableStateFlow(false)
     private var loginJob: Job? = null
     private var logoutJob: Job? = null
@@ -145,7 +180,9 @@ class TwitchSetupViewModel(
     private val _copyDraft = MutableStateFlow<CopyDraft?>(null)
     private val _linkWarning = MutableStateFlow<ScannedReward?>(null)
     private val _rewardProblem = MutableStateFlow<RewardProblem?>(null)
+    private val _pendingRewardCost = MutableStateFlow<Int?>(null)
     private var scanJob: Job? = null
+    private var costJob: Job? = null
 
     val login: StateFlow<TwitchLoginState> = _login.asStateFlow()
     val settings: StateFlow<Settings> = store.settings
@@ -154,7 +191,7 @@ class TwitchSetupViewModel(
     /** The command names as typed (the fields show these), which can be ahead of what is saved while one is refused. */
     val commands: StateFlow<ChatCommandNames> = _commands.asStateFlow()
 
-    /** Why the typed command names are not saved, per field; empty when they are. */
+    /** What is wrong with the typed command names, per field; until it is fixed they are not saved ([CommandError]). */
     val commandErrors: StateFlow<Map<CommandField, CommandError>> = _commandErrors.asStateFlow()
 
     /** The last change could not be saved (e.g. another program holds the file); nothing changed. */
@@ -173,8 +210,23 @@ class TwitchSetupViewModel(
     /** The foreign reward the user wants to link directly; the card shows the limits first. */
     val linkWarning: StateFlow<ScannedReward?> = _linkWarning.asStateFlow()
 
+    /** The reward's cost as the streamer stepped it, until Twitch answered; null while Twitch has what is saved. */
+    val pendingRewardCost: StateFlow<Int?> = _pendingRewardCost.asStateFlow()
+
     /** Why the last edit or "Create again" did not work. */
     val rewardProblem: StateFlow<RewardProblem?> = _rewardProblem.asStateFlow()
+
+    init {
+        // The fields hold their own copy of the names, and an edit saves all of them: settings that could not be read at
+        // start come in as soon as they are, or that edit would replace the streamer's other names with the defaults.
+        if (settings.loadFailed.value) {
+            scope.launch {
+                settings.loadFailed.first { !it }
+                _commands.value = settings.settings.value.twitch.commands
+                _commandErrors.value = commandNameErrors(_commands.value)
+            }
+        }
+    }
 
     /** Asks Twitch for a code and waits for the user to confirm it, then saves the account. */
     fun onLogin() {
@@ -188,14 +240,19 @@ class TwitchSetupViewModel(
                     return@launch
                 }
                 _login.value = TwitchLoginState.ShowingCode(code)
-                // The connected bot is never the streamer's own login (a browser still logged in as the bot).
+                // The connected bot is never the streamer's own login (a browser still logged in as the bot), and
+                // logging in again never replaces the account that is set up: whoever approves the code decides it.
                 val bot = store.settings.value.twitch.bot?.userId
-                _login.value = when (val result = auth.awaitDeviceLogin(code, accept = { it != bot })) {
+                val expected = store.settings.value.twitch.account
+                val accept = { id: String -> id != bot && (expected == null || id == expected.userId) }
+                _login.value = when (val result = auth.awaitDeviceLogin(code, accept)) {
                     // Past this point the user has confirmed: the account step is not cut short by a cancel.
                     is DeviceLoginResult.Success ->
                         if (withContext(NonCancellable) { saveAccount(result) }) TwitchLoginState.Idle else TwitchLoginState.Failed
                     DeviceLoginResult.Expired -> TwitchLoginState.Expired
-                    is DeviceLoginResult.WrongAccount -> TwitchLoginState.BotAccount
+                    is DeviceLoginResult.WrongAccount ->
+                        if (result.userId == bot || expected == null) TwitchLoginState.BotAccount
+                        else TwitchLoginState.OtherAccount(result.login, expected.displayName)
                     is DeviceLoginResult.Failed -> TwitchLoginState.Failed
                 }
             } catch (e: CancellationException) {
@@ -221,9 +278,9 @@ class TwitchSetupViewModel(
         (_login.value as? TwitchLoginState.ShowingCode)?.let { openBrowser(it.code.verificationUri) }
     }
 
-    fun onCopyCode() {
-        (_login.value as? TwitchLoginState.ShowingCode)?.let { copyToClipboard(it.code.userCode) }
-    }
+    /** Copies the code; false when nothing was copied. */
+    fun onCopyCode(): Boolean =
+        (_login.value as? TwitchLoginState.ShowingCode)?.let { copyToClipboard(it.code.userCode) } ?: false
 
     /**
      * Pauses Requestify's own reward while the login still works (at most [LOGOUT_PAUSE_TIMEOUT_MS]; nothing would
@@ -282,6 +339,14 @@ class TwitchSetupViewModel(
     fun onChatEnabled(on: Boolean) = save { it.copy(twitch = it.twitch.copy(chatEnabled = on)) }
 
     fun onChatPermission(p: ChatPermission) = save { it.copy(twitch = it.twitch.copy(chatPermission = p)) }
+
+    fun onSongStartPing(on: Boolean) = save { it.copy(twitch = it.twitch.copy(songStartPing = on)) }
+
+    fun onVoteSkipEnabled(on: Boolean) = save { it.copy(twitch = it.twitch.copy(voteSkipEnabled = on)) }
+
+    fun onVoteSkipVotes(value: Int) = save {
+        it.copy(twitch = it.twitch.copy(voteSkipVotes = value.coerceIn(TwitchSettings.MIN_SKIP_VOTES, TwitchSettings.MAX_SKIP_VOTES)))
+    }
 
     fun onBitsEnabled(on: Boolean) = save { it.copy(twitch = it.twitch.copy(bitsEnabled = on)) }
 
@@ -413,15 +478,31 @@ class TwitchSetupViewModel(
         scope.launch { _rewardProblem.value = rewards.createNew().problem() }
     }
 
-    /** Writes a changed name, cost or text of Requestify's own reward to Twitch at once. */
-    fun onRewardEdit(title: String? = null, cost: Int? = null, prompt: String? = null) {
+    /** Writes a changed name or text of Requestify's own reward to Twitch at once. */
+    fun onRewardEdit(title: String? = null, prompt: String? = null) {
         _rewardProblem.value = null
         scope.launch {
-            _rewardProblem.value = rewards.edit(
-                title = title?.takeIf { it.isNotBlank() },
-                cost = cost?.coerceIn(REWARD_COST_MIN, REWARD_COST_MAX),
-                prompt = prompt,
-            ).problem()
+            _rewardProblem.value = rewards.edit(title = title?.takeIf { it.isNotBlank() }, cost = null, prompt = prompt).problem()
+        }
+    }
+
+    /**
+     * Steps the reward's cost from what the card shows ([pendingRewardCost], else the saved cost). Twitch gets only
+     * the cost that quick clicks end at, [REWARD_COST_SETTLE_MS] after the last one; the saved cost follows its answer.
+     */
+    fun onRewardCost(step: (Int) -> Int) {
+        costJob?.cancel()
+        val cost = step(_pendingRewardCost.value ?: store.settings.value.twitch.channelPoints.cost)
+            .coerceIn(REWARD_COST_MIN, REWARD_COST_MAX)
+        _pendingRewardCost.value = cost
+        _rewardProblem.value = null
+        costJob = scope.launch {
+            delay(REWARD_COST_SETTLE_MS)
+            // A newer click waits for this answer instead of cutting it off, and then this job no longer has a say.
+            val result = withContext(NonCancellable) { rewards.edit(title = null, cost = cost, prompt = null) }
+            ensureActive()
+            _rewardProblem.value = result.problem()
+            _pendingRewardCost.compareAndSet(cost, null)
         }
     }
 
@@ -434,36 +515,48 @@ class TwitchSetupViewModel(
 
     /**
      * Applies [edit] to the command names as typed. They are saved (normalised) only when none is blank and none is
-     * used twice; otherwise [commandErrors] says which, and what is saved stays as it was.
+     * used twice; otherwise [commandErrors] says which, and what is saved stays as it was. A name that only
+     * [gives way][CommandError.GivesWay] stops nothing.
      */
     fun onCommandName(edit: (ChatCommandNames) -> ChatCommandNames) {
         val typed = edit(_commands.value)
         _commands.value = typed
         val errors = commandNameErrors(typed)
         _commandErrors.value = errors
-        if (errors.isNotEmpty()) return
+        if (errors.values.any { it != CommandError.GivesWay }) return
         val normalized = CommandField.entries.fold(typed) { names, field -> field.set(names, normalizeCommandName(field.get(names))) }
         if (normalized != store.settings.value.twitch.commands) save { it.copy(twitch = it.twitch.copy(commands = normalized)) }
     }
 
-    /** Looks the account up (its name and Affiliate/Partner status), then saves it. False when it cannot be saved. */
+    /**
+     * Saves the account that logged in, then its name and Affiliate/Partner status once Twitch gives them. False when
+     * the account cannot be saved. It goes first, without waiting for anything: the Twitch session connects as soon as
+     * the login works, and must not do so for the account of an earlier login.
+     */
     private suspend fun saveAccount(login: DeviceLoginResult.Success): Boolean {
         // The id server's answer is enough to know who logged in; the profile only adds the display name and type.
-        val channel = (api.me() as? TwitchResult.Ok)?.value?.takeIf { it.id == login.userId }
-        val account = TwitchAccount(
-            userId = login.userId,
-            login = login.login,
-            displayName = channel?.displayName ?: login.login,
-            broadcasterType = channel?.broadcasterType.orEmpty(),
-        )
-        if (save { it.copy(twitch = it.twitch.copy(account = account)) }) return true
-        // Without the account the login is no use; undo it so the user can simply try again.
-        try {
-            auth.logout()
-        } catch (_: IOException) {
-        } catch (_: SecurityException) {
+        val saved = save { s ->
+            val known = s.twitch.account?.takeIf { it.userId == login.userId }
+            val account = known?.copy(login = login.login) ?: TwitchAccount(login.userId, login.login, displayName = login.login)
+            s.copy(twitch = s.twitch.copy(account = account))
         }
-        return false
+        if (!saved) {
+            // Without the account the login is no use; undo it so the user can simply try again.
+            try {
+                auth.logout()
+            } catch (_: IOException) {
+            } catch (_: SecurityException) {
+            }
+            return false
+        }
+        val channel = (api.me() as? TwitchResult.Ok)?.value ?: return true
+        save { s ->
+            val account = s.twitch.account
+            if (account?.userId != channel.id) return@save s
+            val named = account.copy(displayName = channel.displayName, broadcasterType = channel.broadcasterType)
+            s.copy(twitch = s.twitch.copy(account = named))
+        }
+        return true
     }
 
     private fun save(change: (Settings) -> Settings): Boolean {

@@ -50,12 +50,25 @@ class UpdateStore(val dir: Path) {
 
     fun savePending(p: PendingUpdate) = write(pendingFile, PendingUpdate.serializer(), p)
 
-    /** Forgets the pending update and deletes every downloaded installer (whole or partial). */
+    /**
+     * Forgets the pending update and deletes every downloaded installer (whole or partial). One that was just verified
+     * and is about to take its place stays ([clearVerified]).
+     */
     fun clearPending() {
         delete(pendingFile)
+        deleteEndingIn(".msi", ".msi.part")
+    }
+
+    /** Where a verified download waits for a moment, while the update it replaces goes ([clearPending]). */
+    fun verifiedFile(msiFile: String): Path = dir.resolve("$msiFile.verified")
+
+    /** Deletes verified downloads that never took their place: the app ended just then, or the move failed. */
+    fun clearVerified() = deleteEndingIn(".msi.verified")
+
+    private fun deleteEndingIn(vararg suffixes: String) {
         try {
             Files.newDirectoryStream(dir).use { files ->
-                files.filter { it.fileName.toString().let { n -> n.endsWith(".msi") || n.endsWith(".msi.part") } }.forEach(::delete)
+                files.filter { file -> suffixes.any(file.fileName.toString()::endsWith) }.forEach(::delete)
             }
         } catch (_: Exception) {
         }

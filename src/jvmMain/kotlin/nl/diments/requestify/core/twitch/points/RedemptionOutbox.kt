@@ -41,8 +41,14 @@ sealed interface OutboxResult {
     val redemptionId: String
     val status: RedemptionStatus
 
-    /** Twitch has it (or had it settled already). */
+    /** Twitch has it (or had it settled already: a try whose answer was lost, or a fulfil that no longer matters). */
     data class Sent(override val redemptionId: String, override val status: RedemptionStatus) : OutboxResult
+
+    /**
+     * Not a refund by Requestify: at the first try Twitch had no such redemption waiting any more. It was settled in the
+     * dashboard, one way or the other, or its reward was deleted. Dropped.
+     */
+    data class SettledElsewhere(override val redemptionId: String, override val status: RedemptionStatus) : OutboxResult
 
     /** This try failed; it is tried again ([tries] failed so far). */
     data class Retrying(override val redemptionId: String, override val status: RedemptionStatus, val tries: Int) : OutboxResult
@@ -70,6 +76,8 @@ sealed interface OutboxResult {
  *     tried again after its own backoff.
  *   - Anything else (Twitch or the network failing) counts a try and waits [backoffMs] by the entry's
  *     [OutboxEntry.tries] (then the last value again) before the same entry is tried again.
+ * - **To the right channel:** Twitch looks for a redemption on the channel that is logged in, so an entry for a reward
+ *   of another channel ([ownReward]) waits until that one is logged in again; the others go on.
  * - **One per redemption:** a second entry for a redemption replaces the first one while that is not being sent; the
  *   same status again changes nothing.
  * - **A refund is final:** FULFILLED never replaces or follows a CANCELED of the same redemption that is still waiting
@@ -82,6 +90,8 @@ class RedemptionOutbox(
     private val scope: CoroutineScope,
     context: SaveContext,
     private val backoffMs: List<Long> = listOf(5_000, 15_000, 60_000, 300_000), // then every 5 min
+    /** False for a reward (by its id) known to be of another channel than the one logged in now. */
+    private val ownReward: (rewardId: String) -> Boolean = { true },
 ) {
     private val lock = Any()
 
@@ -177,7 +187,7 @@ class RedemptionOutbox(
 
     private suspend fun sendAll() {
         while (true) {
-            val head = synchronized(lock) { list.firstOrNull { it !in held }.also { inFlight = it } }
+            val head = synchronized(lock) { list.firstOrNull { it !in held && ownReward(it.rewardId) }.also { inFlight = it } }
             if (head == null) {
                 wake.receive()
                 continue
@@ -190,11 +200,12 @@ class RedemptionOutbox(
             } catch (e: Exception) {
                 TwitchResult.Failed(e::class.simpleName ?: "error") // never let one call end the sender
             }
+            val report = reportOf(head, result) // before [answered] counts this one as sent
             val waitMs = synchronized(lock) {
                 if (inFlight === head) inFlight = null
                 answered(head, result)
             }
-            reportOf(head, result)?.let { _results.tryEmit(it) }
+            report?.let { _results.tryEmit(it) }
             if (waitMs == null) return // until the next start
             if (waitMs > 0) delay(waitMs)
         }
@@ -226,9 +237,17 @@ class RedemptionOutbox(
         }
     }
 
-    /** The Log's view of an answer; null for one that only waits (logged out, rate limited). */
+    /**
+     * The Log's view of an answer; null for one that only waits (logged out, rate limited), and for a refund sent once
+     * more that Twitch no longer knows: what became of that redemption was reported the first time.
+     */
     private fun reportOf(head: OutboxEntry, result: TwitchResult<Unit>): OutboxResult? = when (result) {
-        is TwitchResult.Ok, TwitchResult.NotFound -> OutboxResult.Sent(head.redemptionId, head.status)
+        is TwitchResult.Ok -> OutboxResult.Sent(head.redemptionId, head.status)
+        TwitchResult.NotFound -> when {
+            head.status != RedemptionStatus.CANCELED || head.tries > 0 -> OutboxResult.Sent(head.redemptionId, head.status)
+            wasSent(head.redemptionId) -> null
+            else -> OutboxResult.SettledElsewhere(head.redemptionId, head.status)
+        }
         is TwitchResult.Forbidden -> OutboxResult.GaveUp(head.redemptionId, head.status)
         is TwitchResult.BadRequest, is TwitchResult.Failed, TwitchResult.LoginNeeded ->
             OutboxResult.Retrying(head.redemptionId, head.status, head.tries + 1)

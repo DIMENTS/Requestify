@@ -41,6 +41,7 @@ import nl.diments.requestify.resources.add_not_a_track
 import nl.diments.requestify.resources.add_not_a_track_generic
 import nl.diments.requestify.resources.add_placeholder
 import nl.diments.requestify.resources.add_spotify_unavailable
+import nl.diments.requestify.resources.reject_unplayable
 import nl.diments.requestify.resources.spotify_kind_album
 import nl.diments.requestify.resources.spotify_kind_artist
 import nl.diments.requestify.resources.spotify_kind_episode
@@ -173,6 +174,7 @@ private fun ResultRow(track: Track, enabled: Boolean, onClick: () -> Unit) {
 private fun messageText(message: AddMessage): String = when (message) {
     AddMessage.NoResults -> stringResource(Res.string.add_no_results)
     AddMessage.SpotifyUnavailable -> stringResource(Res.string.add_spotify_unavailable)
+    AddMessage.Unplayable -> stringResource(Res.string.reject_unplayable)
     is AddMessage.NotATrack -> when (val kind = kindName(message.kind)) {
         null -> stringResource(Res.string.add_not_a_track_generic)
         else -> stringResource(Res.string.add_not_a_track, stringResource(kind))

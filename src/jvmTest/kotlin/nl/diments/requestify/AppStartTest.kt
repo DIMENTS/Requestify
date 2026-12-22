@@ -11,6 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.desktop.InstanceStart
 import nl.diments.requestify.desktop.LaunchMode
@@ -52,7 +53,7 @@ class AppStartTest {
     }
 
     @Test
-    fun aFailingGracefulStopStillQuits() {
+    fun aFailingGracefulStopStillQuits() = runBlocking {
         val steps = mutableListOf<String>()
         quitApp(
             hideTray = { steps += "tray" },
@@ -60,7 +61,7 @@ class AppStartTest {
             stopGracefully = { throw IllegalStateException("Twitch said no") },
             markOrderlyEnd = { steps += "orderly" },
             exit = { steps += "exit" },
-        )
+        ).join()
         assertEquals(listOf("tray", "window", "orderly", "exit"), steps, "Quit ends as Quit, not as a crash restart")
     }
 

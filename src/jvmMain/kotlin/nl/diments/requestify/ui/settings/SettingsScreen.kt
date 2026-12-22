@@ -111,13 +111,18 @@ private enum class ColourSource { Album, Custom }
 const val START_WITH_WINDOWS_TAG = "start-with-windows"
 
 /**
- * Settings → Appearance and Start-up. Every change applies at once (language at the next start); one that cannot be
+ * Settings → Appearance, the overlay for OBS, Start-up and About. Every change applies at once (language at the next start); one that cannot be
  * made because the settings cannot be read yet says so. Start with Windows follows Windows itself ([autostart]): it
  * is read and switched off the UI thread, and a choice is remembered so a start never undoes it.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SettingsScreen(settings: SettingsStore, autostart: Autostart = NoAutostart, about: AboutViewModel? = null) {
+fun SettingsScreen(
+    settings: SettingsStore,
+    autostart: Autostart = NoAutostart,
+    about: AboutViewModel? = null,
+    overlay: OverlaySetupViewModel? = null,
+) {
     val current by settings.settings.collectAsState()
     var saveFailed by remember { mutableStateOf(false) }
     fun save(change: (Settings) -> Settings) {
@@ -139,7 +144,9 @@ fun SettingsScreen(settings: SettingsStore, autostart: Autostart = NoAutostart, 
                 ) {
                     ProblemBanner(stringResource(Res.string.save_failed))
                 }
-                ColourSetting(current.themeMode) { mode -> save { it.copy(themeMode = mode) } }
+                ColourSetting(current.themeMode, current.lastCustomSeed ?: BrandSeed.toArgb()) { mode ->
+                    save { it.copy(themeMode = mode, lastCustomSeed = (it.themeMode as? ThemeMode.Custom)?.seedArgb ?: it.lastCustomSeed) }
+                }
                 Setting(Res.string.settings_theme) {
                     ChoiceGroup(
                         options = DarkMode.entries,
@@ -170,6 +177,7 @@ fun SettingsScreen(settings: SettingsStore, autostart: Autostart = NoAutostart, 
                 }
             }
         }
+        overlay?.let { OverlayCard(it) }
         StartupCard(settings, autostart)
         about?.let { AboutSection(it) }
     }
@@ -181,6 +189,7 @@ fun SettingsScreen(settings: SettingsStore, autostart: Autostart = NoAutostart, 
 private fun StartupCard(settings: SettingsStore, autostart: Autostart) {
     val scope = rememberCoroutineScope()
     var state by remember(autostart) { mutableStateOf<AutostartState?>(null) }
+    val switchName = stringResource(Res.string.settings_start_with_windows)
     LaunchedEffect(autostart) { state = withContext(Dispatchers.IO) { autostart.state() } }
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
@@ -209,16 +218,17 @@ private fun StartupCard(settings: SettingsStore, autostart: Autostart) {
                             }
                         }
                     },
-                    modifier = Modifier.testTag(START_WITH_WINDOWS_TAG),
+                    modifier = Modifier.testTag(START_WITH_WINDOWS_TAG).semantics { contentDescription = switchName },
                 )
             }
         }
     }
 }
 
+/** The app's colour. Back on "Custom" it is the colour picked before, [customSeed]. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ColourSetting(mode: ThemeMode, onChange: (ThemeMode) -> Unit) {
+private fun ColourSetting(mode: ThemeMode, customSeed: Int, onChange: (ThemeMode) -> Unit) {
     val motion = MaterialTheme.motionScheme
     val source = if (mode is ThemeMode.Custom) ColourSource.Custom else ColourSource.Album
     Setting(
@@ -234,7 +244,7 @@ private fun ColourSetting(mode: ThemeMode, onChange: (ThemeMode) -> Unit) {
                     ColourSource.Custom -> Res.string.settings_colour_custom
                 }
             },
-            onSelect = { onChange(if (it == ColourSource.Album) ThemeMode.Album else ThemeMode.Custom(BrandSeed.toArgb())) },
+            onSelect = { onChange(if (it == ColourSource.Album) ThemeMode.Album else ThemeMode.Custom(customSeed)) },
         )
         AnimatedVisibility(
             visible = mode is ThemeMode.Custom,
@@ -299,7 +309,7 @@ private fun Swatch(colour: Color, selected: Boolean, label: String, onClick: () 
 }
 
 @Composable
-private fun Setting(title: StringResource, hint: StringResource? = null, content: @Composable () -> Unit) {
+internal fun Setting(title: StringResource, hint: StringResource? = null, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
         Text(stringResource(title), style = MaterialTheme.typography.titleMediumEmphasized)
         content()
@@ -316,7 +326,7 @@ private fun Setting(title: StringResource, hint: StringResource? = null, content
 /** Single choice as an Expressive connected button group; the checked button turns into a pill. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun <T> ChoiceGroup(options: List<T>, selected: T, label: (T) -> StringResource, onSelect: (T) -> Unit) {
+internal fun <T> ChoiceGroup(options: List<T>, selected: T, label: (T) -> StringResource, onSelect: (T) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         options.forEachIndexed { index, option ->
             ToggleButton(

@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -29,6 +30,7 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.Locale
 import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteRecursively
@@ -43,12 +45,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import nl.diments.requestify.AppGraph
+import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.secrets.InMemorySecretStore
 import nl.diments.requestify.core.settings.DarkMode
 import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.ThemeMode
 import nl.diments.requestify.core.storage.AppPaths
 import nl.diments.requestify.core.storage.JsonFileStore
+import nl.diments.requestify.core.update.AppVersion
+import nl.diments.requestify.core.update.JustUpdated
+import nl.diments.requestify.core.update.UpdateStore
+import nl.diments.requestify.ui.home.UNDO_SNACKBAR_TAG
 import nl.diments.requestify.ui.settings.CustomSeedPresets
 import nl.diments.requestify.ui.theme.BrandSeed
 import nl.diments.requestify.ui.window.TitleBarHeight
@@ -85,12 +92,36 @@ class AppScaffoldTest {
         )
         setContent { AppScaffold(installed) }
         onNodeWithTag(SETTINGS_UPDATE_DOT_TAG, useUnmergedTree = true).assertIsDisplayed()
+        // A screen reader says the description instead of the label, so it names the screen too.
+        onNode(hasText("Settings") and hasClickAction()).assertContentDescriptionEquals("Settings, update ready")
     }
 
     @Test
     fun noUpdateNoDot() = runDesktopComposeUiTest(width = 1180, height = 760) {
         setContent { AppScaffold(graph()) }
         onNodeWithTag(SETTINGS_UPDATE_DOT_TAG, useUnmergedTree = true).assertDoesNotExist()
+        onNodeWithContentDescription("update ready", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun theUpdatedCardStaysWholeWhileItCloses() = runDesktopComposeUiTest(width = 1180, height = 760) {
+        val updates = dir.resolve("updates")
+        UpdateStore(updates).saveJustUpdated(JustUpdated("0.3.0", "0.4.0", "The overlay"))
+        val graph = AppGraph(
+            AppPaths(dir, updatesDir = updates), InMemorySecretStore(), MockEngine { respondError(HttpStatusCode.ServiceUnavailable) }, scope,
+            runningVersion = AppVersion(0, 4, 0),
+        )
+        setContent { AppScaffold(graph, openOn = Destination.Home) }
+        waitForIdle()
+        onNodeWithText("Updated to 0.4.0").assertIsDisplayed()
+
+        mainClock.autoAdvance = false
+        onNodeWithContentDescription("Close").performClick()
+        mainClock.advanceTimeBy(48) // a few frames
+        onNodeWithText("Updated to 0.4.0").assertExists("it closes with what it showed")
+        mainClock.advanceTimeBy(2_000)
+        onNodeWithText("Updated to 0.4.0").assertDoesNotExist()
+        assertEquals("0.4.0", graph.settings.settings.value.lastUpdateCardVersion)
     }
 
     @Test
@@ -140,6 +171,25 @@ class AppScaffoldTest {
     }
 
     @Test
+    fun aRemovalCanBeUndoneInTheSmallestWindowWhileNothingCanBeSaved() = runDesktopComposeUiTest(width = 720, height = 640) {
+        val graph = graph()
+        for (id in listOf("a", "b")) graph.home.onAddTrack(Track(id, "spotify:track:$id", "Song $id", listOf("Artist"), 200_000, false, null))
+        setContent { AppScaffold(graph, openOn = Destination.Home) }
+        waitUntil(timeoutMillis = 5_000) { graph.home.state.value.queue.size == 2 }
+        dir.resolve("queue.json.tmp").createDirectory() // every save of the queue fails
+        graph.home.onRemove(graph.home.state.value.queue.first().id)
+        waitUntil(timeoutMillis = 5_000) { graph.saveHealth.problems.value.isNotEmpty() && graph.home.state.value.undo != null }
+        waitForIdle()
+        onNode(hasText("Can’t save queue.json", substring = true)).assertIsDisplayed()
+
+        val snackbar = onNodeWithTag(UNDO_SNACKBAR_TAG).getBoundsInRoot()
+        assertTrue(snackbar.bottom - snackbar.top >= 48.dp, "$snackbar")
+        mainClock.advanceTimeBy(500) // right away a click does nothing
+        onNodeWithText("Undo").performClick()
+        waitUntil(timeoutMillis = 5_000) { graph.home.state.value.queue.size == 2 }
+    }
+
+    @Test
     fun aSaveProblemShowsOneBanner() = runDesktopComposeUiTest(width = 1180, height = 760) {
         // A file where the data folder should be: every save fails.
         val graph = graph(dataDir = dir.resolve("blocker").createFile())
@@ -177,7 +227,7 @@ class AppScaffoldTest {
     fun firstRunOpensTheSpotifySetup() = runDesktopComposeUiTest(width = 1180, height = 760) {
         setContent { AppScaffold(graph()) }
         waitForIdle()
-        onNodeWithText("Connect Requestify to Spotify and Twitch. You only need to do this once.").assertIsDisplayed()
+        onNodeWithText("Connect Requestify to Spotify and Twitch, and to your donation platform if you use one. You only need to do this once.").assertIsDisplayed()
         onNodeWithText("Create a Spotify app").assertIsDisplayed()
         onNodeWithText("Paste the Client ID").assertExists()
     }

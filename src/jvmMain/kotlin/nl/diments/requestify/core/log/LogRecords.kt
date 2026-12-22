@@ -19,7 +19,7 @@ sealed interface LogRecord {
     val rowId: String
     val atEpochMs: Long
 
-    /** A request came in; [rowId] is its id. */
+    /** A request came in; [rowId] is the id it came in under. */
     @Serializable
     @SerialName("request_received")
     data class RequestReceived(
@@ -38,7 +38,10 @@ sealed interface LogRecord {
     @SerialName("request_step")
     data class RequestStep(override val rowId: String, override val atEpochMs: Long, val step: LogStep) : LogRecord
 
-    /** One outage is one row: [rowId] is `conn:<service>:<start>`. */
+    /**
+     * One outage is one row: [rowId] is `conn:<service>:<start>`. A warning ([LogConnectionState.isWarning]) has its own
+     * row, `warn:<service>:<start>`.
+     */
     @Serializable
     @SerialName("connection")
     data class ConnectionChanged(
@@ -51,7 +54,13 @@ sealed interface LogRecord {
 
     @Serializable
     @SerialName("stream")
-    data class StreamChanged(override val rowId: String, override val atEpochMs: Long, val change: LogStreamChange) : LogRecord
+    data class StreamChanged(
+        override val rowId: String,
+        override val atEpochMs: Long,
+        val change: LogStreamChange,
+        /** The moderator who did it; null for the streamer, and for what the stream did. */
+        val by: String? = null,
+    ) : LogRecord
 
     /** Requestify did not end properly the last time ([PreviousRun]); one row, always a problem. */
     @Serializable
@@ -128,6 +137,10 @@ sealed interface LogStep {
     @Serializable @SerialName("refunded")
     data object Refunded : LogStep
 
+    /** The refund was not needed or not possible any more: Twitch had the redemption settled already, or its reward is gone. */
+    @Serializable @SerialName("settled_elsewhere")
+    data object SettledElsewhere : LogStep
+
     @Serializable @SerialName("refund_gave_up")
     data object RefundGaveUp : LogStep
 
@@ -185,6 +198,9 @@ enum class LogConnectionState {
 
     /** Whether this ends an outage row. */
     val closesOutage: Boolean get() = this == Restored || this == SourceChanged || this == EndedWithApp
+
+    /** Whether the service itself still works: no outage, so it never shares a row with one. */
+    val isWarning: Boolean get() = this == KeyExpiring || this == MessagesDropped
 }
 
 @Serializable
@@ -192,6 +208,7 @@ enum class LogStreamChange {
     @SerialName("live") Live,
     @SerialName("offline") Offline,
     @SerialName("opened_by_hand") OpenedByHand,
+    @SerialName("last_round") LastRound,
     @SerialName("closed_by_hand") ClosedByHand,
     @SerialName("stream_ended") StreamEnded,
 }

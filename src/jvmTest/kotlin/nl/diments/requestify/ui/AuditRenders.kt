@@ -8,6 +8,10 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respondError
@@ -115,6 +119,46 @@ class AuditRenders {
                         scope.cancel()
                         dir.deleteTestDir()
                     }
+                }
+            }
+        }
+    }
+
+    /** Home with a request's menu open, after a removal that can be undone, and with a played request's menu open. */
+    @Test
+    fun queueRepairs() {
+        if (out == null) return
+        for ((tag, dark, size) in listOf(Triple("nl-NL", true, min), Triple("nl-NL", true, default), Triple("en-US", false, min))) inLanguage(tag) {
+            LiveFixture.FakeArt().use { art ->
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+                val dir = createTempDirectory("requestify-audit")
+                LiveFixture.write(dir, art, if (dark) DarkMode.Dark else DarkMode.Light, longNames = true)
+                try {
+                    runDesktopComposeUiTest(width = size.width, height = size.height) {
+                        val secrets = InMemorySecretStore().apply { put(SecretKeys.SPOTIFY_REFRESH_TOKEN, "r1") }
+                        val graph = AppGraph(AppPaths(dir, updatesDir = dir.resolve("updates")), secrets, LiveFixture.spotify(art), scope)
+                        graph.start()
+                        setContent { AppScaffold(graph, openOn = Destination.Home) }
+                        waitUntil(timeoutMillis = 15_000) { graph.home.state.value.nowPlaying?.isPlaying == true }
+                        fun shot(name: String) {
+                            Thread.sleep(600)
+                            waitForIdle()
+                            capture("home-$name-${tag.substringBefore('-')}-${if (dark) "dark" else "light"}-${size.name}")
+                        }
+                        val menu = if (tag == "nl-NL") "Acties voor" else "Actions for"
+                        onAllNodesWithContentDescription(menu, substring = true)[1].performScrollTo().performClick()
+                        shot("menu")
+                        onNodeWithText(if (tag == "nl-NL") "Verwijderen" else "Remove").performClick()
+                        shot("undo")
+                        onNodeWithText(if (tag == "nl-NL") "Gespeeld" else "Played").performClick()
+                        shot("played")
+                        onAllNodesWithContentDescription(menu, substring = true)[0].performClick()
+                        shot("played-menu")
+                        graph.stop()
+                    }
+                } finally {
+                    scope.cancel()
+                    dir.deleteTestDir()
                 }
             }
         }

@@ -41,23 +41,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.mutableIntStateOf
 import nl.diments.requestify.ui.home.WideLayoutMinWidth
-import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
-import coil3.request.ImageRequest
-import coil3.request.SuccessResult
-import coil3.toBitmap
 import java.awt.Frame
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.withContext
 import nl.diments.requestify.AppGraph
 import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.settings.Settings
@@ -71,6 +66,7 @@ import nl.diments.requestify.resources.nav_connections
 import nl.diments.requestify.resources.nav_home
 import nl.diments.requestify.resources.nav_rules
 import nl.diments.requestify.resources.nav_settings
+import nl.diments.requestify.resources.nav_settings_update_ready
 import nl.diments.requestify.resources.save_problem
 import nl.diments.requestify.resources.settings_load_failed
 import nl.diments.requestify.ui.common.AppIcons
@@ -80,6 +76,7 @@ import nl.diments.requestify.ui.home.HomeScreen
 import nl.diments.requestify.ui.home.UpdatedCard
 import nl.diments.requestify.ui.welcome.WelcomeWizard
 import nl.diments.requestify.ui.home.showUpdatedCard
+import nl.diments.requestify.core.update.JustUpdated
 import nl.diments.requestify.core.update.UpdateState
 import nl.diments.requestify.ui.log.LogScreen
 import nl.diments.requestify.ui.rules.RulesScreen
@@ -90,7 +87,7 @@ import nl.diments.requestify.ui.theme.RequestifyTheme
 import nl.diments.requestify.ui.theme.Spacing
 import nl.diments.requestify.ui.theme.appear
 import nl.diments.requestify.ui.theme.disappear
-import nl.diments.requestify.ui.theme.albumSeedFrom
+import nl.diments.requestify.ui.theme.albumSeedOf
 import nl.diments.requestify.ui.theme.albumSeedOrPrevious
 import nl.diments.requestify.ui.theme.fadeThrough
 import nl.diments.requestify.ui.theme.sizeTransform
@@ -120,9 +117,6 @@ fun startDestination(settings: Settings, auth: SpotifyAuthStatus): Destination =
         Destination.Connections
     }
 
-/** Album art is scaled down to this many pixels per side before its seed colour is picked. */
-private const val SEED_ART_SIZE_PX = 128
-
 /**
  * The window's content: the title bar over the navigation rail and the current screen, all themed from the
  * album art (or the custom colour). Screens keep their state while another one is shown. On the JetBrains
@@ -146,16 +140,23 @@ fun AppScaffold(graph: AppGraph, window: Frame? = null, openOn: Destination? = n
     val gate by graph.gate.status.collectAsState()
     val updateState by graph.updates.state.collectAsState()
     val justUpdated by graph.updates.justUpdated.collectAsState()
+    // As for the save banner: closing the card clears the note, and the card still shows it while it slides away.
+    var lastUpdated by remember { mutableStateOf<JustUpdated?>(null) }
+    if (justUpdated != null && justUpdated != lastUpdated) lastUpdated = justUpdated
     val welcomeVisible by remember(graph) { graph.welcome.state.map { it.visible }.distinctUntilChanged() }
         .collectAsState(graph.welcome.state.value.visible)
     val albumSeed = rememberAlbumSeed(track)
     val dark = resolveDark(settings.darkMode, isSystemInDarkTheme())
     val caption = rememberWindowCaption(window, dark)
 
-    var destination by remember { mutableStateOf(startDestination(settings, graph.auth.status.value)) }
-    // A notification click asks for a screen once; after that the streamer navigates freely.
-    LaunchedEffect(openOn) {
-        if (openOn != null) {
+    // Chosen again when the welcome wizard closes: it connected what the first choice depended on.
+    var destination by remember(welcomeVisible) {
+        mutableStateOf(openOn ?: startDestination(settings, graph.auth.status.value))
+    }
+    // A notification click asks for a screen once (after the wizard, when that shows); after that the streamer
+    // navigates freely.
+    LaunchedEffect(openOn, welcomeVisible) {
+        if (openOn != null && !welcomeVisible) {
             destination = openOn
             onOpened()
         }
@@ -173,12 +174,12 @@ fun AppScaffold(graph: AppGraph, window: Frame? = null, openOn: Destination? = n
                     captionInset = caption?.buttonsInset ?: 0.dp,
                     onHitTest = caption?.hitTest,
                     onConnectionsClick = { destination = Destination.Connections },
-                    requestsSwitch = { RequestsToggle(gate, onToggle = graph.gate::toggle) },
+                    requestsSwitch = { RequestsToggle(gate, onToggle = graph.gate::toggle, onMode = { graph.gate.setMode(it) }) },
                 )
                 // A new streamer first gets the welcome wizard, in place of the rail and the screens; the title bar stays.
                 if (welcomeVisible) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
-                        WelcomeWizard(graph.welcome, graph.spotifySetup, graph.twitchSetup, graph.donationsSetup, graph.twitchBotSetup)
+                        WelcomeWizard(graph.welcome, graph.spotifySetup, graph.twitchSetup, graph.donationsSetup, graph.twitchBotSetup, graph.autostart)
                     }
                     return@Column
                 }
@@ -223,12 +224,12 @@ fun AppScaffold(graph: AppGraph, window: Frame? = null, openOn: Destination? = n
                             )
                         }
                         // After an update, once, on Home: what is new.
-                        val updated = justUpdated
                         AnimatedVisibility(
-                            visible = destination == Destination.Home && showUpdatedCard(updated, settings.lastUpdateCardVersion),
+                            visible = destination == Destination.Home && showUpdatedCard(justUpdated, settings.lastUpdateCardVersion),
                             enter = motion.appear(),
                             exit = motion.disappear(),
                         ) {
+                            val updated = justUpdated ?: lastUpdated
                             if (updated != null) {
                                 UpdatedCard(
                                     updated,
@@ -261,7 +262,7 @@ fun AppScaffold(graph: AppGraph, window: Frame? = null, openOn: Destination? = n
                                     Destination.Rules -> RulesScreen(graph.settings)
                                     Destination.Blacklist -> BlacklistScreen(graph.blacklistScreen)
                                     Destination.Log -> LogScreen(graph.logScreen)
-                                    Destination.Settings -> SettingsScreen(graph.settings, graph.autostart, graph.about)
+                                    Destination.Settings -> SettingsScreen(graph.settings, graph.autostart, graph.about, graph.overlaySetup)
                                 }
                             }
                         }
@@ -312,8 +313,13 @@ private fun AppRail(selected: Destination, onSelect: (Destination) -> Unit, onAd
                     BadgedBox(
                         badge = {
                             if (destination == Destination.Settings && settingsDot) {
+                                // A screen reader says this instead of the item's label, so it names the screen too.
+                                val updateReady = stringResource(Res.string.nav_settings_update_ready)
                                 // Good news, not a problem: the theme's primary colour, not the error red.
-                                Badge(Modifier.testTag(SETTINGS_UPDATE_DOT_TAG), containerColor = MaterialTheme.colorScheme.primary)
+                                Badge(
+                                    Modifier.testTag(SETTINGS_UPDATE_DOT_TAG).semantics { contentDescription = updateReady },
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                )
                             }
                         },
                     ) {
@@ -340,11 +346,7 @@ private fun rememberAlbumSeed(track: Track?): Color? {
         value = if (url == null) {
             null
         } else {
-            albumSeedOrPrevious(value) {
-                val request = ImageRequest.Builder(context).data(url).size(SEED_ART_SIZE_PX).build()
-                val image = (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image
-                image?.let { withContext(Dispatchers.Default) { albumSeedFrom(it.toBitmap().asComposeImageBitmap()) } }
-            }
+            albumSeedOrPrevious(value) { albumSeedOf(url, context) }
         }
     }
     return seed

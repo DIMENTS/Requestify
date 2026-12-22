@@ -48,8 +48,16 @@ data class Request(
     val sourceRef: String? = null,
     /** "Add anyway": the streamer let it in past the rules. */
     val rulesWaived: Boolean = false,
+    /** The id it came in under, for a request that was put back in the queue under a new [id]. */
+    val originId: String? = null,
 ) {
     val isPaid: Boolean get() = payment != null
+
+    /** The id it came in under. However often it is put back, it stays one request, with one row in the Log and one payment. */
+    val origin: String get() = originId ?: id
+
+    /** Whether this is the request with [id], or that one put back. */
+    fun hasId(id: String): Boolean = id == this.id || id == originId
 }
 
 /** A request the rules apply to: not the streamer's own add, and not one let in anyway. */

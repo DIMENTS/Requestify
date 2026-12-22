@@ -5,7 +5,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.launch
@@ -42,8 +44,23 @@ class AstroClientTest {
         val sockets = mutableListOf<FakeSocket>()
         var failing = 0
         var failSends = 0
+
+        /** This many connects never answer. */
+        var silent = 0
+
+        /** The next connect ends in a cancellation that is not the client's own, as Ktor's can. */
+        var cancelNext = false
+
         override suspend fun connect(url: String): AstroSocket {
             connects += now() to url
+            if (silent > 0) {
+                silent--
+                awaitCancellation()
+            }
+            if (cancelNext) {
+                cancelNext = false
+                throw CancellationException("the engine gave up")
+            }
             if (failing > 0) {
                 failing--
                 throw IOException("down")
@@ -131,6 +148,33 @@ class AstroClientTest {
         say(r.connector.sockets.last(), welcome, subscribed)
         assertEquals(AstroState.Connected, r.client.state.value)
         assertEquals(2, r.fresh.size, "a new session: whatever came meanwhile is gone")
+    }
+
+    @Test
+    fun aConnectThatNeverAnswersIsTriedAgain() = runTest {
+        val r = run()
+        say(r.connector.sockets.single(), welcome, subscribed)
+        r.connector.silent = 1
+        r.connector.sockets.single().toClient.close()
+        advanceTimeBy(1_000) // the first retry, which nobody answers
+        runCurrent()
+        assertEquals(2, r.connector.connects.size)
+
+        advanceTimeBy(15_000 + 2_000)
+        runCurrent()
+        assertEquals(listOf(0L, 1_000L, 18_000L), r.connector.connects.map { it.first }, "given up after 15 s, then the usual backoff")
+        say(r.connector.sockets.last(), welcome, subscribed)
+        assertEquals(AstroState.Connected, r.client.state.value)
+    }
+
+    @Test
+    fun aConnectCancelledByTheEngineIsTriedAgain() = runTest {
+        val r = run()
+        r.connector.cancelNext = true
+        r.connector.sockets.single().toClient.close()
+        advanceTimeBy(1_000 + 2_000)
+        runCurrent()
+        assertEquals(listOf(0L, 1_000L, 3_000L), r.connector.connects.map { it.first })
     }
 
     @Test

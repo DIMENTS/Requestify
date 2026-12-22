@@ -20,6 +20,7 @@ import nl.diments.requestify.core.spotify.SpotifyCatalog
 import nl.diments.requestify.core.spotify.SpotifyInput
 import nl.diments.requestify.core.spotify.SpotifyResult
 import nl.diments.requestify.core.spotify.classifySpotifyInput
+import nl.diments.requestify.core.spotify.found
 import nl.diments.requestify.core.twitch.TwitchResult
 import nl.diments.requestify.core.twitch.TwitchUserRef
 
@@ -155,10 +156,10 @@ class BlacklistViewModel(
             is SpotifyInput.NotATrack -> wrongLink(text, input.kind)
             is SpotifyInput.ArtistId -> wrongLink(text, "artist")
             is SpotifyInput.TrackId -> lookUp(text, BlacklistMessage.SpotifyUnavailable) {
-                catalog.track(input.id).valueOrNull()?.let { listOf(BlockCandidate.Song(it)) }
+                catalog.track(input.id).found()?.map(BlockCandidate::Song)
             }
             is SpotifyInput.ShortLink -> lookUpShortLink(text, input, wanted = "track") { target ->
-                (target as? SpotifyInput.TrackId)?.let { catalog.track(it.id).valueOrNull()?.let { t -> listOf(BlockCandidate.Song(t)) } }
+                (target as? SpotifyInput.TrackId)?.let { catalog.track(it.id).found()?.map(BlockCandidate::Song) }
             }
             is SpotifyInput.SearchText -> lookUp(text, BlacklistMessage.SpotifyUnavailable) {
                 delay(SEARCH_DEBOUNCE_MS)
@@ -173,10 +174,10 @@ class BlacklistViewModel(
             is SpotifyInput.NotATrack -> wrongLink(text, input.kind)
             is SpotifyInput.TrackId -> wrongLink(text, "track")
             is SpotifyInput.ArtistId -> lookUp(text, BlacklistMessage.SpotifyUnavailable) {
-                catalog.artist(input.id).valueOrNull()?.let { listOf(BlockCandidate.Artist(it)) }
+                catalog.artist(input.id).found()?.map(BlockCandidate::Artist)
             }
             is SpotifyInput.ShortLink -> lookUpShortLink(text, input, wanted = "artist") { target ->
-                (target as? SpotifyInput.ArtistId)?.let { catalog.artist(it.id).valueOrNull()?.let { a -> listOf(BlockCandidate.Artist(a)) } }
+                (target as? SpotifyInput.ArtistId)?.let { catalog.artist(it.id).found()?.map(BlockCandidate::Artist) }
             }
             is SpotifyInput.SearchText -> lookUp(text, BlacklistMessage.SpotifyUnavailable) {
                 delay(SEARCH_DEBOUNCE_MS)

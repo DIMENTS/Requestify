@@ -140,7 +140,8 @@ private const val TITLE_LINE_HEIGHT = 1.15f
  * leave (square, at most the card's width); once the art is that wide, the whole stack is centred instead.
  * [compact] is for narrow windows, where the pane sits above the queue: the art beside the track info and as tall
  * as it, and under them the controls with the progress filling the rest of the row. [clock] is wall time, the
- * clock [NowPlaying.sampledAtEpochMs] is on.
+ * clock [NowPlaying.sampledAtEpochMs] is on. [canSkip]: a local file or a podcast has no [nowPlaying], but can be
+ * skipped.
  */
 @Composable
 fun NowPlayingPane(
@@ -151,6 +152,7 @@ fun NowPlayingPane(
     onBlock: (BlockTarget) -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    canSkip: Boolean = nowPlaying != null,
     clock: () -> Long = System::currentTimeMillis,
 ) {
     Surface(
@@ -172,6 +174,7 @@ fun NowPlayingPane(
             Controls(
                 isPlaying = nowPlaying?.isPlaying == true,
                 enabled = nowPlaying != null,
+                canSkip = canSkip,
                 onPrevious = onPrevious,
                 onTogglePause = onTogglePause,
                 onSkip = onSkip,
@@ -501,13 +504,14 @@ private const val PROGRESS_TICK_MS = 250L
 
 /**
  * Block (a menu), previous, play/pause (primary, wide; round while paused, squarer while playing) and skip, as an Expressive
- * button group. With nothing to control they stay where they are, disabled.
+ * button group. With nothing to control they stay where they are, disabled; [canSkip] is skip's own.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Controls(
     isPlaying: Boolean,
     enabled: Boolean,
+    canSkip: Boolean,
     onPrevious: () -> Unit,
     onTogglePause: () -> Unit,
     onSkip: () -> Unit,
@@ -566,7 +570,7 @@ private fun Controls(
                 )
             },
         )
-        tonalItem(AppIcons.SkipNext, skipLabel, enabled, onSkip)
+        tonalItem(AppIcons.SkipNext, skipLabel, canSkip, onSkip)
     }
 }
 
@@ -611,7 +615,8 @@ private fun blockActions(nowPlaying: NowPlaying?, onBlock: (BlockTarget) -> Unit
 
 /**
  * The group's first button: an outlined round block button that opens the block menu (not in the group's overflow
- * menu: it has no room to open from there). Disabled, but in place, with nothing to block.
+ * menu: it has no room to open from there). Disabled, but in place, with nothing to block. An open menu keeps the
+ * [actions] it opened with: it stays about that song when the next one starts before the click.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private fun ButtonGroupScope.blockItem(actions: List<MenuAction>, enabled: Boolean, label: String) {
@@ -619,12 +624,16 @@ private fun ButtonGroupScope.blockItem(actions: List<MenuAction>, enabled: Boole
         buttonGroupContent = {
             val interaction = remember { MutableInteractionSource() }
             var expanded by remember { mutableStateOf(false) }
+            var shown by remember { mutableStateOf(emptyList<MenuAction>()) }
             // As tall as the group's other buttons, so the smaller block button sits on their centre line.
             val button = IconButtonDefaults.smallContainerSize(IconButtonDefaults.IconButtonWidthOption.Uniform)
             val row = IconButtonDefaults.mediumContainerSize(IconButtonDefaults.IconButtonWidthOption.Uniform)
             Box(Modifier.size(button.width, row.height).animateWidth(interaction), contentAlignment = Alignment.Center) {
                 OutlinedIconButton(
-                    onClick = { expanded = true },
+                    onClick = {
+                        shown = actions
+                        expanded = true
+                    },
                     enabled = enabled,
                     shapes = IconButtonDefaults.shapes(),
                     interactionSource = interaction,
@@ -632,7 +641,7 @@ private fun ButtonGroupScope.blockItem(actions: List<MenuAction>, enabled: Boole
                 ) {
                     Icon(AppIcons.Block, contentDescription = label, modifier = Modifier.size(IconButtonDefaults.smallIconSize))
                 }
-                ActionMenu(expanded && actions.isNotEmpty(), onDismiss = { expanded = false }, actions)
+                ActionMenu(expanded, onDismiss = { expanded = false }, shown)
             }
         },
         menuContent = {},

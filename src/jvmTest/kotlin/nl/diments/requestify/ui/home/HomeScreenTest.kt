@@ -12,6 +12,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import java.nio.file.Path
 import java.util.Locale
 import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.createDirectory
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
@@ -120,6 +122,30 @@ class HomeScreenTest {
         railWidth = 300.dp // Home gets 880 dp of the 1180 dp window
         waitForIdle()
         assertTrue(nowPlayingIsAboveTheQueue(), "880 dp for Home: Now Playing above the queue")
+    }
+
+    @Test
+    fun undoInTheSmallestWindowCoversNoneOfNowPlaying() {
+        val width = (MinimumWindowSize.width - CollapsedRailWidth).value.toInt()
+        val height = (MinimumWindowSize.height - TitleBarHeight).value.toInt()
+        runDesktopComposeUiTest(width = width, height = height) {
+            val controller = controller(FakeSpotifyPlayer { 0L })
+            val track = Track("t1", "spotify:track:t1", "A song with a title that goes on and on, and then on some more after that", listOf("Artist"), 200_000, false, null)
+            listOf("r1", "r2").forEach { controller.enqueue(Request(it, track, Requester("V"), RequestSource.CHAT, null, 1L)) }
+            val vm = viewModelWith(controller)
+            setContent { HomeScreen(vm, albumSeed = null) }
+            waitForIdle()
+            vm.onRemove("r1")
+            waitUntil(timeoutMillis = 5_000) { vm.state.value.undo != null }
+            waitForIdle()
+            val snackbar = onNodeWithTag(UNDO_SNACKBAR_TAG).getBoundsInRoot()
+            assertTrue(snackbar.top > onNodeWithTag(NOW_PLAYING_PANE_TAG).getBoundsInRoot().bottom, "$snackbar")
+            assertTrue(snackbar.top > onNode(hasSetTextAction()).getBoundsInRoot().bottom, "the add field stays free too: $snackbar")
+            assertTrue(snackbar.bottom < height.dp, "$snackbar")
+            mainClock.advanceTimeBy(500) // right away a click does nothing
+            onNodeWithText("Undo").performClick()
+            waitUntil(timeoutMillis = 5_000) { vm.state.value.queue.size == 2 }
+        }
     }
 
     // Home at a 1180×760 dp window: the window minus the 96 dp rail and the 40 dp title bar.
@@ -254,6 +280,34 @@ class HomeScreenTest {
         waitForIdle()
         val name = onNodeWithText("Supercalifragilistic_2025", substring = true).getBoundsInRoot()
         assertTrue(name.right - name.left <= RequesterMaxWidth, "the requester takes ${name.right - name.left}")
+    }
+
+    @Test
+    fun aProblemInTheQueueFollowsTheLayoutSwitch() = runDesktopComposeUiTest(width = 1180, height = 760) {
+        dir.resolve("queue.json").createDirectory() // a folder where the file should be: it cannot be read
+        val controller = controller(FakeSpotifyPlayer { 0L })
+        val vm = viewModelWith(controller)
+        controller.enqueue(chatRequest(1))
+        waitUntil(timeoutMillis = 5_000) { vm.state.value.loadFailing }
+        var railWidth by mutableStateOf(0.dp)
+        setContent {
+            Row {
+                Box(Modifier.width(railWidth).fillMaxHeight())
+                HomeScreen(vm, albumSeed = null)
+            }
+        }
+        // Only the narrow layout's banner takes a click: it shows one line, and the click unfolds it.
+        val banner = hasText("Couldn’t read the saved queue — retrying")
+        onNode(banner and hasClickAction()).assertDoesNotExist()
+
+        railWidth = 300.dp
+        waitForIdle()
+        onNode(banner and hasClickAction()).assertExists()
+
+        railWidth = 0.dp
+        waitForIdle()
+        onNode(banner).assertExists()
+        onNode(banner and hasClickAction()).assertDoesNotExist()
     }
 
     @Test

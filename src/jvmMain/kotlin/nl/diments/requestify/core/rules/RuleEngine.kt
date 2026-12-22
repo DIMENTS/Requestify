@@ -3,10 +3,11 @@ package nl.diments.requestify.core.rules
 import nl.diments.requestify.core.blacklist.Blacklist
 import nl.diments.requestify.core.model.RejectReason
 import nl.diments.requestify.core.model.Request
+import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.playback.NowPlayingKind
 import nl.diments.requestify.core.playback.PlaybackSnapshot
 
-/** Everything [RuleEngine.decide] looks at. [lastAcceptedAtMs] is when this viewer's last request was accepted. */
+/** Everything [RuleEngine] looks at. [lastAcceptedAtMs] is when this viewer's last request was accepted. */
 data class RuleContext(
     val rules: Rules,
     val requestsOpen: Boolean,
@@ -30,13 +31,33 @@ object RuleEngine {
         if (track.durationMs > rules.maxDurationMs) return RejectReason.TooLong(rules.maxDurationMs)
         if (request.payment != null) return null
 
+        noPlaceFor(request.requester, ctx)?.let { return it }
+
+        if (rules.noDuplicates && isDuplicate(track.id, ctx)) return RejectReason.Duplicate
+        return null
+    }
+
+    /**
+     * Why a free request of [requester] is not let in whatever its song is, or null when that depends on the song: the
+     * part of [decide] that can be told before Spotify is asked for it.
+     */
+    fun decideWithoutSong(requester: Requester, ctx: RuleContext): RejectReason? =
+        if (ctx.blacklist.blocksViewer(requester)) RejectReason.ViewerBlocked else noPlaceFor(requester, ctx)
+
+    /**
+     * Closed, full, or too many or too soon for this viewer. A song of theirs that the streamer plays again does not count:
+     * they did not ask for it, and cannot take it out.
+     */
+    private fun noPlaceFor(requester: Requester, ctx: RuleContext): RejectReason? {
+        val rules = ctx.rules
         val snap = ctx.snapshot
         if (!ctx.requestsOpen) return RejectReason.Closed
         if (snap.queue.size >= rules.maxQueueLength) return RejectReason.QueueFull(rules.maxQueueLength)
 
-        val viewerId = request.requester.twitchUserId
+        val viewerId = requester.twitchUserId
         if (viewerId != null) {
-            val waiting = (snap.queue + listOfNotNull(snap.handedOver)).count { it.requester.twitchUserId == viewerId }
+            val waiting = (snap.queue + listOfNotNull(snap.handedOver))
+                .count { it.requester.twitchUserId == viewerId && !snap.playsAgain(it) }
             if (waiting >= rules.maxPerViewer) return RejectReason.ViewerLimit(rules.maxPerViewer)
         }
 
@@ -44,8 +65,6 @@ object RuleEngine {
             val remaining = rules.cooldownMinutes * MINUTE_MS - (ctx.nowMs - ctx.lastAcceptedAtMs)
             if (remaining > 0) return RejectReason.Cooldown(remaining)
         }
-
-        if (rules.noDuplicates && isDuplicate(track.id, ctx)) return RejectReason.Duplicate
         return null
     }
 

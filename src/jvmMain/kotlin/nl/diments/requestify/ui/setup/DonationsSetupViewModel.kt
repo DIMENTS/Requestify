@@ -2,10 +2,13 @@ package nl.diments.requestify.ui.setup
 
 import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import nl.diments.requestify.core.health.clockTicks
@@ -18,6 +21,7 @@ import nl.diments.requestify.core.donations.donolink.DonoLinkFeed
 import nl.diments.requestify.core.donations.donolink.DonoLinkResult
 import nl.diments.requestify.core.donations.streamelements.SeResult
 import nl.diments.requestify.core.donations.streamelements.StreamElementsApi
+import nl.diments.requestify.core.donations.streamelements.refreshCurrency
 import nl.diments.requestify.core.secrets.SecretKeys
 import nl.diments.requestify.core.secrets.SecretStore
 import nl.diments.requestify.core.settings.DonationSourceKind
@@ -33,7 +37,21 @@ sealed interface DonationTest {
     data class Ok(val name: String, val keyExpiresAtEpochMs: Long?) : DonationTest
 
     data object Refused : DonationTest
-    data class Failed(val message: String) : DonationTest
+
+    /** The key could not be tested, or not even be saved. */
+    data class Failed(val problem: DonationTestProblem) : DonationTest
+}
+
+/** Why a key was not tested; the card says it in its own words, never a technical message. */
+enum class DonationTestProblem {
+    /** The key could not be saved: the one from before, if any, is still the one in use. */
+    SaveFailed,
+
+    /** The platform asked to wait. The key is saved, and its source keeps trying. */
+    RateLimited,
+
+    /** The platform could not be reached or gave no usable answer. The key is saved, and its source keeps trying. */
+    Unreachable,
 }
 
 /** What the Donations card shows. [keyDaysLeft]: whole days until the DonoLink key expires, when known. */
@@ -67,7 +85,7 @@ class DonationsSetupViewModel(
     private val cursors: DonationCursorStore,
     private val donoLink: DonoLinkFeed,
     private val streamElements: StreamElementsApi,
-    health: StateFlow<DonationHealth>,
+    private val health: StateFlow<DonationHealth>,
     private val scope: CoroutineScope,
     private val clock: () -> Long,
     private val openBrowser: (String) -> Boolean,
@@ -77,6 +95,9 @@ class DonationsSetupViewModel(
     ticks: Flow<Long> = clockTicks(clock, ZoneId.systemDefault()),
 ) {
     private val test = MutableStateFlow<DonationTest>(DonationTest.Idle)
+
+    /** The test that runs now; one of another source or an older key is ended, so its answer never shows. */
+    private var testJob: Job? = null
 
     /** Bumped when a key is saved, so [DonationsCardState.hasKey] is read again. */
     private val keysChanged = MutableStateFlow(0)
@@ -104,19 +125,25 @@ class DonationsSetupViewModel(
         // Switched on: from now on. Saved before the source starts, so it never catches up the time it was off.
         if (kind != DonationSourceKind.None) cursors.resetToNow(kind, Instant.ofEpochMilli(clock()).toString())
         if (!settings.tryUpdate { it.copy(donations = it.donations.copy(source = kind)) }) return
+        testJob?.cancel()
         test.value = DonationTest.Idle
         if (keyName(kind)?.let { secrets.get(it) } != null) runTest(kind)
     }
 
-    /** Saves [text] as the chosen source's key and tests it. */
+    /**
+     * Saves [text] as the chosen source's key and tests it. A key has no spaces, line breaks or invisible characters:
+     * what was copied with them (a token wrapped over two lines) is put back together.
+     */
     fun pasteKey(text: String) {
         val kind = settings.settings.value.donations.source
         val name = keyName(kind) ?: return
-        val key = text.trim().takeIf { it.isNotEmpty() } ?: return
+        val key = text.filterNot { it.isWhitespace() || it.isISOControl() || it.category == CharCategory.FORMAT }
+            .takeIf { it.isNotEmpty() } ?: return
+        testJob?.cancel()
         try {
             secrets.put(name, key)
-        } catch (e: Exception) {
-            test.value = DonationTest.Failed(e.message ?: "could not save")
+        } catch (_: Exception) {
+            test.value = DonationTest.Failed(DonationTestProblem.SaveFailed)
             return
         }
         keysChanged.value++
@@ -143,30 +170,42 @@ class DonationsSetupViewModel(
         }
     }
 
+    /**
+     * Tests [kind]'s key. The source tries by itself too: once it is connected the key works, so a test that failed is
+     * forgotten. Not for StreamElements: connected does not mean that its API told the channel's currency, so that one is
+     * done again until it has an answer, ever later.
+     */
     private fun runTest(kind: DonationSourceKind) {
         test.value = DonationTest.Testing
-        scope.launch {
-            test.value = when (kind) {
-                DonationSourceKind.DonoLink -> when (val me = donoLink.me()) {
-                    is DonoLinkResult.Ok -> DonationTest.Ok(me.value.ownerName, me.value.keyExpiresAtEpochMs)
-                    is DonoLinkResult.KeyRefused -> DonationTest.Refused
-                    is DonoLinkResult.RateLimited -> DonationTest.Failed("rate limited")
-                    is DonoLinkResult.Failed -> DonationTest.Failed(me.message)
-                }
-                DonationSourceKind.StreamElements -> when (val channel = streamElements.channel()) {
-                    is SeResult.Ok -> {
-                        // The channel's currency; no currency in the answer clears a saved one (a failed lookup keeps it).
-                        (streamElements.channelCurrency(channel.value.id) as? SeResult.Ok)?.let { found ->
-                            settings.tryUpdate { it.copy(donations = it.donations.copy(streamElementsCurrency = found.value)) }
-                        }
-                        DonationTest.Ok(channel.value.name, null)
-                    }
-                    SeResult.Refused -> DonationTest.Refused
-                    is SeResult.Failed -> DonationTest.Failed(channel.message)
-                }
-                DonationSourceKind.None -> DonationTest.Idle
+        testJob = scope.launch {
+            var retryMs = TEST_RETRY_FIRST_MS
+            test.value = askPlatform(kind)
+            while (test.value is DonationTest.Failed) {
+                health.first { it.kind == kind && it.status == DonationStatus.Connected }
+                test.value = if (kind == DonationSourceKind.StreamElements) askPlatform(kind) else DonationTest.Idle
+                if (test.value is DonationTest.Failed) delay(retryMs)
+                retryMs = (retryMs * 2).coerceAtMost(TEST_RETRY_MAX_MS)
             }
         }
+    }
+
+    /** What [kind] says about its saved key; for StreamElements the channel's currency is saved too. */
+    private suspend fun askPlatform(kind: DonationSourceKind): DonationTest = when (kind) {
+        DonationSourceKind.DonoLink -> when (val me = donoLink.me()) {
+            is DonoLinkResult.Ok -> DonationTest.Ok(me.value.ownerName, me.value.keyExpiresAtEpochMs)
+            is DonoLinkResult.KeyRefused -> DonationTest.Refused
+            is DonoLinkResult.RateLimited -> DonationTest.Failed(DonationTestProblem.RateLimited)
+            is DonoLinkResult.Failed -> DonationTest.Failed(DonationTestProblem.Unreachable)
+        }
+        DonationSourceKind.StreamElements -> when (val channel = streamElements.channel()) {
+            is SeResult.Ok -> {
+                streamElements.refreshCurrency(channel.value.id, settings)
+                DonationTest.Ok(channel.value.name, null)
+            }
+            SeResult.Refused -> DonationTest.Refused
+            is SeResult.Failed -> DonationTest.Failed(DonationTestProblem.Unreachable)
+        }
+        DonationSourceKind.None -> DonationTest.Idle
     }
 
     private fun keyName(kind: DonationSourceKind): String? = when (kind) {
@@ -177,6 +216,8 @@ class DonationsSetupViewModel(
 
     private companion object {
         const val DAY_MS = 24 * 3_600_000L
+        const val TEST_RETRY_FIRST_MS = 30_000L
+        const val TEST_RETRY_MAX_MS = 3_600_000L
         const val DONOLINK_DASHBOARD = "https://donolink.nl/dashboard"
         const val STREAMELEMENTS_DASHBOARD = "https://streamelements.com/dashboard/account/channels"
     }

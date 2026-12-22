@@ -8,9 +8,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import nl.diments.requestify.core.intake.AddAnywayLookup
 import nl.diments.requestify.core.intake.RejectedEntry
 import nl.diments.requestify.core.intake.RejectedStore
 import nl.diments.requestify.core.intake.RequestIntake
@@ -23,6 +25,7 @@ import nl.diments.requestify.core.playback.NowPlaying
 import nl.diments.requestify.core.playback.PlaybackController
 import nl.diments.requestify.core.playback.SpotifyHealth
 import nl.diments.requestify.core.queue.PlayedEntry
+import nl.diments.requestify.core.queue.QueueStore
 import nl.diments.requestify.core.queue.RequestQueue
 import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.SettingsStore
@@ -31,17 +34,22 @@ import nl.diments.requestify.core.spotify.SpotifyCatalog
 import nl.diments.requestify.core.spotify.SpotifyInput
 import nl.diments.requestify.core.spotify.SpotifyResult
 import nl.diments.requestify.core.spotify.classifySpotifyInput
+import nl.diments.requestify.core.spotify.found
 
 /** Why the add field shows no results. */
 sealed interface AddMessage {
     data object NoResults : AddMessage
     data class NotATrack(val kind: String) : AddMessage
     data object SpotifyUnavailable : AddMessage
+
+    /** Spotify knows it, but cannot play it in the streamer's country. */
+    data object Unplayable : AddMessage
 }
 
 /**
  * Everything the Home screen shows. [handedOver] is the request Spotify has queued but not started yet (it is
- * not in [queue]); [upcoming] is what Spotify itself plays after the requests, without [handedOver];
+ * not in [queue]), and with [handedOverRemovable] Spotify does not list it, so it can be removed;
+ * [upcoming] is what Spotify itself plays after the requests, without [handedOver];
  * [queueDurationMs] counts the requests only. A queue that cannot be saved shows in the app-wide save banner;
  * [loadFailing] is true while the saved queue could not be read yet (it is retried). While [lookingUp], [results] still
  * answer the previous input and must not be acted on.
@@ -55,15 +63,23 @@ data class HomeUiState(
     val results: List<Track>,
     val addMessage: AddMessage?,
     val handedOver: Request? = null,
+    val handedOverRemovable: Boolean = false,
     val lookingUp: Boolean = false,
     val loadFailing: Boolean = false,
     val upcoming: List<Track> = emptyList(),
     /** The Rejected tab, newest first, and [rejectedBadge]: how many of them are paid. */
     val rejected: List<RejectedEntry> = emptyList(),
     val rejectedBadge: Int = 0,
+    /** How "Add anyway" goes on for [rejected] ones whose song was never looked up, by id. */
+    val addAnywayLookups: Map<String, AddAnywayLookup> = emptyMap(),
     /** The last block could not be saved to the blacklist; it clears with the next block that is saved. */
     val blockFailing: Boolean = false,
-)
+    /** What was removed last, as long as that can be undone. */
+    val undo: Undo? = null,
+) {
+    /** Something can be skipped: the song shown, or a local file or a podcast, which Spotify plays without a song to show. */
+    val canSkip: Boolean get() = nowPlaying != null || health == SpotifyHealth.Ok
+}
 
 /** Runs on the caller's [scope] (an app-lifetime scope); it starts nothing that outlives it. */
 class HomeViewModel(
@@ -84,10 +100,12 @@ class HomeViewModel(
         val lookingUp: Boolean = false,
     )
 
+    private class HandedOver(val request: Request?, val removable: Boolean)
+
     private class Playback(
         val queue: List<Request>,
         val queueDurationMs: Long,
-        val handedOver: Request?,
+        val handedOver: HandedOver,
         val upcoming: List<Track>,
         val history: List<PlayedEntry>,
         val nowPlaying: NowPlaying?,
@@ -95,10 +113,15 @@ class HomeViewModel(
 
     private class Storage(val persistError: String?, val loadError: String?, val blockFailed: Boolean)
 
-    private class Rejections(val entries: List<RejectedEntry>, val paidCount: Int)
+    /** What only this screen knows: the add field, and what was removed last. */
+    private class Own(val add: AddState, val undo: Undo?)
+
+    private class Rejections(val entries: List<RejectedEntry>, val paidCount: Int, val lookups: Map<String, AddAnywayLookup>)
 
     private val add = MutableStateFlow(AddState())
     private val blockFailed = MutableStateFlow(false)
+    private val undo = MutableStateFlow<Undo?>(null)
+    private val undoHeld = MutableStateFlow(false)
     private var lookup: Job? = null
 
     val settings: StateFlow<Settings> = settings.settings
@@ -106,7 +129,7 @@ class HomeViewModel(
     val state: StateFlow<HomeUiState> = combine(
         combine(
             controller.queue,
-            controller.handedOver,
+            combine(controller.handedOver, controller.handedOverOutOfSight, ::HandedOver),
             controller.upcoming,
             controller.history,
             controller.nowPlaying,
@@ -114,10 +137,20 @@ class HomeViewModel(
         ),
         controller.health,
         combine(controller.persistError, controller.loadError, blockFailed, ::Storage),
-        combine(rejected.entries, rejected.paidCount, ::Rejections),
-        add,
+        combine(rejected.entries, rejected.paidCount, intake.addAnywayLookups, ::Rejections),
+        combine(add, undo, ::Own),
         ::uiState,
     ).stateIn(scope, SharingStarted.Eagerly, initialState())
+
+    init {
+        scope.launch {
+            combine(undo, undoHeld, ::Pair).collectLatest { (offered, held) ->
+                if (offered == null || held) return@collectLatest
+                delay(UNDO_MS)
+                undo.compareAndSet(offered, null)
+            }
+        }
+    }
 
     /**
      * A track link is looked up at once, search text after a [SEARCH_DEBOUNCE_MS] pause in typing. Until the
@@ -129,16 +162,14 @@ class HomeViewModel(
             SpotifyInput.Empty -> add.value = AddState()
             is SpotifyInput.NotATrack -> add.value = AddState(text, message = AddMessage.NotATrack(input.kind))
             is SpotifyInput.ArtistId -> add.value = AddState(text, message = AddMessage.NotATrack("artist"))
-            is SpotifyInput.TrackId -> lookUp(text) { catalog.track(input.id).valueOrNull()?.let(::listOf) }
+            is SpotifyInput.TrackId -> lookUp(text) { catalog.track(input.id).found() }
             // A short link is followed first; one to an album or artist says so, like a full link does.
             is SpotifyInput.ShortLink -> {
                 add.value = AddState(text, results = add.value.results, lookingUp = true)
                 lookup = scope.launch {
                     val state = when (val target = intake.followShortLink(input)) {
                         is ShortLinkTarget.Link -> when (val linked = target.input) {
-                            is SpotifyInput.TrackId -> catalog.track(linked.id).valueOrNull()
-                                ?.let { AddState(text, results = listOf(it)) }
-                                ?: AddState(text, message = AddMessage.SpotifyUnavailable)
+                            is SpotifyInput.TrackId -> answer(text, catalog.track(linked.id).found())
                             is SpotifyInput.NotATrack -> AddState(text, message = AddMessage.NotATrack(linked.kind))
                             is SpotifyInput.ArtistId -> AddState(text, message = AddMessage.NotATrack("artist"))
                             else -> AddState(text, message = AddMessage.NoResults)
@@ -185,16 +216,44 @@ class HomeViewModel(
         )
     }
 
-    fun onRemove(id: String) = controller.remove(id)
+    /** The X on a request: it leaves the queue, and can be put back for a while ([HomeUiState.undo]). */
+    fun onRemove(id: String) = controller.remove(id) { removed ->
+        undo.value = Undo(removed.request.track.name) { intake.putBack(removed) }
+    }
+
+    /** Puts back what was removed, once: it does nothing when [undo] is not offered any more. */
+    fun onUndo(undo: Undo) {
+        if (this.undo.compareAndSet(undo, null)) undo.restore()
+    }
+
+    /** What was removed stays removed. */
+    fun onUndoClose(undo: Undo) {
+        this.undo.compareAndSet(undo, null)
+    }
+
+    /** While [held] (the pointer is on it, or the focus in it) the offer to undo stays; then its time starts again. */
+    fun onUndoHeld(held: Boolean) {
+        undoHeld.value = held
+    }
+
+    /** A request that has [played] goes first in the queue, to play again. */
+    fun onPlayAgain(played: Request) = intake.playAgain(played)
 
     fun onMove(id: String, toIndex: Int) = controller.move(id, toIndex)
 
-    /** "Add anyway" on a rejected request: it is queued past the rules and leaves the Rejected list. */
+    /**
+     * "Add anyway" on a rejected request: it is queued past the rules and leaves the Rejected list, once its song is found
+     * when that was never looked up ([HomeUiState.addAnywayLookups]).
+     */
     fun onAddAnyway(id: String) = intake.addAnyway(id)
 
-    /** Takes a rejected request off the list. */
+    /** Takes a rejected request off the list; it can be put back for a while ([HomeUiState.undo]). */
+    fun onDismiss(id: String) {
+        val dismissed = intake.dismiss(id) ?: return
+        val entry = dismissed.entry
+        undo.value = Undo(entry.request?.track?.name ?: entry.input) { intake.restore(dismissed) }
+    }
 
-    fun onDismiss(id: String) = intake.dismiss(id)
     /** Blocks [target] for good: the queue is swept of what it now matches. Nothing is skipped. */
     fun onBlock(target: BlockTarget) {
         scope.launch { block(target) }
@@ -272,11 +331,21 @@ class HomeViewModel(
         lookup = scope.launch {
             val found = find()
             ensureActive() // newer input replaced this lookup while it ran
-            add.value = when {
-                found == null -> AddState(input, message = AddMessage.SpotifyUnavailable)
-                found.isEmpty() -> AddState(input, message = AddMessage.NoResults)
-                else -> AddState(input, results = found)
-            }
+            add.value = answer(input, found)
+        }
+    }
+
+    /**
+     * What to show for [input] now that Spotify [found] these tracks, null when it could not answer. A track it cannot
+     * play is not offered: once at the head of the queue it could hold up every request behind it.
+     */
+    private fun answer(input: String, found: List<Track>?): AddState {
+        val playable = found.orEmpty().filter { it.isPlayable }
+        return when {
+            found == null -> AddState(input, message = AddMessage.SpotifyUnavailable)
+            found.isEmpty() -> AddState(input, message = AddMessage.NoResults)
+            playable.isEmpty() -> AddState(input, message = AddMessage.Unplayable)
+            else -> AddState(input, results = playable)
         }
     }
 
@@ -285,20 +354,20 @@ class HomeViewModel(
     private fun initialState() = uiState(
         playback(
             controller.queue.value,
-            controller.handedOver.value,
+            HandedOver(controller.handedOver.value, controller.handedOverOutOfSight.value),
             controller.upcoming.value,
             controller.history.value,
             controller.nowPlaying.value,
         ),
         controller.health.value,
         Storage(controller.persistError.value, controller.loadError.value, blockFailed.value),
-        Rejections(rejected.entries.value, rejected.paidCount.value),
-        add.value,
+        Rejections(rejected.entries.value, rejected.paidCount.value, intake.addAnywayLookups.value),
+        Own(add.value, undo.value),
     )
 
     private fun playback(
         queue: RequestQueue,
-        handedOver: Request?,
+        handedOver: HandedOver,
         upcoming: List<Track>,
         history: List<PlayedEntry>,
         nowPlaying: NowPlaying?,
@@ -309,27 +378,33 @@ class HomeViewModel(
         health: SpotifyHealth,
         storage: Storage,
         rejections: Rejections,
-        add: AddState,
+        own: Own,
     ) = HomeUiState(
         queue = playback.queue,
         queueDurationMs = playback.queueDurationMs,
-        history = playback.history,
+        history = playback.history.take(QueueStore.MAX_HISTORY),
         nowPlaying = playback.nowPlaying,
         health = health,
-        results = add.results,
-        addMessage = add.message,
-        handedOver = playback.handedOver,
-        lookingUp = add.lookingUp,
+        results = own.add.results,
+        addMessage = own.add.message,
+        handedOver = playback.handedOver.request,
+        handedOverRemovable = playback.handedOver.removable,
+        lookingUp = own.add.lookingUp,
         loadFailing = storage.loadError != null,
         blockFailing = storage.blockFailed,
         upcoming = playback.upcoming,
         rejected = rejections.entries,
         rejectedBadge = rejections.paidCount,
+        addAnywayLookups = rejections.lookups,
+        undo = own.undo,
     )
 
     private companion object {
         const val SEARCH_DEBOUNCE_MS = 300L
         const val SEARCH_LIMIT = 5
+
+        /** How long a removal can be undone: Material's long snackbar. */
+        const val UNDO_MS = 10_000L
     }
 }
 

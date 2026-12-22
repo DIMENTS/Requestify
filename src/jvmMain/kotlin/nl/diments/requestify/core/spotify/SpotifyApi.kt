@@ -50,11 +50,31 @@ sealed interface SpotifyResult<out T> {
     data object NotFound : SpotifyResult<Nothing>
 }
 
+/**
+ * What a lookup by id found: nothing when Spotify does not know the id (trying again never helps), null when Spotify could
+ * not answer.
+ */
+fun <T> SpotifyResult<T>.found(): List<T>? = when (this) {
+    is SpotifyResult.Ok -> listOf(value)
+    SpotifyResult.NotFound -> emptyList()
+    else -> null
+}
+
 /** The [SpotifyResult.Failed.message] when the login is fine but no access token could be had right now. */
 const val TOKEN_UNAVAILABLE = "token unavailable"
 
-/** [track] is null while an ad or a podcast episode plays. */
-data class CurrentlyPlaying(val track: Track?, val progressMs: Long, val isPlaying: Boolean)
+/**
+ * [track] is null while an ad, a podcast episode or a local file plays. [durationMs] is how long what plays takes and
+ * [itemId] tells it apart from what plays next, also for an episode or a local file; both are null when Spotify does not
+ * say what plays, as during an ad.
+ */
+data class CurrentlyPlaying(
+    val track: Track?,
+    val progressMs: Long,
+    val isPlaying: Boolean,
+    val durationMs: Long? = track?.durationMs,
+    val itemId: String? = track?.id,
+)
 
 /** The last track that played and when Spotify logged it, which is when its play ended, in epoch milliseconds. */
 data class RecentTrack(val track: Track, val playedAtEpochMs: Long)
@@ -131,11 +151,25 @@ class SpotifyApi(
     private val json: Json = AppJson.instance
 
     override suspend fun currentlyPlaying(): SpotifyResult<CurrentlyPlaying?> =
-        execute(HttpMethod.Get, "me", "player", "currently-playing") { body ->
+        execute(
+            HttpMethod.Get,
+            "me",
+            "player",
+            "currently-playing",
+            // Otherwise Spotify does not say which podcast episode plays, nor how long it takes.
+            params = listOf("additional_types" to "track,episode"),
+        ) { body ->
             if (body.isBlank()) return@execute null
             val dto = json.decodeFromString<CurrentlyPlayingDto>(body)
-            val track = dto.item?.takeIf { it.type == "track" }?.toTrackOrNull()
-            CurrentlyPlaying(track, dto.progressMs ?: 0L, dto.isPlaying)
+            val item = dto.item
+            val track = item?.takeIf { it.type == "track" }?.toTrackOrNull()
+            CurrentlyPlaying(
+                track,
+                dto.progressMs ?: 0L,
+                dto.isPlaying,
+                durationMs = track?.durationMs ?: item?.durationMs?.takeIf { it > 0 },
+                itemId = track?.id ?: item?.uri,
+            )
         }
 
     override suspend fun userQueueTrackIds(): SpotifyResult<List<String>> =

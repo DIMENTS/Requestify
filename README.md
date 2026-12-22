@@ -14,7 +14,14 @@ blacklist en een logboek van alles wat er binnenkwam. Gratis en open source (MIT
 - **Jouw regels:** een maximum in de wachtrij en per kijker, een wachttijd, lengte, geen dubbele of expliciete nummers.
   Betaalde verzoeken kunnen voorgaan en slaan de limieten over.
 - **Een blacklist** voor nummers, artiesten en kijkers.
-- **Vanzelf open en dicht:** verzoeken gaan open als je live gaat en dicht als je stopt.
+- **Vanzelf open en dicht:** verzoeken gaan open als je live gaat en dicht als je stopt. Bijna klaar? In de laatste ronde
+  komen er geen nieuwe gratis verzoeken bij en speelt de wachtrij door.
+- **Commando's in de chat:** kijkers hebben `!sr`, `!song`, `!queue` (met hoelang het nog duurt) en `!wrongsong`.
+  Moderators hebben `!skip`, `!remove`, `!blacklist` en `!requests open`, `laatste` of `dicht`. Als je wilt stemmen
+  kijkers een nummer weg met `!voteskip` en krijgen ze een bericht als hun nummer begint.
+- **Foutje? Zo hersteld:** haal je een verzoek per ongeluk weg, dan zet je het terug. Een nummer dat al speelde kan
+  opnieuw in de wachtrij, en elk verzoek kun je vooraan zetten.
+- **Een overlay voor OBS:** het nummer dat speelt en wie het heeft aangevraagd, in de kleuren van het album.
 - **Een logboek** van 30 dagen: wat goed of fout ging, en waarom.
 
 ### Installeren
@@ -68,7 +75,14 @@ blacklist and a log of everything that came in. Free and open source (MIT).
 - **Your rules:** a maximum in the queue and per viewer, a cooldown, length, no duplicate or explicit songs. Paid
   requests can go first and skip the limits.
 - **A blacklist** for songs, artists and viewers.
-- **Opens and closes by itself:** requests open when you go live and close when you stop.
+- **Opens and closes by itself:** requests open when you go live and close when you stop. Nearly done? In the last round
+  no new free requests come in and the queue plays on.
+- **Commands in chat:** viewers have `!sr`, `!song`, `!queue` (with how long it will take) and `!wrongsong`. Moderators
+  have `!skip`, `!remove`, `!blacklist` and `!requests open`, `last` or `close`. If you like, viewers vote a song away
+  with `!voteskip` and get a message when their song starts.
+- **Easy to undo:** put back a request you removed by mistake. A song that already played can go in the queue again, and
+  any request can go to the front.
+- **An overlay for OBS:** the song that's playing and who requested it, in the album's colours.
 - **A log** of 30 days: what went right or wrong, and why.
 
 ### Installing
