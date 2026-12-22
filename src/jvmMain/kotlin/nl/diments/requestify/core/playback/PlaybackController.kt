@@ -93,7 +93,7 @@ sealed interface SpotifyHealth {
 
 /**
  * Owns the request queue and hands its head to Spotify shortly before the current track ends. With an
- * empty queue or closed requests nothing is handed over, so Spotify keeps playing the streamer's own music.
+ * empty queue or closed requests (not in their last round) nothing is handed over, so Spotify keeps playing the streamer's own music.
  *
  * Two locks, always taken in this order. [spotifyMutex] lets one Spotify sequence (a tick, [skip] or the
  * command of [togglePause]) run at a time and is held across its network calls. [stateMutex] guards all state
@@ -122,6 +122,7 @@ sealed interface SpotifyHealth {
 class PlaybackController(
     private val player: SpotifyPlayer,
     private val store: QueueStore,
+    /** Whether the queue may go to Spotify: requests are open, or it is their last round. */
     private val requestsOpen: StateFlow<Boolean>,
     private val paidPriority: () -> Boolean,
     private val scope: CoroutineScope,
@@ -1002,7 +1003,7 @@ class PlaybackController(
     }
 
     /**
-     * The head may go to Spotify when requests are open, nothing is waiting there yet, and it is not the track
+     * The head may go to Spotify when the queue plays ([requestsOpen]), nothing is waiting there yet, and it is not the track
      * playing now: Spotify would report that repeat under the same id, so its start could never be seen.
      */
     private fun handOverCandidate(currentTrackId: String?): Request? =

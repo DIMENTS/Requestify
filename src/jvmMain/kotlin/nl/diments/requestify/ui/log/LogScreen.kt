@@ -124,10 +124,14 @@ import nl.diments.requestify.resources.log_step_settled_elsewhere
 import nl.diments.requestify.resources.log_step_track
 import nl.diments.requestify.resources.log_stream
 import nl.diments.requestify.resources.log_stream_closed
+import nl.diments.requestify.resources.log_stream_closed_by
 import nl.diments.requestify.resources.log_stream_ended
+import nl.diments.requestify.resources.log_stream_last_round
+import nl.diments.requestify.resources.log_stream_last_round_by
 import nl.diments.requestify.resources.log_stream_live
 import nl.diments.requestify.resources.log_stream_offline
 import nl.diments.requestify.resources.log_stream_opened
+import nl.diments.requestify.resources.log_stream_opened_by
 import nl.diments.requestify.resources.log_subtitle
 import nl.diments.requestify.resources.log_title
 import nl.diments.requestify.resources.log_today
@@ -143,6 +147,7 @@ import nl.diments.requestify.ui.home.connectedShape
 import nl.diments.requestify.ui.home.text
 import nl.diments.requestify.ui.theme.SourceChip
 import nl.diments.requestify.ui.theme.Spacing
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 /** The test tag of each row of the Log. */
@@ -357,7 +362,7 @@ private fun LogRow.title(zone: ZoneId): String = when (kind) {
             last.state.text(last.detail)
         }
     }
-    LogKind.Stream -> (records.first() as LogRecord.StreamChanged).change.text(this)
+    LogKind.Stream -> (records.first() as LogRecord.StreamChanged).text(this)
     LogKind.Gap -> (records.first() as LogRecord.GapNoticed).text(zone)
     LogKind.App -> when (val first = records.first()) {
         is LogRecord.AppStopped -> first.title(zone)
@@ -443,13 +448,19 @@ private fun LogConnectionState.overAfter(took: String): String = when (this) {
 }
 
 @Composable
-private fun LogStreamChange.text(row: LogRow): String = when (this) {
+private fun LogRecord.StreamChanged.text(row: LogRow): String = when (change) {
     LogStreamChange.Live -> stringResource(Res.string.log_stream_live)
     LogStreamChange.Offline -> stringResource(Res.string.log_stream_offline)
-    LogStreamChange.OpenedByHand -> stringResource(Res.string.log_stream_opened)
-    LogStreamChange.ClosedByHand -> stringResource(Res.string.log_stream_closed)
+    LogStreamChange.OpenedByHand -> byWhom(Res.string.log_stream_opened, Res.string.log_stream_opened_by)
+    LogStreamChange.LastRound -> byWhom(Res.string.log_stream_last_round, Res.string.log_stream_last_round_by)
+    LogStreamChange.ClosedByHand -> byWhom(Res.string.log_stream_closed, Res.string.log_stream_closed_by)
     LogStreamChange.StreamEnded -> stringResource(Res.string.log_stream_ended, row.clearedCount, row.refundedCount)
 }
+
+/** [byStreamer], or [byModerator] with the moderator's name. */
+@Composable
+private fun LogRecord.StreamChanged.byWhom(byStreamer: StringResource, byModerator: StringResource): String =
+    by?.let { stringResource(byModerator, it) } ?: stringResource(byStreamer)
 
 @Composable
 private fun LogRecord.GapNoticed.text(zone: ZoneId): String {
@@ -490,7 +501,7 @@ private fun LogRecord.text(row: LogRow, zone: ZoneId): String = when (this) {
     } else {
         state.text(detail)
     }
-    is LogRecord.StreamChanged -> change.text(row)
+    is LogRecord.StreamChanged -> text(row)
     is LogRecord.GapNoticed -> text(zone)
     is LogRecord.AppStopped -> crashLine ?: stringResource(Res.string.log_app_no_crash)
     is LogRecord.AppUpdated -> stringResource(Res.string.log_app_updated, from, to)

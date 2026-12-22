@@ -251,15 +251,16 @@ class Logbook(
     }
 
     private fun onGate(event: GateEvent) {
-        val change = when (event) {
-            is GateEvent.WentLive -> LogStreamChange.Live
-            is GateEvent.WentOffline -> LogStreamChange.Offline
-            is GateEvent.OpenedByHand -> LogStreamChange.OpenedByHand
-            is GateEvent.ClosedByHand -> LogStreamChange.ClosedByHand
-            is GateEvent.StreamEnded -> LogStreamChange.StreamEnded
+        val (change, by) = when (event) {
+            is GateEvent.WentLive -> LogStreamChange.Live to null
+            is GateEvent.WentOffline -> LogStreamChange.Offline to null
+            is GateEvent.OpenedByHand -> LogStreamChange.OpenedByHand to event.by
+            is GateEvent.LastRoundByHand -> LogStreamChange.LastRound to event.by
+            is GateEvent.ClosedByHand -> LogStreamChange.ClosedByHand to event.by
+            is GateEvent.StreamEnded -> LogStreamChange.StreamEnded to null
         }
         // Two changes in the same millisecond (offline and the end of a stream long gone) stay two rows.
-        add(LogRecord.StreamChanged("stream:${event.atEpochMs}:${change.name}", event.atEpochMs, change))
+        add(LogRecord.StreamChanged("stream:${event.atEpochMs}:${change.name}", event.atEpochMs, change, by))
     }
 
     /**

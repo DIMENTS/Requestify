@@ -541,7 +541,11 @@
     <string name="log_stream_live">Live · verzoeken open</string>
     <string name="log_stream_offline">Offline · verzoeken dicht</string>
     <string name="log_stream_opened">Verzoeken met de hand geopend</string>
+    <string name="log_stream_opened_by">Verzoeken geopend door %1$s</string>
+    <string name="log_stream_last_round">Laatste ronde met de hand gestart</string>
+    <string name="log_stream_last_round_by">Laatste ronde gestart door %1$s</string>
     <string name="log_stream_closed">Verzoeken met de hand gesloten</string>
+    <string name="log_stream_closed_by">Verzoeken gesloten door %1$s</string>
     <string name="log_stream_ended">Stream voorbij · gratis verzoeken gewist: %1$d, terugbetaald: %2$d</string>
     <string name="log_gap">Mogelijk gemiste %1$s tussen %2$s en %3$s</string>
     <string name="log_gap_before">Mogelijk gemiste %1$s vóór %2$s (Requestify luisterde nog niet)</string>

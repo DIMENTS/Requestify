@@ -2,6 +2,7 @@ package nl.diments.requestify.core.update
 
 import nl.diments.requestify.core.stream.GateStatus
 import nl.diments.requestify.core.stream.RequestsGate
+import nl.diments.requestify.core.stream.RequestsMode
 import nl.diments.requestify.core.stream.StreamState
 
 /** What `stream.json` said about the stream when Requestify started, before anything connected. */
@@ -57,5 +58,8 @@ fun installAtStart(
 /** Whether a stream runs, or dropped and may come back any moment: no ~90 MB download then. */
 fun streamMayRun(status: GateStatus): Boolean = status.live || status.inGrace
 
-/** "Nu bijwerken" only while the stream is not live and requests are closed: an update never interrupts a stream. */
-fun canInstallNow(status: GateStatus): Boolean = !status.live && !status.open
+/**
+ * "Nu bijwerken" only while the stream is not live and requests are closed: an update never interrupts a stream, nor a
+ * last round that still plays.
+ */
+fun canInstallNow(status: GateStatus): Boolean = !status.live && status.mode == RequestsMode.Closed

@@ -12,6 +12,8 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import java.io.IOException
+import java.net.InetAddress
+import java.net.Socket
 import java.nio.file.Path
 import java.util.Base64
 import java.util.UUID
@@ -92,6 +94,7 @@ import nl.diments.requestify.core.settings.ChannelPointsSettings
 import nl.diments.requestify.core.settings.DarkMode
 import nl.diments.requestify.core.settings.DonationSettings
 import nl.diments.requestify.core.settings.DonationSourceKind
+import nl.diments.requestify.core.settings.OverlaySettings
 import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.TwitchAccount
 import nl.diments.requestify.core.settings.TwitchSettings
@@ -188,6 +191,43 @@ class AppGraphTest {
             scope.cancel()
         }
     }
+
+    /** The last round lets nothing new in, but the queue goes on: to Spotify, and as "next" on the overlay. */
+    @Test
+    fun theLastRoundPlaysTheQueueAndKeepsItOnTheOverlay() = runBlocking {
+        JsonFileStore(AppPaths(dir).settingsFile, Settings.serializer()) { Settings() }
+            .write(Settings(spotifyClientId = "0123456789abcdef0123456789abcdef", overlay = OverlaySettings(enabled = true, showNext = true)))
+        JsonFileStore(AppPaths(dir).streamFile, StreamState.serializer()) { StreamState() }
+            .write(StreamState(openWithoutTwitch = false, lastRoundWithoutTwitch = true))
+        fun request(id: String, track: String) = Request(
+            id, Track(track, "spotify:track:$track", "Song $id", listOf("Artist"), 200_000, false, null), Requester("Viewer"), RequestSource.CHAT, null, 0,
+        )
+        JsonFileStore(AppPaths(dir).queueFile, PersistedPlayback.serializer()) { PersistedPlayback() }
+            .write(PersistedPlayback(queue = RequestQueue(listOf(request("first", TRACK_A), request("second", TRACK_B)))))
+        val services = Services().apply { playingAtMs = 197_000 }
+
+        withGraph(services, loggedIn()) { graph ->
+            assertFalse(graph.gate.open.value)
+            await("the first request handed to Spotify") { services.handedOver.toList() == listOf("spotify:track:$TRACK_A") }
+            await("the overlay's page") { graph.overlaySetup.status.value is OverlayStatus.Running }
+            val port = (graph.overlaySetup.status.value as OverlayStatus.Running).port
+            val shown = withContext(Dispatchers.IO) { overlayState(port) { "Song first" in it } }
+            assertTrue("Song second" in shown, "the rest of the queue is next too: $shown")
+        }
+    }
+
+    /** The first state the overlay's page on [port] gets for which [wanted] holds. */
+    private fun overlayState(port: Int, wanted: (String) -> Boolean): String =
+        Socket(InetAddress.getByName("127.0.0.1"), port).use { socket ->
+            socket.soTimeout = 10_000
+            socket.getOutputStream().apply {
+                write("GET /overlay/events HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n".toByteArray())
+                flush()
+            }
+            val giveUpAt = System.nanoTime() + 10.seconds.inWholeNanoseconds // the server's keep-alives come for ever
+            socket.getInputStream().bufferedReader().lineSequence().takeWhile { System.nanoTime() < giveUpAt }
+                .firstOrNull { it.startsWith("data: {") && wanted(it) } ?: fail("the overlay never showed it")
+        }
 
     @Test
     fun firstRunStartsOnConnections() = runTest {
@@ -1071,6 +1111,12 @@ class AppGraphTest {
         /** Track lookups cut off while waiting for [trackHold]. */
         val cancelledLookups = AtomicInteger()
 
+        /** While set, Spotify plays the streamer's own song of 200 s, and is this far in it; null: nothing plays. */
+        @Volatile var playingAtMs: Long? = null
+
+        /** The tracks that were sent to Spotify's queue. */
+        val handedOver = CopyOnWriteArrayList<String>()
+
         /** While set, Spotify's track lookups wait for it. */
         @Volatile var trackHold: CompletableDeferred<Unit>? = null
 
@@ -1122,7 +1168,18 @@ class AppGraphTest {
                         json,
                     )
                 }
-                host == "api.spotify.com" && path == "/v1/me/player/currently-playing" -> respond("", HttpStatusCode.NoContent)
+                host == "api.spotify.com" && path == "/v1/me/player/currently-playing" -> playingAtMs?.let { at ->
+                    respond(
+                        """{"progress_ms":$at,"is_playing":true,"item":{"id":"own","uri":"spotify:track:own","name":"Own song","type":"track",""" +
+                            """"duration_ms":200000,"explicit":false,"artists":[{"id":"a1","name":"Artist"}],"is_playable":true}}""",
+                        HttpStatusCode.OK,
+                        json,
+                    )
+                } ?: respond("", HttpStatusCode.NoContent)
+                host == "api.spotify.com" && path == "/v1/me/player/queue" && request.method == HttpMethod.Post -> {
+                    handedOver += request.url.parameters["uri"].orEmpty()
+                    respond("", HttpStatusCode.NoContent)
+                }
                 host == "api.spotify.com" -> respondError(HttpStatusCode.ServiceUnavailable)
                 host == "id.twitch.tv" && path == "/oauth2/token" -> {
                     // The bot's login (refresh token b1) gets an access token of its own, so a test can tell who sent.

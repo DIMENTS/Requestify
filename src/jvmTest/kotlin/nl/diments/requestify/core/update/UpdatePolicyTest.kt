@@ -88,5 +88,6 @@ class UpdatePolicyTest {
         assertTrue(canInstallNow(status()))
         assertFalse(canInstallNow(status(live = true)), "never during a stream")
         assertFalse(canInstallNow(status(open = true)), "nor while requests are open")
+        assertFalse(canInstallNow(status().copy(lastRound = true)), "nor while the last round still plays")
     }
 }

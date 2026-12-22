@@ -302,6 +302,20 @@ class LogbookTest {
     }
 
     @Test
+    fun aModeratorWhoOpensOrClosesRequestsIsNamed() = runTest {
+        val log = logbook()
+        gate.tryEmit(GateEvent.OpenedByHand(1, by = "Mod_Anna"))
+        gate.tryEmit(GateEvent.LastRoundByHand(2, by = "Mod_Anna"))
+        gate.tryEmit(GateEvent.ClosedByHand(3))
+        runCurrent()
+
+        assertEquals(
+            listOf(LogStreamChange.ClosedByHand to null, LogStreamChange.LastRound to "Mod_Anna", LogStreamChange.OpenedByHand to "Mod_Anna"),
+            log.rows.value.map { row -> (row.records.single() as LogRecord.StreamChanged).let { it.change to it.by } },
+        )
+    }
+
+    @Test
     fun gapsAreKeptAsTheyCome() = runTest {
         val log = logbook()
         val gap = LogRecord.GapNoticed("gap:BITS:9", 9, RequestSource.BITS, 1, 9)

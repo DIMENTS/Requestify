@@ -54,7 +54,13 @@ sealed interface LogRecord {
 
     @Serializable
     @SerialName("stream")
-    data class StreamChanged(override val rowId: String, override val atEpochMs: Long, val change: LogStreamChange) : LogRecord
+    data class StreamChanged(
+        override val rowId: String,
+        override val atEpochMs: Long,
+        val change: LogStreamChange,
+        /** The moderator who did it; null for the streamer, and for what the stream did. */
+        val by: String? = null,
+    ) : LogRecord
 
     /** Requestify did not end properly the last time ([PreviousRun]); one row, always a problem. */
     @Serializable
@@ -202,6 +208,7 @@ enum class LogStreamChange {
     @SerialName("live") Live,
     @SerialName("offline") Offline,
     @SerialName("opened_by_hand") OpenedByHand,
+    @SerialName("last_round") LastRound,
     @SerialName("closed_by_hand") ClosedByHand,
     @SerialName("stream_ended") StreamEnded,
 }

@@ -541,7 +541,11 @@
     <string name="log_stream_live">Live · requests open</string>
     <string name="log_stream_offline">Offline · requests closed</string>
     <string name="log_stream_opened">Requests opened by hand</string>
+    <string name="log_stream_opened_by">Requests opened by %1$s</string>
+    <string name="log_stream_last_round">Last round started by hand</string>
+    <string name="log_stream_last_round_by">Last round started by %1$s</string>
     <string name="log_stream_closed">Requests closed by hand</string>
+    <string name="log_stream_closed_by">Requests closed by %1$s</string>
     <string name="log_stream_ended">Stream ended · free requests cleared: %1$d, refunded: %2$d</string>
     <string name="log_gap">Possible missed %1$s between %2$s and %3$s</string>
     <string name="log_gap_before">Possible missed %1$s before %2$s (Requestify wasn’t listening yet)</string>

@@ -1052,4 +1052,160 @@ class RequestsGateTest {
         assertTrue(after.open.value)
         assertEquals(0, cleared, "the clear waits until the streamer closes requests")
     }
+
+    // The last round: no new free requests, but the queue plays on. Which event does what is in RequestsGateTableTest.
+
+    @Test
+    fun theLastRoundTakesNoNewRequestsButPlaysOn() = runTest {
+        val gate = gate()
+        gate.onLive(true)
+        assertTrue(gate.setMode(RequestsMode.LastRound))
+        assertFalse(gate.open.value)
+        assertTrue(gate.playing.value)
+        assertEquals(RequestsMode.LastRound, gate.status.value.mode)
+        assertTrue(gate.status.value.manual)
+        runCurrent()
+        assertEquals(false, saved().override, "an older version reads it as closed by hand")
+        assertTrue(saved().lastRound)
+        assertEquals(0, cleared, "the queue is left alone")
+    }
+
+    @Test
+    fun aDropPausesTheLastRoundAndItsReturnResumesIt() = runTest {
+        val gate = gate()
+        gate.onLive(true)
+        gate.setMode(RequestsMode.LastRound)
+        gate.onLive(false)
+        assertFalse(gate.playing.value, "nothing plays while the stream is away")
+        wait(3 * minute)
+        gate.onLive(true)
+        assertTrue(gate.playing.value)
+        assertFalse(gate.open.value)
+
+        gate.onLive(false)
+        wait(grace)
+        assertFalse(gate.playing.value)
+        assertEquals(1, cleared, "the stream really ended, as after any close by hand")
+        gate.onLive(true)
+        assertTrue(gate.open.value, "the next stream starts open")
+    }
+
+    @Test
+    fun aLastRoundAfterALateOpenLeavesTheClearToTheRealClose() = runTest {
+        val gate = gate()
+        gate.onLive(true)
+        gate.onLive(false)
+        wait(grace)
+        gate.setMode(RequestsMode.Open) // a listening party after the stream
+        gate.setMode(RequestsMode.LastRound)
+        runCurrent()
+        assertEquals(1, cleared, "only the stream's end cleared so far")
+        assertTrue(gate.playing.value)
+        assertTrue(gate.status.value.clearPostponed)
+
+        wait(60 * minute)
+        assertTrue(gate.playing.value, "it stays until somebody ends it")
+        gate.setMode(RequestsMode.Closed)
+        runCurrent()
+        assertFalse(gate.playing.value)
+        assertEquals(2, cleared)
+    }
+
+    @Test
+    fun aSavedLastRoundPlaysNothingUntilTwitchConfirmsTheStream() = runTest {
+        val first = appScope()
+        val gate = gate(scope = first)
+        gate.onLive(true)
+        gate.setMode(RequestsMode.LastRound)
+        runCurrent()
+        first.cancel()
+
+        val after = gate()
+        runCurrent()
+        assertFalse(after.playing.value)
+        assertFalse(after.openKnown.value, "closed only because Twitch did not answer yet")
+        after.onLive(true, read = true, startedAtMs = 0)
+        assertTrue(after.playing.value)
+        assertFalse(after.open.value)
+        assertTrue(after.openKnown.value)
+    }
+
+    @Test
+    fun eachLoginKeepsItsOwnLastRound() = runTest {
+        val twitch = MutableStateFlow(false)
+        val gate = gate(twitch)
+        gate.setMode(RequestsMode.LastRound)
+        twitch.value = true
+        runCurrent()
+        assertFalse(gate.playing.value, "with Twitch it follows the stream: offline")
+        gate.onLive(true)
+        assertEquals(RequestsMode.Open, gate.status.value.mode)
+        twitch.value = false
+        runCurrent()
+        assertEquals(RequestsMode.LastRound, gate.status.value.mode)
+    }
+
+    @Test
+    fun theLogHearsWhoChoseWhat() = runTest {
+        val gate = gate()
+        val events = eventsOf(gate)
+        gate.onLive(true)
+        gate.setMode(RequestsMode.LastRound, by = "Mod_Anna")
+        gate.setMode(RequestsMode.Closed, by = "Mod_Anna")
+        gate.setMode(RequestsMode.Open)
+        assertEquals(
+            listOf(GateEvent.LastRoundByHand(0, "Mod_Anna"), GateEvent.ClosedByHand(0, "Mod_Anna"), GateEvent.OpenedByHand(0)),
+            events.drop(1),
+        )
+    }
+
+    @Test
+    fun choosingWhatRequestsAlreadyAreChangesNothing() = runTest {
+        val gate = gate()
+        val events = eventsOf(gate)
+        gate.onLive(true)
+        assertTrue(gate.setMode(RequestsMode.Open, by = "Mod_Anna"))
+        assertFalse(gate.status.value.manual, "it still follows the stream")
+        gate.setMode(RequestsMode.LastRound)
+        gate.setMode(RequestsMode.LastRound)
+        assertEquals(1, events.count { it is GateEvent.LastRoundByHand })
+        gate.onLive(false)
+        wait(grace)
+        assertTrue(gate.setMode(RequestsMode.Closed))
+        assertEquals(0, events.count { it is GateEvent.ClosedByHand }, "they were closed")
+    }
+
+    @Test
+    fun aCloseDuringADropLastsWhenTheStreamReturns() = runTest {
+        val gate = gate()
+        val events = eventsOf(gate)
+        gate.onLive(true)
+        gate.setMode(RequestsMode.LastRound)
+        gate.onLive(false)
+        gate.setMode(RequestsMode.Closed) // already shown as closed, but the last round would go on
+        gate.setMode(RequestsMode.Closed)
+        assertEquals(1, events.count { it is GateEvent.ClosedByHand })
+        gate.onLive(true)
+        assertEquals(RequestsMode.Closed, gate.status.value.mode)
+    }
+
+    @Test
+    fun aChoiceIsNotAppliedWhileTheFileCannotBeRead() = runTest {
+        JsonFileStore(dir.resolve("stream.json"), StreamState.serializer()) { StreamState() }.write(StreamState(openWithoutTwitch = false))
+        val file = dir.resolve("stream.json").toFile()
+        val content = file.readBytes()
+        file.delete()
+        file.mkdirs() // reading it fails
+        val gate = gate(MutableStateFlow(false))
+        val events = eventsOf(gate)
+        val before = gate.status.value
+        assertFalse(gate.setMode(if (before.open) RequestsMode.LastRound else RequestsMode.Open))
+        assertEquals(before, gate.status.value)
+        assertTrue(events.isEmpty())
+
+        file.delete()
+        file.writeBytes(content)
+        assertTrue(gate.setMode(RequestsMode.LastRound))
+        assertTrue(gate.playing.value)
+    }
 }

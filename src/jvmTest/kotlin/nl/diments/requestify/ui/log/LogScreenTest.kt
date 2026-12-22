@@ -27,6 +27,7 @@ import nl.diments.requestify.core.log.LogConnectionState
 import nl.diments.requestify.core.log.LogRecord
 import nl.diments.requestify.core.log.LogService
 import nl.diments.requestify.core.log.LogStep
+import nl.diments.requestify.core.log.LogStreamChange
 import nl.diments.requestify.core.log.foldRows
 import nl.diments.requestify.core.model.Payment
 import nl.diments.requestify.core.model.RequestSource
@@ -89,6 +90,20 @@ class LogScreenTest {
         onNodeWithText("Jan · Mr. Brightside").assertIsDisplayed()
         onNodeWithText("Played").assertIsDisplayed()
         onNodeWithText("DonoLink €3").assertIsDisplayed()
+    }
+
+    @Test
+    fun aModeratorWhoStartedTheLastRoundIsNamed() = runComposeUiTest {
+        val rows = foldRows(
+            listOf(
+                LogRecord.StreamChanged("s1", at, LogStreamChange.LastRound, by = "Mod_Anna"),
+                LogRecord.StreamChanged("s2", at + 1, LogStreamChange.ClosedByHand),
+            ),
+        )
+        val vm = LogViewModel(MutableStateFlow(rows), MutableStateFlow(null), scope, ZoneOffset.UTC, Dispatchers.Unconfined)
+        setContent { RequestifyTheme(BrandSeed, dark = true) { LogScreen(vm) } }
+        onNodeWithText("Last round started by Mod_Anna").assertIsDisplayed()
+        onNodeWithText("Requests closed by hand").assertIsDisplayed()
     }
 
     @Test

@@ -15,6 +15,8 @@ class PlaybackMattersTest {
         assertEquals(false, playbackMatters(idle, windowShown = false))
         assertEquals(true, playbackMatters(status(open = false, twitch = true, live = true), windowShown = false), "live, requests closed")
         assertEquals(true, playbackMatters(status(open = true, twitch = true, live = false), windowShown = false), "opened by hand")
+        val lastRound = status(open = false, twitch = true, live = false).copy(lastRound = true)
+        assertEquals(true, playbackMatters(lastRound, windowShown = false), "the last round plays the queue out")
         assertEquals(false, playbackMatters(status(open = true, twitch = false, live = false), windowShown = false), "without Twitch they are always open")
     }
 }

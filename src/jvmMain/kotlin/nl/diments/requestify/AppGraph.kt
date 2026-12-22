@@ -72,6 +72,7 @@ import nl.diments.requestify.core.update.UpdateEvent
 import nl.diments.requestify.desktop.Autostart
 import nl.diments.requestify.desktop.NoAutostart
 import nl.diments.requestify.core.log.Logbook
+import nl.diments.requestify.core.overlay.OVERLAY_PORT
 import nl.diments.requestify.core.overlay.Overlay
 import nl.diments.requestify.core.playback.PlaybackController
 import nl.diments.requestify.core.playback.SpotifyHealth
@@ -106,6 +107,7 @@ import nl.diments.requestify.core.storage.SaveContext
 import nl.diments.requestify.core.storage.SaveHealth
 import nl.diments.requestify.core.stream.GateStatus
 import nl.diments.requestify.core.stream.RequestsGate
+import nl.diments.requestify.core.stream.RequestsMode
 import nl.diments.requestify.core.stream.StreamState
 import nl.diments.requestify.core.twitch.StreamWatcher
 import nl.diments.requestify.core.twitch.TwitchApi
@@ -181,6 +183,8 @@ class AppGraph(
     includePrereleases: Boolean = false,
     /** Whether the welcome wizard may show (the app: yes; tests of the rest of the app: no). */
     welcomeWizard: Boolean = false,
+    /** Where the overlay's page is; tests take any free port (0). */
+    overlayPort: Int = OVERLAY_PORT,
 ) {
     private val http = HttpClient(httpEngine) {
         install(ContentNegotiation) { json(AppJson.instance) }
@@ -240,7 +244,7 @@ class AppGraph(
     private val controller = PlaybackController(
         player = spotify,
         store = QueueStore(JsonFileStore(paths.queueFile, PersistedPlayback.serializer()) { PersistedPlayback() }),
-        requestsOpen = gate.open,
+        requestsOpen = gate.playing, // not only while new ones come in: the last round plays the queue out
         paidPriority = { settings.settings.value.paidPriority },
         scope = scope,
         clock = System::currentTimeMillis,
@@ -263,9 +267,10 @@ class AppGraph(
         nowPlaying = controller.nowPlaying,
         handedOver = controller.handedOver,
         queue = controller.queue,
-        queuePlays = gate.open,
+        queuePlays = gate.playing,
         palette = { artUrl, mode -> overlayPalette(selectSeeds(mode, artUrl?.let { albumSeedOf(it) }).nowPlaying) },
         scope = scope,
+        port = overlayPort,
     )
 
     /** Settings → Overlay voor OBS. */
@@ -838,11 +843,12 @@ private fun botReport(health: TwitchBotHealth, dropping: String?): ConnectionRep
 }
 
 /**
- * Whether what Spotify plays matters to somebody right now: the window is shown, or a stream that takes requests is on
- * (with Twitch, live or opened by hand; without it nobody can tell, but a request itself wakes playback).
+ * Whether what Spotify plays matters to somebody right now: the window is shown, or a stream whose requests play is on
+ * (with Twitch, live or opened or in a last round by hand; without it nobody can tell, but a request itself wakes
+ * playback).
  */
 internal fun playbackMatters(status: GateStatus, windowShown: Boolean): Boolean =
-    windowShown || status.live || (status.twitch && status.open)
+    windowShown || status.live || (status.twitch && status.mode != RequestsMode.Closed)
 
 private fun TwitchHealth.toSnapshot(): ConnectionSnapshot = when {
     loginNeeded -> ConnectionSnapshot.LoginExpired

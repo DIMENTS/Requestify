@@ -18,6 +18,9 @@ import nl.diments.requestify.core.storage.SaveContext
 import nl.diments.requestify.core.storage.SaveProblem
 import nl.diments.requestify.core.storage.StoreReadException
 
+/** How requests stand. In the last round no new free ones come in, but the queue plays on. */
+enum class RequestsMode { Open, LastRound, Closed }
+
 /** What the gate remembers in stream.json, so a restart carries on where it left off. */
 @Serializable
 data class StreamState(
@@ -41,15 +44,20 @@ data class StreamState(
     val streamStartedAtEpochMs: Long? = null,
     /** The free requests must be cleared, and the queue is not saved without them yet: [RequestsGate.start] does it again. */
     val clearOwed: Boolean = false,
+    /** Closed by hand ([override] false), but for the last round: the queue plays on. An older version reads it as closed. */
+    val lastRound: Boolean = false,
+    /** The same without a Twitch login, where [openWithoutTwitch] is false. */
+    val lastRoundWithoutTwitch: Boolean = false,
 )
 
 /** The gate as the title bar shows it. */
 data class GateStatus(
+    /** New requests come in. */
     val open: Boolean,
     /** Logged in to Twitch: requests follow the stream. */
     val twitch: Boolean,
     val live: Boolean,
-    /** With Twitch, a manual open or close decides, not the stream. */
+    /** With Twitch, a choice by hand decides, not the stream. */
     val manual: Boolean,
     /** When the free requests will be cleared, while in the grace after the stream went offline. */
     val clearAtEpochMs: Long?,
@@ -57,7 +65,16 @@ data class GateStatus(
     val clearPostponed: Boolean,
     /** The stream went offline and its grace runs (also while the clear is postponed): it may come back any moment. */
     val inGrace: Boolean = false,
-)
+    /** Not [open], but the queue plays on. */
+    val lastRound: Boolean = false,
+) {
+    val mode: RequestsMode
+        get() = when {
+            open -> RequestsMode.Open
+            lastRound -> RequestsMode.LastRound
+            else -> RequestsMode.Closed
+        }
+}
 
 /** A change of the gate, for the Log: reported once it applies (saved, or applied unsaved as a stream event). */
 sealed interface GateEvent {
@@ -68,9 +85,12 @@ sealed interface GateEvent {
 
     data class WentOffline(override val atEpochMs: Long) : GateEvent
 
-    data class OpenedByHand(override val atEpochMs: Long) : GateEvent
+    /** By the streamer, or by the moderator [by], like the two below. */
+    data class OpenedByHand(override val atEpochMs: Long, val by: String? = null) : GateEvent
 
-    data class ClosedByHand(override val atEpochMs: Long) : GateEvent
+    data class LastRoundByHand(override val atEpochMs: Long, val by: String? = null) : GateEvent
+
+    data class ClosedByHand(override val atEpochMs: Long, val by: String? = null) : GateEvent
 
     /** The stream really ended and the end-of-stream clear of the free requests starts now. */
     data class StreamEnded(override val atEpochMs: Long) : GateEvent
@@ -84,8 +104,14 @@ sealed interface GateEvent {
  * (after the grace; inside it the grace's end clears); going live cancels it. Without Twitch it is a plain switch,
  * default open.
  *
+ * The last round ([RequestsMode.LastRound]) is a close by hand after which the queue still plays ([playing]), and it
+ * lasts as long as any choice by hand: until the stream really ends or goes live again, or somebody opens or closes.
+ * During a drop nothing plays, and it goes on when the stream is back. Started while offline it stays, and like an open
+ * by hand it postpones a clear that is still to come. It does not end by itself when the queue is empty: a paid request
+ * that comes in later still plays.
+ *
  * A stream that was live when the app closed is not trusted at the next start: requests stay closed until Twitch
- * says it is live again (a toggle by hand still opens them). When Twitch reads it offline instead, it went offline
+ * says it is live again, and nothing plays (a choice by hand still decides). When Twitch reads it offline instead, it went offline
  * at the latest when the app last saw it live ([StreamState.lastSeenLiveMs]), so a restart long after the stream
  * ended ends it at once, and a quick restart carries on with the grace where it was. The same goes after a gap of
  * the grace or longer in which the running app did not follow the stream (the PC slept, or Twitch was logged out),
@@ -93,8 +119,10 @@ sealed interface GateEvent {
  * answer counts from that moment on, so a drop meanwhile, or a stale "offline", changes nothing.
  *
  * Every change is saved before it applies. A stream event applies even when it cannot be saved, so a failed save
- * never leaves requests open while offline; the file catches up at the next change or [start]. A toggle that
- * cannot be saved is not applied.
+ * never leaves requests open while offline; the file catches up at the next change or [start]. A choice by hand is
+ * not applied while the file cannot be read.
+ *
+ * Every state times everything that can happen to it is one table, in `RequestsGateTableTest`.
  */
 class RequestsGate(
     private val file: JsonFileStore<StreamState>,
@@ -145,15 +173,15 @@ class RequestsGate(
 
     /**
      * Twitch told the live status in this run. Until then a saved "live" is a leftover of the last run: requests stay
-     * closed unless toggled by hand ([toggledUnconfirmed]).
+     * closed unless chosen by hand ([chosenUnconfirmed]).
      */
     private var heard = false
 
     /**
-     * Toggled by hand while a saved "live" was not confirmed yet: the toggle decides. When Twitch then says offline, an
-     * open was made after that stream, as the title bar showed it.
+     * Chosen by hand while a saved "live" was not confirmed yet: that choice decides. When Twitch then says offline, an
+     * open or a last round was started after that stream, as the title bar showed it.
      */
-    private var toggledUnconfirmed = false
+    private var chosenUnconfirmed = false
 
     /**
      * When this run last followed the live stream: at every live answer from Twitch and at every heartbeat, also while
@@ -172,17 +200,22 @@ class RequestsGate(
     /** Follows the stream every [heartbeatMs] while it is live ([followLive]). */
     private var heartbeat: Job? = null
 
-    private val _open = MutableStateFlow(state.value.isOpen(twitchConnected.value))
+    private val _open = MutableStateFlow(state.value.mode(twitchConnected.value) == RequestsMode.Open)
+    private val _playing = MutableStateFlow(state.value.mode(twitchConnected.value) != RequestsMode.Closed)
     private val _status = MutableStateFlow(state.value.status(twitchConnected.value))
     private val _inGrace = MutableStateFlow(state.value.offlineSinceMs != null)
-    private val _openKnown = MutableStateFlow(state.value.openWithTwitch())
+    private val _openKnown = MutableStateFlow(state.value.modeWithTwitch() == RequestsMode.Open)
 
+    /** Whether new free requests come in. */
     val open: StateFlow<Boolean> = _open.asStateFlow()
+
+    /** Whether the queue goes to Spotify: requests are open, or it is the last round. */
+    val playing: StateFlow<Boolean> = _playing.asStateFlow()
     val status: StateFlow<GateStatus> = _status.asStateFlow()
 
     /**
      * With Twitch: whether [open] is a decision. False from a start until Twitch told the live status in this run, unless
-     * the streamer opened or toggled requests by hand: they are then closed only because nobody knows better yet.
+     * the streamer opened or set requests by hand: they are then closed only because nobody knows better yet.
      */
     val openKnown: StateFlow<Boolean> = _openKnown.asStateFlow()
 
@@ -264,13 +297,13 @@ class RequestsGate(
                     happened += GateEvent.WentLive(now, read)
                     afterEnd.copy(
                         live = true, override = null, overrideAfterStream = false, clearPostponed = false, lastSeenLiveMs = now,
-                        streamStartedAtEpochMs = startedAtMs ?: now, clearOwed = false,
+                        streamStartedAtEpochMs = startedAtMs ?: now, clearOwed = false, lastRound = false,
                     )
                 }
                 // Helix's started_at for the stream heard in this run is the truth (after a drop it is the reconnect).
                 live && s.live -> s.copy(lastSeenLiveMs = now, streamStartedAtEpochMs = (if (!leftover) startedAtMs else null) ?: savedStart ?: startedAtMs ?: now)
                     .also { if (unconfirmed) happened += GateEvent.WentLive(now, read) }
-                // A drop: as if nothing happened. An open made during it now belongs to the stream it returns to.
+                // A drop: as if nothing happened. What was chosen during it now belongs to the stream it returns to.
                 live && s.offlineSinceMs != null -> s.copy(
                     live = true, offlineSinceMs = null, overrideAfterStream = false, clearPostponed = false, lastSeenLiveMs = now,
                     streamStartedAtEpochMs = startedAtMs ?: now, // Twitch counts the reconnect as the stream's start
@@ -278,13 +311,14 @@ class RequestsGate(
                 live -> s.copy(
                     live = true, override = null, overrideAfterStream = false, clearPostponed = false, lastSeenLiveMs = now,
                     streamStartedAtEpochMs = startedAtMs ?: now, clearOwed = false, // never clears this stream's requests
+                    lastRound = false,
                 ).also { happened += GateEvent.WentLive(now, read) }
                 !s.live -> s
                 else -> {
                     happened += GateEvent.WentOffline(now)
                     val since = if (leftover && read) minOf(now, s.lastSeenLiveMs ?: now) else now
-                    val opened = unconfirmed && toggledUnconfirmed && s.override == true
-                    val offline = s.copy(live = false, offlineSinceMs = since, overrideAfterStream = opened, clearPostponed = opened)
+                    val playsOn = unconfirmed && chosenUnconfirmed && s.modeWithTwitch() != RequestsMode.Closed
+                    val offline = s.copy(live = false, offlineSinceMs = since, overrideAfterStream = playsOn, clearPostponed = playsOn)
                     // Offline since longer than the grace: the stream ended while nobody looked.
                     if (since + graceMs > now) offline else ended(offline).also { clear = it.second }.first
                 }
@@ -310,30 +344,59 @@ class RequestsGate(
         }
     }
 
-    /** The title-bar button. */
+    /** The title-bar button: closes requests that are open, and opens them otherwise. */
     fun toggle() {
+        choose(by = null) { now -> if (now == RequestsMode.Open) RequestsMode.Closed else RequestsMode.Open }
+    }
+
+    /**
+     * Sets requests by hand; [by] is the moderator who did, for the Log. What they already are changes nothing. False
+     * when it is not applied (stream.json cannot be read yet).
+     */
+    fun setMode(mode: RequestsMode, by: String? = null): Boolean = choose(by) { mode }
+
+    /** Applies what [pick] makes of how requests stand now, as a choice by hand. */
+    private fun choose(by: String?, pick: (RequestsMode) -> RequestsMode): Boolean {
         var clear = false
-        val changed = change(event = false) { s ->
-            when {
-                !twitchConnected.value -> s.copy(openWithoutTwitch = !s.openWithoutTwitch)
-                s.live -> s.copy(override = !s.openWithTwitch(), overrideAfterStream = false)
-                else -> {
-                    val opens = !s.openWithTwitch()
-                    // Inside the grace a close leaves the clear to the grace's end, so a drop still changes nothing.
-                    clear = !opens && s.clearPostponed && s.offlineSinceMs == null
-                    s.copy(override = opens, overrideAfterStream = true, clearPostponed = opens, clearOwed = clear || !opens && s.clearOwed)
+        var chosen: RequestsMode? = null
+        synchronized(lock) {
+            val applied = change(event = false) { s ->
+                val twitch = twitchConnected.value
+                val now = s.mode(twitch)
+                val mode = pick(now)
+                if (mode == now && !(twitch && s.closedForNow())) return@change s
+                chosen = mode
+                if (!twitch) {
+                    return@change s.copy(openWithoutTwitch = mode == RequestsMode.Open, lastRoundWithoutTwitch = mode == RequestsMode.LastRound)
                 }
+                val byHand = s.copy(override = mode == RequestsMode.Open, lastRound = mode == RequestsMode.LastRound)
+                if (s.live) return@change byHand.copy(overrideAfterStream = false)
+                val closes = mode == RequestsMode.Closed
+                // Inside the grace a close leaves the clear to the grace's end, so a drop still changes nothing.
+                clear = closes && s.clearPostponed && s.offlineSinceMs == null
+                // A last round lets no free requests in: only a clear that was still to come waits for its end.
+                val stillToCome = s.clearPostponed || s.clearOwed || s.offlineSinceMs != null
+                byHand.copy(
+                    overrideAfterStream = true,
+                    clearPostponed = mode == RequestsMode.Open || mode == RequestsMode.LastRound && stillToCome,
+                    clearOwed = clear || closes && s.clearOwed,
+                )
             }
-        }
-        if (!changed) return
-        val nowOpen = synchronized(lock) {
-            if (twitchConnected.value && !heard) toggledUnconfirmed = true
+            if (chosen == null) return true
+            if (!applied) return false
+            if (twitchConnected.value && !heard) chosenUnconfirmed = true
             publish()
-            _open.value
         }
         val now = clock()
-        _events.tryEmit(if (nowOpen) GateEvent.OpenedByHand(now) else GateEvent.ClosedByHand(now))
+        _events.tryEmit(
+            when (chosen) {
+                RequestsMode.Open -> GateEvent.OpenedByHand(now, by)
+                RequestsMode.LastRound -> GateEvent.LastRoundByHand(now, by)
+                else -> GateEvent.ClosedByHand(now, by)
+            },
+        )
         streamEnded(clear)
+        return true
     }
 
     /** The grace that started at [since] ran out: the stream really ended. */
@@ -347,12 +410,16 @@ class RequestsGate(
     }
 
     /**
-     * [s] with its grace over: an override set while live ends; the free requests are cleared (second: true) unless
-     * requests are open by hand, which postpones the clear.
+     * [s] with its grace over: a choice made while live ends; the free requests are cleared (second: true) unless the
+     * queue plays by a choice made since, which postpones the clear.
      */
     private fun ended(s: StreamState): Pair<StreamState, Boolean> {
-        val ended = s.copy(offlineSinceMs = null, override = if (s.overrideAfterStream) s.override else null)
-        val clear = !ended.openWithTwitch()
+        val ended = s.copy(
+            offlineSinceMs = null,
+            override = if (s.overrideAfterStream) s.override else null,
+            lastRound = s.overrideAfterStream && s.lastRound,
+        )
+        val clear = ended.modeWithTwitch() == RequestsMode.Closed
         return ended.copy(clearPostponed = !clear, clearOwed = clear) to clear
     }
 
@@ -387,7 +454,11 @@ class RequestsGate(
         }
         loadFailed = false
         // Stream events applied meanwhile are newer than the file; the switch without Twitch only the file knows.
-        state.value = if (unsaved) state.value.copy(openWithoutTwitch = saved.openWithoutTwitch) else saved
+        state.value = if (unsaved) {
+            state.value.copy(openWithoutTwitch = saved.openWithoutTwitch, lastRoundWithoutTwitch = saved.lastRoundWithoutTwitch)
+        } else {
+            saved
+        }
         return true
     }
 
@@ -457,31 +528,49 @@ class RequestsGate(
     private fun publish() {
         val s = state.value
         val twitch = twitchConnected.value
-        _open.value = s.isOpen(twitch)
+        val mode = s.mode(twitch)
+        _open.value = mode == RequestsMode.Open
+        _playing.value = mode != RequestsMode.Closed
         _status.value = s.status(twitch)
         _inGrace.value = s.offlineSinceMs != null
-        _openKnown.value = heard || toggledUnconfirmed || s.openWithTwitch()
+        _openKnown.value = heard || chosenUnconfirmed || s.modeWithTwitch() == RequestsMode.Open
     }
 
-    /** A saved "live" that Twitch has not confirmed in this run (and no toggle decided meanwhile). Caller holds [lock]. */
-    private fun StreamState.liveUnconfirmed(): Boolean = live && !heard && !toggledUnconfirmed
+    /** A saved "live" that Twitch has not confirmed in this run (and no choice by hand decided meanwhile). Caller holds [lock]. */
+    private fun StreamState.liveUnconfirmed(): Boolean = live && !heard && !chosenUnconfirmed
 
-    private fun StreamState.openWithTwitch(): Boolean = when {
-        offlineSinceMs != null -> override == true && overrideAfterStream
-        liveUnconfirmed() -> false
-        else -> override ?: live
+    private fun StreamState.mode(twitch: Boolean): RequestsMode = when {
+        twitch -> modeWithTwitch()
+        openWithoutTwitch -> RequestsMode.Open
+        lastRoundWithoutTwitch -> RequestsMode.LastRound
+        else -> RequestsMode.Closed
     }
 
-    private fun StreamState.isOpen(twitch: Boolean): Boolean = if (twitch) openWithTwitch() else openWithoutTwitch
+    private fun StreamState.modeWithTwitch(): RequestsMode = when {
+        // Since the stream went offline only what was chosen after that counts.
+        offlineSinceMs != null && !overrideAfterStream -> RequestsMode.Closed
+        liveUnconfirmed() -> RequestsMode.Closed
+        override ?: live -> RequestsMode.Open
+        override == false && lastRound -> RequestsMode.LastRound
+        else -> RequestsMode.Closed
+    }
+
+    /**
+     * Closed only until the stream is back, or until Twitch confirms it after a restart: a close by hand then still says
+     * something, as requests would open or the last round would go on.
+     */
+    private fun StreamState.closedForNow(): Boolean =
+        modeWithTwitch() == RequestsMode.Closed && (live || offlineSinceMs != null) && (override != false || lastRound)
 
     private fun StreamState.status(twitch: Boolean) = GateStatus(
-        open = isOpen(twitch),
+        open = mode(twitch) == RequestsMode.Open,
         twitch = twitch,
         live = live && heard, // a saved "live" shows as live only once Twitch confirms it
         manual = twitch && override != null && (offlineSinceMs == null || overrideAfterStream) && !liveUnconfirmed(),
         clearAtEpochMs = if (clearPostponed) null else offlineSinceMs?.plus(graceMs),
         clearPostponed = clearPostponed,
         inGrace = offlineSinceMs != null,
+        lastRound = mode(twitch) == RequestsMode.LastRound,
     )
 }
 

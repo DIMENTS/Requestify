@@ -199,6 +199,7 @@ class SavedFormatCompatTest {
             AppJson.instance.encodeToString(LogConnectionState.serializer(), LogConnectionState.KeyExpiring) to "\"key_expiring\"",
             AppJson.instance.encodeToString(LogConnectionState.serializer(), LogConnectionState.LimitReached) to "\"limit_reached\"",
             AppJson.instance.encodeToString(LogStreamChange.serializer(), LogStreamChange.OpenedByHand) to "\"opened_by_hand\"",
+            AppJson.instance.encodeToString(LogStreamChange.serializer(), LogStreamChange.LastRound) to "\"last_round\"",
             AppJson.instance.encodeToString(RemoveReason.serializer(), RemoveReason.StreamEnded) to "\"stream_ended\"",
         )
         for ((json, expected) in enums) assertEquals(expected, json)
@@ -277,8 +278,8 @@ class SavedFormatCompatTest {
             json.decodeFromString(nl.diments.requestify.core.donations.DonationCursors.serializer(), """{"donoLink":{"since":"2026-11-18T20:00:00Z","seenAtSince":["a"]},"streamElements":null}"""),
         )
         assertEquals(
-            nl.diments.requestify.core.stream.StreamState(live = true, override = false, overrideAfterStream = true, offlineSinceMs = 3, clearPostponed = true, openWithoutTwitch = false, lastSeenLiveMs = 4, streamStartedAtEpochMs = 5, clearOwed = true),
-            json.decodeFromString(nl.diments.requestify.core.stream.StreamState.serializer(), """{"live":true,"override":false,"overrideAfterStream":true,"offlineSinceMs":3,"clearPostponed":true,"openWithoutTwitch":false,"lastSeenLiveMs":4,"streamStartedAtEpochMs":5,"clearOwed":true}"""),
+            nl.diments.requestify.core.stream.StreamState(live = true, override = false, overrideAfterStream = true, offlineSinceMs = 3, clearPostponed = true, openWithoutTwitch = false, lastSeenLiveMs = 4, streamStartedAtEpochMs = 5, clearOwed = true, lastRound = true, lastRoundWithoutTwitch = true),
+            json.decodeFromString(nl.diments.requestify.core.stream.StreamState.serializer(), """{"live":true,"override":false,"overrideAfterStream":true,"offlineSinceMs":3,"clearPostponed":true,"openWithoutTwitch":false,"lastSeenLiveMs":4,"streamStartedAtEpochMs":5,"clearOwed":true,"lastRound":true,"lastRoundWithoutTwitch":true}"""),
         )
         assertEquals(
             nl.diments.requestify.core.twitch.points.OutboxEntry("rw", "rd", nl.diments.requestify.core.twitch.RedemptionStatus.CANCELED, tries = 2),
@@ -479,6 +480,30 @@ class SavedFormatCompatTest {
             assertEquals(json, AppJson.instance.encodeToString(LogRecord.serializer(), record))
             assertEquals(record, AppJson.instance.decodeFromString(LogRecord.serializer(), json))
         }
+    }
+
+    /** Who opened or closed requests, when it was a moderator; rows from before that existed read without it. */
+    @Test
+    fun whoOpenedOrClosedRequestsIsPinned() {
+        val byModerator = """{"type":"stream","rowId":"s","atEpochMs":1,"change":"last_round","by":"Mod_Anna"}"""
+        val record = LogRecord.StreamChanged("s", 1, LogStreamChange.LastRound, by = "Mod_Anna")
+        assertEquals(record, AppJson.instance.decodeFromString(LogRecord.serializer(), byModerator))
+        assertEquals(byModerator, AppJson.instance.encodeToString(LogRecord.serializer(), record))
+        assertEquals(
+            LogRecord.StreamChanged("s", 1, LogStreamChange.ClosedByHand),
+            AppJson.instance.decodeFromString(LogRecord.serializer(), """{"type":"stream","rowId":"s","atEpochMs":1,"change":"closed_by_hand"}"""),
+        )
+    }
+
+    /** stream.json from before the last round existed, and what an older version makes of one saved in it. */
+    @Test
+    fun theLastRoundReadsAsClosedInAnOlderVersion() {
+        val state = nl.diments.requestify.core.stream.StreamState.serializer()
+        val old = AppJson.instance.decodeFromString(state, """{"live":true,"override":false,"openWithoutTwitch":false}""")
+        assertEquals(false, old.lastRound)
+        assertEquals(false, old.lastRoundWithoutTwitch)
+        val saved = AppJson.instance.encodeToString(state, old.copy(lastRound = true, lastRoundWithoutTwitch = true))
+        assertTrue(""""override":false""" in saved && """"openWithoutTwitch":false""" in saved, saved)
     }
 
     /** The update rows of the Log (F-13): their fields, not only their type names. */
