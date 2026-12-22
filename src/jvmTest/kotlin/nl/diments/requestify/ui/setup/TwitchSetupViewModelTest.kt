@@ -32,6 +32,7 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
 import nl.diments.requestify.core.storage.JsonFileStore
 import nl.diments.requestify.core.storage.SaveContext
@@ -332,6 +333,66 @@ class TwitchSetupViewModelTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    private fun TestScope.costParts(): TwitchSetupParts {
+        val dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+        val helix = FakeRewardsHelix(dispatcher).apply {
+            rewards += reward("rw-1")
+            manageable += "rw-1"
+        }
+        val points = ChannelPointsSettings(enabled = true, rewardId = "rw-1", managed = true, title = "Song request", cost = 500)
+        val twitch = FakeTwitch(now = { currentTime }, dispatcher = dispatcher)
+        return TwitchSetupParts(dir, backgroundScope, twitch, loggedIn = true, account = account, points = points, helix = helix)
+    }
+
+    private val TwitchSetupParts.savedCost get() = settings.settings.value.twitch.channelPoints.cost
+    private val TwitchSetupParts.sentCosts get() = helix.patches.map { it.body!!["cost"]!!.jsonPrimitive.int }
+
+    @Test
+    fun quickCostStepsSendOnlyWhereTheyEnd() = runTest {
+        val p = costParts()
+        p.vm.onRewardCost(::stepUp)
+        p.vm.onRewardCost(::stepUp)
+        assertEquals(600, p.vm.pendingRewardCost.value, "shown at once")
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        assertEquals(listOf(600), p.sentCosts)
+        assertEquals(600, p.savedCost)
+        assertNull(p.vm.pendingRewardCost.value)
+    }
+
+    @Test
+    fun aCostStepDuringAnEarlierAnswerCountsFromTheNewCost() = runTest {
+        val p = costParts()
+        val answer = CompletableDeferred<Unit>()
+        p.helix.updateGate = answer
+        p.vm.onRewardCost(::stepUp)
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        assertEquals(listOf(550), p.sentCosts, "sent, and Twitch has not answered yet")
+
+        p.vm.onRewardCost(::stepUp)
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals(600, p.vm.pendingRewardCost.value, "the answer to the earlier step does not take the newer one back")
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        assertEquals(listOf(550, 600), p.sentCosts)
+        assertEquals(600, p.savedCost)
+        assertNull(p.vm.pendingRewardCost.value)
+    }
+
+    @Test
+    fun aCostTwitchRefusesGoesBackAndSaysSo() = runTest {
+        val p = costParts()
+        p.helix.updateStatus = 403
+        p.vm.onRewardCost(::stepUp)
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        assertNull(p.vm.pendingRewardCost.value, "the card shows what Twitch has")
+        assertEquals(500, p.savedCost)
+        assertEquals(RewardProblem.NotAffiliate, p.vm.rewardProblem.value)
     }
 
     /** "Log in again as DIMENTS", approved by somebody else: another account of the streamer, or a viewer who saw the code. */

@@ -5,6 +5,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -102,6 +103,9 @@ const val BITS_MINIMUM_MAX = 10_000
 const val REWARD_COST_MIN = 1
 const val REWARD_COST_MAX = 1_000_000
 
+/** How long the cost has to stay the same before Twitch gets it. */
+const val REWARD_COST_SETTLE_MS = 400L
+
 /** Twitch's longest reward name. */
 const val REWARD_TITLE_MAX = 45
 
@@ -152,7 +156,9 @@ class TwitchSetupViewModel(
     private val _copyDraft = MutableStateFlow<CopyDraft?>(null)
     private val _linkWarning = MutableStateFlow<ScannedReward?>(null)
     private val _rewardProblem = MutableStateFlow<RewardProblem?>(null)
+    private val _pendingRewardCost = MutableStateFlow<Int?>(null)
     private var scanJob: Job? = null
+    private var costJob: Job? = null
 
     val login: StateFlow<TwitchLoginState> = _login.asStateFlow()
     val settings: StateFlow<Settings> = store.settings
@@ -179,6 +185,9 @@ class TwitchSetupViewModel(
 
     /** The foreign reward the user wants to link directly; the card shows the limits first. */
     val linkWarning: StateFlow<ScannedReward?> = _linkWarning.asStateFlow()
+
+    /** The reward's cost as the streamer stepped it, until Twitch answered; null while Twitch has what is saved. */
+    val pendingRewardCost: StateFlow<Int?> = _pendingRewardCost.asStateFlow()
 
     /** Why the last edit or "Create again" did not work. */
     val rewardProblem: StateFlow<RewardProblem?> = _rewardProblem.asStateFlow()
@@ -437,15 +446,30 @@ class TwitchSetupViewModel(
         scope.launch { _rewardProblem.value = rewards.createNew().problem() }
     }
 
-    /** Writes a changed name, cost or text of Requestify's own reward to Twitch at once. */
-    fun onRewardEdit(title: String? = null, cost: Int? = null, prompt: String? = null) {
+    /** Writes a changed name or text of Requestify's own reward to Twitch at once. */
+    fun onRewardEdit(title: String? = null, prompt: String? = null) {
         _rewardProblem.value = null
         scope.launch {
-            _rewardProblem.value = rewards.edit(
-                title = title?.takeIf { it.isNotBlank() },
-                cost = cost?.coerceIn(REWARD_COST_MIN, REWARD_COST_MAX),
-                prompt = prompt,
-            ).problem()
+            _rewardProblem.value = rewards.edit(title = title?.takeIf { it.isNotBlank() }, cost = null, prompt = prompt).problem()
+        }
+    }
+
+    /**
+     * Steps the reward's cost from what the card shows ([pendingRewardCost], else the saved cost). Twitch gets only
+     * the cost that quick clicks end at, [REWARD_COST_SETTLE_MS] after the last one; the saved cost follows its answer.
+     */
+    fun onRewardCost(step: (Int) -> Int) {
+        costJob?.cancel()
+        val cost = step(_pendingRewardCost.value ?: store.settings.value.twitch.channelPoints.cost)
+            .coerceIn(REWARD_COST_MIN, REWARD_COST_MAX)
+        _pendingRewardCost.value = cost
+        _rewardProblem.value = null
+        costJob = scope.launch {
+            delay(REWARD_COST_SETTLE_MS)
+            // A newer click waits for this answer instead of cutting it off, and then this job no longer has a say.
+            val result = withContext(NonCancellable) { rewards.edit(title = null, cost = cost, prompt = null) }
+            _rewardProblem.value = result.problem()
+            _pendingRewardCost.compareAndSet(cost, null)
         }
     }
 

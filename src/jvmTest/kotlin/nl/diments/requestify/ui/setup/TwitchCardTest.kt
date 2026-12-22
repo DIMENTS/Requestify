@@ -12,8 +12,10 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import java.nio.file.Path
 import java.util.Locale
@@ -24,6 +26,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -355,6 +358,48 @@ class TwitchCardTest {
 
         onNode(hasContentDescription("Increase Cost")).performClick()
         waitUntil(timeoutMillis = 10_000) { p.settings.settings.value.twitch.channelPoints.cost == 550 }
+    }
+
+    @Test
+    fun quickClicksOnTheCostAllCount() = runDesktopComposeUiTest(width = 900, height = 1200) {
+        val p = pointsParts(own)
+        p.helix.rewards += p.helix.reward("rw-1")
+        p.helix.manageable += "rw-1"
+        val answer = CompletableDeferred<Unit>()
+        p.helix.updateGate = answer
+        show(p)
+        onNode(hasContentDescription("Increase Cost")).performClick()
+        onNodeWithText("550").assertIsDisplayed()
+        onNode(hasContentDescription("Increase Cost")).performClick()
+        onNodeWithText("600").assertIsDisplayed()
+
+        answer.complete(Unit)
+        waitUntil(timeoutMillis = 10_000) { p.settings.settings.value.twitch.channelPoints.cost == 600 }
+        onNodeWithText("600").assertIsDisplayed()
+    }
+
+    @Test
+    fun aBlankRewardNameGoesBackToTheSavedOne() = runDesktopComposeUiTest(width = 900, height = 1200) {
+        val p = pointsParts(own)
+        p.helix.rewards += p.helix.reward("rw-1")
+        p.helix.manageable += "rw-1"
+        show(p)
+        val name = onNode(hasText("Name"))
+        val prompt = onNode(hasText("Type a song"))
+
+        name.performTextClearance()
+        prompt.performClick()
+        onNodeWithText("Song request").assertIsDisplayed()
+
+        name.performTextReplacement("   ")
+        name.performImeAction()
+        onNodeWithText("Song request").assertIsDisplayed()
+        assertEquals(emptyList(), p.helix.patches, "Twitch keeps its name, and the card shows it")
+
+        // An empty text is allowed.
+        prompt.performTextClearance()
+        name.performClick()
+        waitUntil(timeoutMillis = 10_000) { p.settings.settings.value.twitch.channelPoints.prompt == "" }
     }
 
     @Test

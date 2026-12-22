@@ -109,6 +109,7 @@ internal fun ChannelPointsSection(vm: TwitchSetupViewModel, eligible: Boolean) {
     val open by vm.requestsOpen.collectAsState()
     val problem by vm.rewardProblem.collectAsState()
     val outOfSync by vm.rewardOutOfSync.collectAsState()
+    val pendingCost by vm.pendingRewardCost.collectAsState()
     val points = settings.twitch.channelPoints
     val hasReward = points.rewardId != null
     val active = points.enabled && eligible
@@ -136,12 +137,13 @@ internal fun ChannelPointsSection(vm: TwitchSetupViewModel, eligible: Boolean) {
             }
             active && !points.rewardRemoved && points.managed -> {
                 val label = stringResource(Res.string.twitch_points_cost_label)
+                val cost = pendingCost ?: points.cost
                 Stepper(
-                    value = points.cost.toString(),
-                    canDecrease = points.cost > REWARD_COST_MIN,
-                    canIncrease = points.cost < REWARD_COST_MAX,
-                    onDecrease = { vm.onRewardEdit(cost = stepDown(points.cost)) },
-                    onIncrease = { vm.onRewardEdit(cost = stepUp(points.cost)) },
+                    value = cost.toString(),
+                    canDecrease = cost > REWARD_COST_MIN,
+                    canIncrease = cost < REWARD_COST_MAX,
+                    onDecrease = { vm.onRewardCost(::stepDown) },
+                    onIncrease = { vm.onRewardCost(::stepUp) },
                     decreaseLabel = stringResource(Res.string.rules_decrease, label),
                     increaseLabel = stringResource(Res.string.rules_increase, label),
                 )
@@ -177,6 +179,7 @@ internal fun ChannelPointsSection(vm: TwitchSetupViewModel, eligible: Boolean) {
                     maxLength = REWARD_TITLE_MAX,
                     error = if (problem == RewardProblem.DuplicateTitle) stringResource(Res.string.twitch_points_duplicate) else null,
                     supporting = null,
+                    required = true,
                     onCommit = { vm.onRewardEdit(title = it) },
                 )
                 RewardTextField(
@@ -212,7 +215,10 @@ private fun RewardProblem.message(creating: Boolean): String = stringResource(
     },
 )
 
-/** A name or text field that writes to Twitch when it loses focus or the user presses Enter, and only when it changed. */
+/**
+ * A name or text field that writes to Twitch when it loses focus or the user presses Enter, and only when it changed.
+ * A [required] one left blank goes back to [value], so the field never shows a name that Twitch does not have.
+ */
 @Composable
 private fun RewardTextField(
     label: String,
@@ -221,11 +227,16 @@ private fun RewardTextField(
     maxLength: Int,
     error: String?,
     supporting: String?,
+    required: Boolean = false,
     onCommit: (String) -> Unit,
 ) {
     var typed by remember(value) { mutableStateOf(value) }
     fun commit() {
-        if (!readOnly && typed != value) onCommit(typed)
+        when {
+            readOnly || typed == value -> Unit
+            required && typed.isBlank() -> typed = value
+            else -> onCommit(typed)
+        }
     }
     OutlinedTextField(
         value = typed,

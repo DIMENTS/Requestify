@@ -48,6 +48,9 @@ class FakeRewardsHelix(dispatcher: CoroutineDispatcher? = null) {
 
     @Volatile var listStatus = 200
 
+    /** Set: an update is answered only once this completes. */
+    @Volatile var updateGate: CompletableDeferred<Unit>? = null
+
     /** The message of a 400 (create or update). */
     @Volatile var badRequestMessage = "The title must be unique (case-insensitive) amongst all of the broadcaster's custom rewards."
 
@@ -116,6 +119,7 @@ class FakeRewardsHelix(dispatcher: CoroutineDispatcher? = null) {
                     }
                     HttpMethod.Patch -> {
                         hold?.await()
+                        updateGate?.await()
                         if (updateStatus != 200) {
                             return@addHandler respond("""{"status":$updateStatus,"message":"$badRequestMessage"}""", HttpStatusCode.fromValue(updateStatus), json)
                         }
