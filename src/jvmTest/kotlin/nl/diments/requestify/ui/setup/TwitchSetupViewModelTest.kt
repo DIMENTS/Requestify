@@ -227,6 +227,18 @@ class TwitchSetupViewModelTest {
         assertTrue(p.vm.commandErrors.value.isEmpty())
     }
 
+    /** Neither of the two is the older one, and chat would only know one of them: it is an error, not a name that gives way. */
+    @Test
+    fun aLaterCommandDoesNotTakeTheDefaultNameOfAnotherLaterOne() = runTest {
+        val p = parts(loggedIn = true, account = account)
+        p.vm.onCommandName { it.copy(voteSkip = "requests") }
+        assertEquals(
+            mapOf(CommandField.Requests to CommandError.Duplicate, CommandField.VoteSkip to CommandError.Duplicate),
+            p.vm.commandErrors.value,
+        )
+        assertEquals("voteskip", p.settings.settings.value.twitch.commands.voteSkip, "not saved")
+    }
+
     @Test
     fun aNameThatGivesWaySaysSoFromTheStart() = runTest {
         val p = parts(loggedIn = true, account = account)
@@ -284,10 +296,7 @@ class TwitchSetupViewModelTest {
         assertTrue(p.vm.commandErrors.value.isEmpty())
         p.settings.setForTest { it.copy(twitch = it.twitch.copy(commands = ChatCommandNames(request = "requests"))) } // as an older version saved it
         val vm = TwitchSetupParts(dir, backgroundScope, settings = p.settings).vm
-        assertEquals(
-            mapOf(CommandField.Request to CommandError.Duplicate, CommandField.Requests to CommandError.Duplicate),
-            vm.commandErrors.value,
-        )
+        assertEquals(mapOf(CommandField.Requests to CommandError.GivesWay), vm.commandErrors.value)
         vm.onCommandName { it.copy(requests = "verzoeken") }
         assertEquals(ChatCommandNames(request = "requests", requests = "verzoeken"), p.settings.settings.value.twitch.commands)
         assertTrue(vm.commandErrors.value.isEmpty())

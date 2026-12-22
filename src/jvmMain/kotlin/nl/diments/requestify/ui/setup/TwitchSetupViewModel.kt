@@ -99,17 +99,19 @@ fun normalizeCommandName(raw: String): String = raw.trim().trimStart('!').trim()
 /**
  * What is wrong with [names] (as typed): blank names, names with a space inside (a command is the first word of a
  * message, so those could never match), and every name another command uses too. The default name of a command that came
- * later counts as no name: when the streamer uses it for another command, only the later one is wrong. Empty when fine.
+ * later counts as no name when the streamer uses it for an older one: then only the later one is wrong, as in
+ * [parseChatCommand][nl.diments.requestify.core.twitch.chat.parseChatCommand]. Empty when fine.
  */
 fun commandNameErrors(names: ChatCommandNames): Map<CommandField, CommandError> {
     val normalized = CommandField.entries.associateWith { normalizeCommandName(it.get(names)) }
-    val giveWay = normalized.keys.filter { it.addedLater && normalized[it] == it.get(ChatCommandNames()) }.toSet()
+    val older = normalized.filterKeys { !it.addedLater }.values.toSet()
+    val giveWay = normalized.keys.filter { it.addedLater && normalized[it] == it.get(ChatCommandNames()) && normalized[it] in older }.toSet()
     val counts = (normalized - giveWay).values.groupingBy { it }.eachCount()
     return normalized.mapNotNull { (field, name) ->
         when {
             name.isEmpty() -> field to CommandError.Blank
             name.any { it.isWhitespace() } -> field to CommandError.Whitespace
-            field in giveWay -> if (name in counts) field to CommandError.GivesWay else null
+            field in giveWay -> field to CommandError.GivesWay
             counts.getValue(name) > 1 -> field to CommandError.Duplicate
             else -> null
         }
