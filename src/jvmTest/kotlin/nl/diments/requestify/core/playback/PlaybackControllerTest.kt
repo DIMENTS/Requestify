@@ -452,6 +452,7 @@ class PlaybackControllerTest {
         val player = fakePlayer()
         val controller = startWithR1Stuck(player)
         val r2 = request("r2")
+        assertFalse(controller.giveUp(r1.id) { true }, "it holds up nobody")
         controller.enqueue(r2)
         runCurrent()
         val events = mutableListOf<RequestEvent>()
@@ -482,6 +483,41 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun aStuckRequestGoesAgainWhenTheSongsBeforeItAreGone() = runTest {
+        val player = fakePlayer()
+        val controller = startWithR1Stuck(player)
+        ownSongPlays(player, 12)
+        player.lists((1..20).map { "playlist-$it" }) // the streamer cleared Spotify's queue
+        player.plays(track("own-13"))
+        advance(3_000)
+        assertEquals(r1, controller.queue.value.head)
+
+        player.plays(track("playlist-1"), progressMs = 190_000)
+        player.lists((2..21).map { "playlist-$it" })
+        advance(5_000)
+        assertEquals(r1, controller.handedOver.value)
+        assertNull(controller.stuck.value, "it gets its ten songs anew")
+        assertEquals(3, player.callsTo("addToQueue").size)
+    }
+
+    @Test
+    fun aSongThatGoesOnAfterAPauseCountsOnceForGivingUp() = runTest {
+        val player = fakePlayer()
+        val controller = startWithR1BehindOwnSongs(player)
+        ownSongPlays(player, 2)
+        repeat(12) {
+            player.plays(null)
+            advance(5_000)
+            ownSongPlays(player, 2)
+        }
+        assertNull(controller.stuck.value)
+        for (song in 3..10) ownSongPlays(player, song)
+        assertNull(controller.stuck.value)
+        ownSongPlays(player, 11)
+        assertEquals(r1, controller.stuck.value)
+    }
+
+    @Test
     fun onlySongsCountForGivingUp() = runTest {
         val player = fakePlayer()
         val controller = startWithR1BehindOwnSongs(player)
@@ -498,7 +534,9 @@ class PlaybackControllerTest {
     fun aRequestAskedForAgainAfterItWasGivenUpGetsItsTenSongsAnew() = runTest {
         val player = fakePlayer()
         val controller = startWithR1Stuck(player)
+        controller.enqueue(request("r2"))
         assertTrue(controller.giveUp(r1.id) { true })
+        controller.remove("r2") // before it goes to Spotify
         controller.enqueue(r1) // "Add anyway"
         runCurrent()
         assertEquals(r1, controller.handedOver.value)

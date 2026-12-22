@@ -19,7 +19,10 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
@@ -178,8 +181,9 @@ class PlaybackController(
     val handedOverOutOfSight: StateFlow<Boolean> = _handedOverOutOfSight.asStateFlow()
 
     /**
-     * [handedOver], once Spotify took it twice and still does not list it after ten songs: it will not play, and every
-     * other request waits for it. It stays until somebody kept it elsewhere and calls [giveUp], or it shows up after all.
+     * [handedOver], once Spotify took it twice and still does not list it after ten songs: it will not play, or only after
+     * more of the streamer's own songs. It stays while no other request waits for it, as it may still show up. Once one does
+     * ([awaitInTheWay]), somebody who kept this one elsewhere can [giveUp] on it.
      */
     val stuck: StateFlow<Request?> = _stuck.asStateFlow()
 
@@ -443,13 +447,25 @@ class PlaybackController(
     }
 
     /**
-     * Takes the [stuck] request with [id] out for [RemoveReason.NotPlayed], so the next one goes to Spotify. False when it is
-     * not stuck any more, or when [agreed], asked under the queue's lock, says no: then nothing changes.
+     * Waits until another request could go to Spotify if the [stuck] one with [id] made way: then true. False as soon as that
+     * is not stuck any more.
+     */
+    suspend fun awaitInTheWay(id: String): Boolean = combine(stuck, queue, requestsOpen) { stuck, queue, open ->
+        if (stuck?.id != id) false else true.takeIf { nextWaits(queue, open) }
+    }.filterNotNull().first()
+
+    private fun nextWaits(queue: RequestQueue = _queue.value, open: Boolean = requestsOpen.value): Boolean =
+        open && queue.head != null
+
+    /**
+     * Takes the [stuck] request with [id] out for [RemoveReason.NotPlayed], so the next one goes to Spotify. False when it
+     * is not in the way of another one any more ([awaitInTheWay]), or when [agreed], asked last and under the queue's lock,
+     * says no: then nothing changes.
      */
     suspend fun giveUp(id: String, agreed: () -> Boolean): Boolean {
         awaitLoaded()
         return withState {
-            val request = _stuck.value?.takeIf { it.id == id && agreed() } ?: return@withState false
+            val request = _stuck.value?.takeIf { it.id == id && nextWaits() && agreed() } ?: return@withState false
             clearHandedOver()
             unsentEvents += RequestEvent.Removed(request, RemoveReason.NotPlayed)
             wake.trySend(Unit) // under the lock, like [syncLocked]
@@ -1021,8 +1037,8 @@ class PlaybackController(
                 unsentEvents += RequestEvent.Started(sent)
                 addToHistory(sent) // after the playing one, which ended before it started
                 clearHandedOver()
-            } else if (queueEnd.stillHas(sent.track.id, spotifyQueue, songPlays = trackId != null)) {
-                showWhetherInSight(sent)
+            } else if (queueEnd.stillHas(sent.track.id, spotifyQueue, song = trackId) || (queueEnd.stuck && nextWaits())) {
+                showWhetherInSight(sent) // one that is stuck does not go again first: the next one waited long enough
             } else {
                 _queue.value = _queue.value.addFirst(sent)
                 clearHandedOver()

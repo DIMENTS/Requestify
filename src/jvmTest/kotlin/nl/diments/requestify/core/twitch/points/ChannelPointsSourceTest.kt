@@ -653,6 +653,7 @@ class ChannelPointsSourceTest {
         h.rig.intake.start()
         h.redeem("red1", link(idA))
         awaitUntil("queued") { h.rig.queued.isNotEmpty() }
+        h.rig.controller.enqueue(cp("red2", idZ, "v2").copy(sourceRef = null)) // the next one, which waits for it
         for (song in 0..11) {
             val listed = (song + 1..song + 20).map { track("own-$it", "Own") }
             h.rig.player.queueTracks = SpotifyResult.Ok(listed)
@@ -663,7 +664,7 @@ class ChannelPointsSourceTest {
             runCurrent()
         }
         settle()
-        assertNull(h.rig.controller.handedOver.value)
+        assertEquals("red2", h.rig.controller.handedOver.value?.id)
         assertEquals(listOf(OutboxEntry(REWARD, "red1", CANCELED)), h.outboxed)
         assertEquals(listOf(true), h.rig.rejectedEntries.map { it.refunded })
     }

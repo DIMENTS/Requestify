@@ -171,7 +171,7 @@ class RequestIntake(
     /**
      * Resumes the paid requests the last run did not settle, as soon as pending.json can be read. When blacklist.json
      * could not be read, what it blocks and was let in meanwhile leaves the queue once it can. From now on a request that
-     * Spotify takes but never plays gets out of the way of the others ([giveUp]).
+     * Spotify takes but does not play gets out of the way of the others ([giveUp]).
      */
     fun start() {
         scope.launch {
@@ -617,22 +617,27 @@ class RequestIntake(
     }
 
     /**
-     * Spotify took [request] but will not play it: it goes to the Rejected list, and once it is on disk there it makes way
-     * for the next one. It stays with Spotify when it shows up meanwhile (then its entry leaves again), and also when the
-     * streamer took its entry off or let it in ([addAnyway]) before that.
+     * Spotify took [request] but does not play it: as soon as another request waits for it, it goes to the Rejected list, and
+     * once it is on disk there it makes way. It stays with Spotify when it shows up meanwhile or nobody waits for it any more
+     * (then its entry leaves again), and also when the streamer took its entry off or let it in ([addAnyway]) before that.
      */
     private suspend fun giveUp(request: Request) {
-        val listed = synchronized(addedAnyway) {
-            addedAnyway.remove(request.id)
-            listedOrNeedNot(request, RejectReason.Unplayable)
+        while (controller.awaitInTheWay(request.id)) {
+            val listed = synchronized(addedAnyway) {
+                addedAnyway.remove(request.id)
+                listedOrNeedNot(request, RejectReason.Unplayable)
+            }
+            if (!listed) return
+            rejected.awaitSaved()
+            var agreed = true
+            val gone = controller.giveUp(request.id) {
+                agreed = synchronized(addedAnyway) { request.id !in addedAnyway } &&
+                    (isRejected(request.id) || !isListed(request.payment, request.requester))
+                agreed
+            }
+            if (gone || !agreed) return
+            rejected.remove(request.id)
         }
-        if (!listed) return
-        rejected.awaitSaved()
-        val gone = controller.giveUp(request.id) {
-            synchronized(addedAnyway) { request.id !in addedAnyway } &&
-                (isRejected(request.id) || !isListed(request.payment, request.requester))
-        }
-        if (!gone && controller.stuck.value?.id != request.id) rejected.remove(request.id)
     }
 
     /**

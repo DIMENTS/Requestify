@@ -7,9 +7,9 @@ package nl.diments.requestify.core.playback
 private const val FULL_LIST = 15
 
 /**
- * How many songs a request may be missing after it went to Spotify again, until it counts as one that Spotify never plays.
- * With this many it still shows up behind 30 of the streamer's own songs: 20 are listed, and one song goes by before it is
- * sent again.
+ * How many songs a request may be missing after it went to Spotify again, until the next one no longer waits for it. With
+ * this many it still shows up behind 30 of the streamer's own songs: 20 are listed, and one song goes by before it is sent
+ * again.
  */
 private const val MAX_SONGS_MISSING = 10
 
@@ -21,8 +21,9 @@ private const val MAX_SONGS_MISSING = 10
  * So it is added twice at most, however long the streamer's queue is.
  *
  * It is gone when Spotify listed it before, lists fewer songs than it can, or lists others at once (the streamer cleared
- * the queue). When it is not listed for [MAX_SONGS_MISSING] songs either, Spotify takes it but never plays it ([stuck]), as
- * with an explicit song on an account that blocks those. Not thread-safe: used only under the controller's `spotifyMutex`.
+ * the queue). When it is not listed for [MAX_SONGS_MISSING] songs either it is [stuck]: Spotify takes it but never plays it,
+ * as with an explicit song on an account that blocks those, or it is behind still more of the streamer's own songs. Not
+ * thread-safe: used only under the controller's `spotifyMutex`.
  */
 internal class QueueEndBook(private val config: PlaybackConfig, private val clock: () -> Long) {
     private var requestId: String? = null
@@ -46,13 +47,19 @@ internal class QueueEndBook(private val config: PlaybackConfig, private val cloc
     /** How many songs started since the second of [copies], none of them this one. */
     private var songsMissing = 0
 
+    /** The last song that played. One that goes on after a pause, when Spotify had nothing active, did not start again. */
+    private var lastSong: String? = null
+
     /** Spotify took the request more than once, and still does not list it after [MAX_SONGS_MISSING] songs. */
     val stuck: Boolean get() = songsMissing >= MAX_SONGS_MISSING
 
     /** Spotify took the request, and does not list it although it had the time to. */
     val outOfSight: Boolean get() = stuck || (!inSight && before != null)
 
-    /** The request with [id] went to Spotify's queue. One that was [stuck] starts over: somebody asked for it again. */
+    /**
+     * The request with [id] went to Spotify's queue. One that was [stuck] starts over: somebody asked for it again, or the
+     * songs before it were gone.
+     */
     fun handedOver(id: String) {
         val again = id == requestId && !stuck
         sends = if (again && !inSight) sends + 1 else 1
@@ -80,14 +87,18 @@ internal class QueueEndBook(private val config: PlaybackConfig, private val cloc
     }
 
     /**
-     * Whether Spotify still has the request for [trackId], now that another song plays ([songPlays]), or nothing at all, and
-     * it lists [queue]. One that is [stuck] stays there: it is not sent another time.
+     * Whether Spotify still has the request for [trackId], now that another [song] plays, or nothing at all (null), and it
+     * lists [queue]. One that is [stuck] although it was sent again after each of those songs counts as there: sending it
+     * another time is no use.
      */
-    fun stillHas(trackId: String, queue: List<String>, songPlays: Boolean): Boolean {
+    fun stillHas(trackId: String, queue: List<String>, song: String?): Boolean {
         look(queue, trackId)
         if (trackId in queue) return true
-        if (songPlays && copies > 1) songsMissing++
-        if (stuck) return true
+        if (song != null && song != lastSong) {
+            lastSong = song
+            if (copies > 1) songsMissing++
+        }
+        if (stuck && copies > MAX_SONGS_MISSING) return true
         val from = before
         if (inSight || replaced || sends < 2 || (from != null && !movedOn(from, queue))) return false
         if (from != null) before = queue

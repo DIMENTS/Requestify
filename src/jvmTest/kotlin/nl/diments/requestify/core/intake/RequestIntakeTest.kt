@@ -1381,14 +1381,63 @@ class RequestIntakeTest {
 
     @Test
     fun theStreamersOwnSongThatNeverPlaysIsListedToo() = runTest {
-        val p = partsWithAStuckRequest(paidRequest("own", source = RequestSource.MANUAL))
-        assertNull(p.controller.handedOver.value)
+        val p = partsWithAStuckRequest(paidRequest("own", source = RequestSource.MANUAL), paidRequest("own2", source = RequestSource.MANUAL))
+        assertEquals("own2", p.controller.handedOver.value?.id)
         assertEquals(listOf("own" to RejectReason.Unplayable), p.rejected.entries.value.map { it.id to it.reason })
     }
 
     @Test
+    fun aRequestFarBehindTheStreamersOwnSongsPlaysWithItsRequesterWhenNobodyWaits() = runTest {
+        val p = partsWithAStuckRequest(paidRequest("p1"), upTo = 20)
+        for (n in 21..40) ownSongPlays(p, n, shows = paidRequest("p1")) // 40 songs before it: now Spotify lists it
+        p.player.plays(paidRequest("p1").track, progressMs = 1_000)
+        pass(5_000)
+        assertEquals(paidRequest("p1"), p.controller.nowPlaying.value?.request)
+        ownSongPlays(p, 41)
+        pass(10_000)
+        assertEquals(listOf(paidRequest("p1")), p.controller.history.value.map { it.request })
+        assertTrue(p.rejected.entries.value.isEmpty())
+        assertEquals(2, p.player.callsTo("addToQueue").size)
+    }
+
+    @Test
+    fun aRequestThatNeverPlaysMakesWayAsSoonAsAnotherOneCouldGo() = runTest {
+        val p = partsWithAStuckRequest(paidRequest("p1"), upTo = 15)
+        assertEquals("p1", p.controller.handedOver.value?.id, "it holds up nobody")
+        assertTrue(p.rejected.entries.value.isEmpty())
+
+        open.value = false
+        p.controller.enqueue(paidRequest("p2"))
+        runCurrent()
+        assertEquals("p1", p.controller.handedOver.value?.id, "nothing goes to Spotify while requests are closed")
+        assertTrue(p.rejected.entries.value.isEmpty())
+
+        open.value = true
+        pass(1_000)
+        assertEquals(listOf("p1"), rejectedOnDisk())
+        assertEquals("p2", p.controller.handedOver.value?.id)
+    }
+
+    @Test
+    fun aRequestThatHoldsUpNobodyAnyMoreStaysWithSpotifyUntilTheNextOne() = runTest {
+        val p = partsWithAStuckRequest(paidRequest("p1"), paidRequest("p2"), upTo = 10)
+        breakWrites("rejected.json")
+        ownSongPlays(p, 11)
+        p.controller.remove("p2")
+        healWrites("rejected.json")
+        pass(30_000)
+        assertEquals("p1", p.controller.handedOver.value?.id)
+        assertTrue(p.rejected.entries.value.isEmpty(), "not in both")
+
+        p.controller.enqueue(paidRequest("p3"))
+        pass(1_000)
+        assertEquals(listOf("p1"), rejectedOnDisk())
+        assertEquals("p3", p.controller.handedOver.value?.id)
+    }
+
+    @Test
     fun aRequestThatNeverPlaysStaysUntilRejectedIsSaved() = runTest {
-        val p = partsWithAStuckRequest(paidRequest("p1"), upTo = 10)
+        val p = partsWithAStuckRequest(paidRequest("p1"), paidRequest("p2"), upTo = 10)
         breakWrites("rejected.json")
         ownSongPlays(p, 11)
         assertEquals("p1", p.controller.handedOver.value?.id, "else a crash now would lose it")
@@ -1396,13 +1445,13 @@ class RequestIntakeTest {
 
         healWrites("rejected.json")
         pass(30_000)
-        assertNull(p.controller.handedOver.value)
+        assertEquals("p2", p.controller.handedOver.value?.id)
         assertEquals(listOf("p1"), rejectedOnDisk())
     }
 
     @Test
     fun aRequestThatShowsUpBeforeRejectedIsSavedStaysWithSpotify() = runTest {
-        val p = partsWithAStuckRequest(paidRequest("p1"), upTo = 10)
+        val p = partsWithAStuckRequest(paidRequest("p1"), paidRequest("p2"), upTo = 10)
         breakWrites("rejected.json")
         ownSongPlays(p, 11)
         ownSongPlays(p, 12, shows = paidRequest("p1"))
@@ -1414,7 +1463,7 @@ class RequestIntakeTest {
 
     @Test
     fun addAnywayBeforeRejectedIsSavedKeepsTheRequestWithSpotify() = runTest {
-        val p = partsWithAStuckRequest(paidRequest("p1"), upTo = 10)
+        val p = partsWithAStuckRequest(paidRequest("p1"), paidRequest("p2"), upTo = 10)
         breakWrites("rejected.json")
         ownSongPlays(p, 11)
         p.intake.addAnyway("p1")
@@ -1422,7 +1471,7 @@ class RequestIntakeTest {
         healWrites("rejected.json")
         pass(30_000)
         assertEquals("p1", p.controller.handedOver.value?.id, "one of it, and not lost")
-        assertTrue(p.queued().isEmpty())
+        assertEquals(listOf("p2"), p.queued().map { it.id })
         assertTrue(p.rejected.entries.value.isEmpty())
     }
 
