@@ -571,7 +571,7 @@ class PlaybackController(
     /**
      * [skip], but only while [trackId] is still the track playing: a block that took a moment never skips the song after
      * it. The last poll can be a while ago, so Spotify is asked (when it does not answer, that poll decides); right after
-     * a skip it can still report the song from before it, so that one is not skipped again. True when it skipped.
+     * a skip it can still report the song from before it, so that one is not skipped again. True when Spotify skipped it.
      */
     suspend fun skipIfPlaying(trackId: String): Boolean = spotifyMutex.withLock {
         if (liveTrackId() != trackId || skipped?.isFor(trackId) == true) return@withLock false
@@ -581,7 +581,6 @@ class PlaybackController(
             return@withLock false
         }
         skipLocked(trackId)
-        true
     }
 
     /**
@@ -641,8 +640,8 @@ class PlaybackController(
         return skipped?.isFor(itemId) == true
     }
 
-    /** Skips [trackId], the track that plays. Caller holds [spotifyMutex]. */
-    private suspend fun skipLocked(trackId: String?) {
+    /** Skips [trackId], the track that plays. True when Spotify took it. Caller holds [spotifyMutex]. */
+    private suspend fun skipLocked(trackId: String?): Boolean {
         val head = if (syncState()) withState { pickForHandOver(trackId) } else null
         if (head != null) {
             val result = handOver(head)
@@ -656,6 +655,7 @@ class PlaybackController(
         }
         upcomingBook.markStale()
         wake.trySend(Unit)
+        return result is SpotifyResult.Ok
     }
 
     /**

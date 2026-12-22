@@ -11,7 +11,7 @@ internal class SkipVotes {
         /** One more, and not enough yet. */
         Counted,
 
-        /** The one that reaches the number; there is only one per request. */
+        /** The one that reaches the number; there is only one per request, unless its skip failed ([skipFailed]). */
         Decisive,
 
         /** This viewer voted already, or the number was reached before. */
@@ -35,5 +35,11 @@ internal class SkipVotes {
             voters.size == 1 -> Vote.First
             else -> Vote.Counted
         }
+    }
+
+    /** Enough viewers voted against [requestId], but Spotify did not skip it: the next vote decides again. */
+    @Synchronized
+    fun skipFailed(requestId: String) {
+        if (requestId == this.requestId) decided = false
     }
 }

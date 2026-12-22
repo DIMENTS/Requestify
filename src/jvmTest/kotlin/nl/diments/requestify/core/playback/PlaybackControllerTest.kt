@@ -642,8 +642,12 @@ class PlaybackControllerTest {
         assertFalse(controller.skipIfPlaying("another-track"), "the song moved on meanwhile: nothing is skipped")
         assertTrue(player.callsTo("skipNext").isEmpty())
 
+        player.skipResult = SpotifyResult.Failed("HTTP 503")
+        assertFalse(controller.skipIfPlaying(trackA.id), "Spotify did not take it: the song plays on")
+
+        player.skipResult = SpotifyResult.Ok(Unit)
         assertTrue(controller.skipIfPlaying(trackA.id))
-        assertEquals(1, player.callsTo("skipNext").size)
+        assertEquals(2, player.callsTo("skipNext").size)
     }
 
     @Test

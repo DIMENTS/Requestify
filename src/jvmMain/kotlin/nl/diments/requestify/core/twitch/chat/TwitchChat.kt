@@ -342,7 +342,7 @@ class TwitchChat(
      * A vote against the song that plays, which counts for a free viewer request only: what was paid for, the
      * streamer's own music and their own adds cannot be voted away. Right after a skip it was meant for the song that is
      * over, like [skip]. Chat hears the first vote and the result; a vote that does not count gets no answer either, or
-     * chat would be full of them.
+     * chat would be full of them. When Spotify does not take the skip nothing is said, and the next vote tries again.
      */
     private suspend fun voteSkip(message: EventSubEvent.ChatMessage, twitch: TwitchSettings) {
         if (controller.justSkipped()) return
@@ -353,7 +353,11 @@ class TwitchChat(
         when (skipVotes.add(playing.id, message.chatterId, needed)) {
             SkipVotes.Vote.First -> reply(message, replies.firstSkipVote(playing.track, needed, twitch.commands.voteSkip, null))
             SkipVotes.Vote.Decisive ->
-                if (controller.skipIfPlaying(playing.track.id)) reply(message, replies.votedAway(playing.track, null))
+                if (controller.skipIfPlaying(playing.track.id)) {
+                    reply(message, replies.votedAway(playing.track, null))
+                } else {
+                    skipVotes.skipFailed(playing.id)
+                }
             SkipVotes.Vote.Counted, SkipVotes.Vote.Ignored -> Unit
         }
     }
