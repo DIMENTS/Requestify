@@ -319,6 +319,14 @@ class SavedFormatCompatTest {
         assertEquals(OverlaySettings(enabled = false), AppJson.instance.decodeFromString(Settings.serializer(), "{}").overlay, "off for who had Requestify already")
     }
 
+    /** The custom colour kept while the album art sets the colours is in settings.json under this name. */
+    @Test
+    fun lastCustomSeedIsPinned() {
+        val text = AppJson.instance.encodeToString(Settings.serializer(), Settings(lastCustomSeed = -123))
+        assertTrue(Regex(""""lastCustomSeed":\s*-123""").containsMatchIn(text), text)
+        assertEquals(null, AppJson.instance.decodeFromString(Settings.serializer(), "{}").lastCustomSeed, "old settings read")
+    }
+
     /** Which version's "Bijgewerkt" card was closed is kept in settings.json under this name. */
     @Test
     fun lastUpdateCardVersionIsPinned() {

@@ -33,6 +33,8 @@ data class Settings(
     val welcomeStep: WizardStep? = null,
     /** The overlay for OBS. */
     val overlay: OverlaySettings = OverlaySettings(),
+    /** The colour (ARGB) of the last [ThemeMode.Custom], kept while the album art sets the colours. Null: none yet. */
+    val lastCustomSeed: Int? = null,
 )
 
 /** The welcome wizard's cards, in order. Names are stable (kept in settings.json). */
