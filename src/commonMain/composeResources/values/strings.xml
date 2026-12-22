@@ -468,6 +468,7 @@
     <string name="chat_wrongsong_removed">Removed: %1$s – %2$s</string>
     <string name="chat_wrongsong_none">You have no song in the queue.</string>
     <string name="chat_skipped">Skipped: %1$s – %2$s</string>
+    <string name="chat_skip_failed">Couldn’t skip that song right now.</string>
     <string name="chat_vote_first">1 of the %1$d votes to skip %2$s – %3$s. Vote too with %4$s.</string>
     <string name="chat_voted_away">Voted away: %1$s – %2$s</string>
     <string name="chat_blacklisted">Blocked and skipped: %1$s – %2$s</string>

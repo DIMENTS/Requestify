@@ -66,6 +66,7 @@ import nl.diments.requestify.resources.chat_song_own_music
 import nl.diments.requestify.resources.chat_song_plain
 import nl.diments.requestify.resources.chat_song_requested
 import nl.diments.requestify.resources.chat_song_started
+import nl.diments.requestify.resources.chat_skip_failed
 import nl.diments.requestify.resources.chat_skipped
 import nl.diments.requestify.resources.chat_usage
 import nl.diments.requestify.resources.chat_viewer_blacklist_failed
@@ -198,6 +199,9 @@ class ChatReplies(private val lastRound: () -> Boolean = { false }) {
     /** A moderator's `!skip`: the song that was playing. */
     suspend fun skipped(track: Track, mention: String?): String =
         mentioned(mention, getString(Res.string.chat_skipped, track.name, artistsOf(track)))
+
+    /** A moderator's `!skip` that Spotify did not take: the song plays on. */
+    suspend fun skipFailed(mention: String?): String = mentioned(mention, getString(Res.string.chat_skip_failed))
 
     /** The first of the [needed] votes to skip [track], and how to join in: with [commandName]. */
     suspend fun firstSkipVote(track: Track, needed: Int, commandName: String, mention: String?): String =

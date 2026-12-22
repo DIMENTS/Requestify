@@ -148,6 +148,20 @@ class TwitchChatModTest {
         assertTrue("Skipped" in h.sends.single().message && "Charlie" in h.sends.single().message, h.sends.single().message)
     }
 
+    /** Spotify's quota is used up, or the device takes no commands: the stream still hears the song. */
+    @Test
+    fun aSkipThatSpotifyRefusesIsNotCalledSkipped() = runTest {
+        for (refusal in listOf(SpotifyResult.RateLimited(3_600_000, quota = true), SpotifyResult.Failed("HTTP 403"))) {
+            val h = harness(playing = true)
+            h.rig.player.skipResult = refusal
+            h.mod("m1", "!skip")
+            awaitUntil("reply") { h.sends.isNotEmpty() }
+            assertEquals("Couldn’t skip that song right now.", h.sends.single().message, "$refusal")
+            assertEquals(1, h.rig.player.callsTo("skipNext").size)
+            h.rig.controller.stop()
+        }
+    }
+
     @Test
     fun aSkipWhenTheMusicJustStoppedSaysNothingPlays() = runTest {
         val h = harness(playing = true)

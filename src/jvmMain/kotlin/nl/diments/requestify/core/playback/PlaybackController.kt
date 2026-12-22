@@ -664,8 +664,7 @@ class PlaybackController(
             return@withLock ChatSkip.NothingPlays
         }
         if (syncState()) settleStarted(track.id)
-        skipLocked(track.id)
-        ChatSkip.Skipped(track)
+        if (skipLocked(track.id)) ChatSkip.Skipped(track) else ChatSkip.Refused
     }
 
     /**

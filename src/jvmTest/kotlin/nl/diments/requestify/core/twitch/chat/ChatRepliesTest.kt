@@ -67,6 +67,7 @@ class ChatRepliesTest {
             add(replies.wrongSong(request, null))
             add(replies.wrongSong(null, null))
             add(replies.skipped(track, null))
+            add(replies.skipFailed(null))
             add(replies.blacklisted(track, null))
             add(replies.blockedNotSkipped(track, null))
             add(replies.blacklistFailed(null))

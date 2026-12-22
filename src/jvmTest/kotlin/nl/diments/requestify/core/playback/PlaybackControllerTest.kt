@@ -828,7 +828,7 @@ class PlaybackControllerTest {
         val player = fakePlayer()
         val controller = startAt60s(player)
         player.skipResult = SpotifyResult.Failed("HTTP 503")
-        controller.skipFromChat()
+        assertEquals(ChatSkip.Refused, controller.skipFromChat())
         player.skipResult = SpotifyResult.Ok(Unit)
         assertEquals(ChatSkip.Skipped(trackA), controller.skipFromChat(), "tried again at once")
     }

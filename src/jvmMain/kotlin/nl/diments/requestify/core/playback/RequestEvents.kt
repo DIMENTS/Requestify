@@ -53,6 +53,9 @@ sealed interface SubmitOutcome {
 sealed interface ChatSkip {
     data class Skipped(val track: Track) : ChatSkip
 
+    /** Nothing: Spotify did not take the skip. */
+    data object Refused : ChatSkip
+
     /** Nothing: a skip was taken a moment ago, and this one was for the song that one ended. */
     data object AlreadySkipped : ChatSkip
 

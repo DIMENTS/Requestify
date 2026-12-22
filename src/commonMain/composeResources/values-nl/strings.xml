@@ -468,6 +468,7 @@
     <string name="chat_wrongsong_removed">Verwijderd: %1$s – %2$s</string>
     <string name="chat_wrongsong_none">Je hebt geen nummer in de wachtrij.</string>
     <string name="chat_skipped">Overgeslagen: %1$s – %2$s</string>
+    <string name="chat_skip_failed">Kon dat nummer nu niet overslaan.</string>
     <string name="chat_vote_first">1 van de %1$d stemmen om %2$s – %3$s over te slaan. Stem mee met %4$s.</string>
     <string name="chat_voted_away">Weggestemd: %1$s – %2$s</string>
     <string name="chat_blacklisted">Geblokkeerd en overgeslagen: %1$s – %2$s</string>

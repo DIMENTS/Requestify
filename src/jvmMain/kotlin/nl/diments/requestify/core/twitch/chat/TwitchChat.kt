@@ -247,12 +247,14 @@ class TwitchChat(
         controller.snapshot().nowPlaying?.takeIf { it.kind == NowPlayingKind.Live }?.track
 
     /**
-     * Skips like the app's own skip (a request next is handed over first) and says which song it was. Without a word right
-     * after another skip: somebody was first, and the song after it was not meant ([PlaybackController.skipFromChat]).
+     * Skips like the app's own skip (a request next is handed over first) and says which song it was, or that Spotify did
+     * not take the skip. Without a word right after another skip: somebody was first, and the song after it was not
+     * meant ([PlaybackController.skipFromChat]).
      */
     private suspend fun skip(message: EventSubEvent.ChatMessage) {
         when (val skip = controller.skipFromChat()) {
             is ChatSkip.Skipped -> reply(message, replies.skipped(skip.track, null))
+            ChatSkip.Refused -> reply(message, replies.skipFailed(null))
             ChatSkip.AlreadySkipped -> Unit
             ChatSkip.NothingPlays -> reply(message, replies.song(controller.snapshot().copy(nowPlaying = null), null))
         }
