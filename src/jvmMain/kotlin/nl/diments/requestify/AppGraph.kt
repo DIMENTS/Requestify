@@ -74,6 +74,7 @@ import nl.diments.requestify.desktop.NoAutostart
 import nl.diments.requestify.core.log.Logbook
 import nl.diments.requestify.core.overlay.OVERLAY_PORT
 import nl.diments.requestify.core.overlay.Overlay
+import nl.diments.requestify.core.playback.NowPlaying
 import nl.diments.requestify.core.playback.PlaybackController
 import nl.diments.requestify.core.playback.SpotifyHealth
 import nl.diments.requestify.core.health.ConnectionProblem
@@ -256,6 +257,21 @@ class AppGraph(
     /** The window came on screen, or was hidden or minimized: Spotify is asked less while nobody looks. */
     fun onWindowShown(shown: Boolean) {
         windowShown.value = shown
+    }
+
+    /** What the tray shows of Spotify. */
+    val nowPlaying: StateFlow<NowPlaying?> get() = controller.nowPlaying
+    val spotifyHealth: StateFlow<SpotifyHealth> get() = controller.health
+
+    /** Skip and pause from the tray, one after the other as they were clicked; never on the UI thread, which calls them. */
+    private val trayCommands = CoroutineScope(scope.coroutineContext + Dispatchers.Default.limitedParallelism(1))
+
+    fun skip() {
+        trayCommands.launch { controller.skip() }
+    }
+
+    fun togglePause() {
+        trayCommands.launch { controller.togglePause() }
     }
 
     /** The streamer turned to the window: what it shows of Spotify is brought up to date. */

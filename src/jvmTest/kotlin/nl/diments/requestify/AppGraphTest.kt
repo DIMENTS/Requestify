@@ -18,6 +18,7 @@ import java.nio.file.Path
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -554,6 +555,30 @@ class AppGraphTest {
                 }
             }
         } finally {
+            scope.coroutineContext.job.cancelAndJoin()
+            ui.close()
+        }
+    }
+
+    /** The tray's menu calls on the UI thread, which must not wait for Spotify (nor Spotify for it). */
+    @Test
+    fun skippingFromTheTrayNeedsNoUiThread() = runBlocking {
+        val services = Services().apply { playingAtMs = 10_000 }
+        JsonFileStore(AppPaths(dir).settingsFile, Settings.serializer()) { Settings() }.write(Settings(spotifyClientId = "0123456789abcdef0123456789abcdef"))
+        val ui = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + ui)
+        val release = CountDownLatch(1)
+        try {
+            val graph = withContext(ui) { AppGraph(AppPaths(dir), loggedIn(), services.engine, scope) }
+            scope.launch {
+                graph.skip()
+                graph.togglePause()
+                release.await() // the UI thread is busy with something else
+            }
+            await("the skip") { "api.spotify.com/v1/me/player/next" in services.calls }
+            await("play") { "api.spotify.com/v1/me/player/play" in services.calls }
+        } finally {
+            release.countDown()
             scope.coroutineContext.job.cancelAndJoin()
             ui.close()
         }

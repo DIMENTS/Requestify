@@ -25,7 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -53,7 +53,6 @@ import nl.diments.requestify.desktop.NoticeTarget
 import nl.diments.requestify.desktop.Notifier
 import nl.diments.requestify.desktop.RunKeyAutostart
 import nl.diments.requestify.desktop.SingleInstance
-import nl.diments.requestify.desktop.TrayLabels
 import nl.diments.requestify.desktop.applyAutostartAtStart
 import nl.diments.requestify.desktop.UNINSTALL_CLEANUP_ARG
 import nl.diments.requestify.desktop.cleanUpForUninstall
@@ -62,13 +61,12 @@ import nl.diments.requestify.desktop.detachedProcess
 import nl.diments.requestify.desktop.restoreAutostartAfterReinstall
 import nl.diments.requestify.desktop.launchMode
 import nl.diments.requestify.desktop.noticeText
-import nl.diments.requestify.desktop.trayLook
+import nl.diments.requestify.desktop.trayLabels
+import nl.diments.requestify.desktop.trayLooks
 import nl.diments.requestify.desktop.windowsMessageBox
 import nl.diments.requestify.resources.Res
 import nl.diments.requestify.resources.app_name
 import nl.diments.requestify.resources.crash_fatal
-import nl.diments.requestify.resources.tray_open
-import nl.diments.requestify.resources.tray_quit
 import nl.diments.requestify.ui.AppScaffold
 import nl.diments.requestify.ui.window.awtMinimumSize
 import nl.diments.requestify.ui.window.firstWindow
@@ -202,7 +200,7 @@ fun main(args: Array<String>) {
         }
     }
     tray = AwtTray(
-        labels = runBlocking { TrayLabels(getString(Res.string.tray_open), getString(Res.string.tray_quit)) },
+        labels = runBlocking { trayLabels() },
         onOpen = { shell.showRequested() },
         onQuit = {
             quit = quit ?: appScope.quitApp(
@@ -220,6 +218,9 @@ fun main(args: Array<String>) {
             )
         },
         onMessageClick = { shell.noticeClicked(lastNoticeTarget) },
+        onSkip = graph::skip,
+        onTogglePause = graph::togglePause,
+        onMode = { mode -> graph.gate.setMode(mode) },
     )
     // A fatal error: everything stops and the window goes before the message shows (nothing runs on behind it). The
     // instance lock stays until this process ends: its last saves may still run.
@@ -232,12 +233,13 @@ fun main(args: Array<String>) {
             endForAStart = endForAStart,
         )
     }
-    appScope.launch {
-        combine(graph.problems, graph.saveHealth.problems, graph.nothingConnected) { problems, saves, nothing -> trayLook(problems, saves, nothing) }
-            .collect(tray::show)
-    }
-    // The icon is there before anything is notified (a notice at start would otherwise find no icon to show it on).
-    tray.show(runBlocking { trayLook(graph.problems.value, graph.saveHealth.problems.value, graph.nothingConnected.value) })
+    val looks = trayLooks(
+        graph.problems, graph.saveHealth.problems, graph.nothingConnected, graph.nowPlaying, graph.spotifyHealth, graph.gate.status,
+    )
+    // The icon is there before anything is notified (a notice at start would otherwise find no icon to show it on). Only
+    // then does it follow what changes, on the UI thread, so this first look never replaces a newer one.
+    tray.show(runBlocking { looks.first() })
+    appScope.launch { looks.collect(tray::show) }
     Notifier(graph.problems, graph.saveHealth.problems, graph.settings, appScope, System::currentTimeMillis, notify).start()
     if (mode == LaunchMode.AfterCrash) notify(Notice.RestartedAfterCrash)
     // "Nu bijwerken" (only allowed offline with requests closed): hand the MSI to the helper (it waits for this process

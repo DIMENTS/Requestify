@@ -549,6 +549,8 @@
     <string name="notice_close_hint_text">It’s in the system tray. Quit it from its menu there.</string>
     <string name="tray_tooltip">Requestify — %1$s</string>
     <string name="tray_cannot_save">Can’t save %1$s</string>
+    <string name="tray_open_requests">Open requests</string>
+    <string name="tray_close_requests">Close requests</string>
     <string name="tray_open">Open</string>
     <string name="tray_quit">Quit</string>
     <string name="crash_fatal">Requestify stopped after an error. Start it again.</string>
