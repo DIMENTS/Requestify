@@ -235,6 +235,57 @@ class TwitchChatModTest {
         assertTrue(h.rig.player.callsTo("skipNext").isEmpty())
     }
 
+    /** The music can play for hours while the login is gone or Spotify's quota is used up. */
+    @Test
+    fun withoutAnAnswerFromSpotifyChatNeverSaysThatNothingPlays() = runTest {
+        for (noAnswer in listOf(SpotifyResult.LoginNeeded, SpotifyResult.RateLimited(4 * 3_600_000, quota = true), SpotifyResult.Failed("timeout"))) {
+            val h = harness()
+            h.rig.player.currentlyPlayingResult = noAnswer
+            h.rig.controller.start()
+            settle()
+            h.message("s1", "!song")
+            awaitUntil("what plays") { h.sends.size == 1 }
+            h.mod("b1", "!blacklist")
+            awaitUntil("nothing to block") { h.sends.size == 2 }
+            h.rig.player.skipResult = SpotifyResult.Failed("HTTP 503")
+            h.mod("m1", "!skip")
+            awaitUntil("not skipped") { h.sends.size == 3 }
+            h.rig.player.skipResult = SpotifyResult.Ok(Unit)
+            h.mod("m2", "!skip")
+            awaitUntil("skipped") { h.sends.size == 4 }
+            assertEquals(
+                listOf(
+                    "I can’t see which song is playing right now.", "I can’t see which song is playing right now.",
+                    "Couldn’t skip that song right now.", "Skipped.",
+                ),
+                h.sends.map { it.message },
+                "$noAnswer",
+            )
+            h.rig.controller.stop()
+        }
+    }
+
+    @Test
+    fun nothingPlaysUntilSpotifyGivesNoAnswerAnymore() = runTest {
+        val h = harness()
+        h.rig.controller.start()
+        settle()
+        h.message("s1", "!song")
+        awaitUntil("nothing") { h.sends.size == 1 }
+        h.rig.player.currentlyPlayingResult = SpotifyResult.Failed("timeout")
+        testScheduler.advanceTimeBy(60_000)
+        h.message("s2", "!song")
+        awaitUntil("unknown") { h.sends.size == 2 }
+        h.rig.player.currentlyPlayingResult = SpotifyResult.Ok(null)
+        testScheduler.advanceTimeBy(60_000)
+        h.message("s3", "!song")
+        awaitUntil("nothing again") { h.sends.size == 3 }
+        assertEquals(
+            listOf("Nothing is playing.", "I can’t see which song is playing right now.", "Nothing is playing."),
+            h.sends.map { it.message },
+        )
+    }
+
     @Test
     fun aSkipWhenTheMusicJustStoppedSaysNothingPlays() = runTest {
         val h = harness(playing = true)

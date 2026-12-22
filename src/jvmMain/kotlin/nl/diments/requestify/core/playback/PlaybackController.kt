@@ -267,6 +267,9 @@ class PlaybackController(
     /** What the last settled poll found playing: a track, a local file or a podcast episode. [snapshot] reads it unlocked. */
     @Volatile private var lastItemId: String? = null
 
+    /** The last poll got no answer, or could not be settled: what is shown is older. [snapshot] reads it unlocked. */
+    @Volatile private var pollFailed = false
+
     /** When [handedOver] went to Spotify (wall time); set and cleared with it, and saved with it. */
     private var handedOverAt: Long? = null
 
@@ -624,6 +627,7 @@ class PlaybackController(
         queuePlays = requestsOpen.value && spotifyTakesRequests(),
         namelessPlays = now == null && lastItemId != null,
         handedOverOutOfSight = _handedOverOutOfSight.value,
+        pollFailed = pollFailed,
     )
 
     /** Not while a quota is used up or the login does not work: that lasts, for hours perhaps. */
@@ -683,14 +687,15 @@ class PlaybackController(
     }
 
     /**
-     * A moderator's `!skip`: [skip] of what plays now, a song (which it names), a local file or a podcast. The last poll can be a while ago, so
-     * Spotify is asked (when it does not answer, that poll decides). Within [CHAT_SKIP_GAP_MS] of a skip from anyone it
-     * does nothing: the stream runs behind, so nobody heard the next song yet, and it was for the one that is over (two
-     * moderators at once, or one of them and the Next button).
+     * A moderator's `!skip`: [skip] of what plays now, a song (which it names), a local file or a podcast. The last poll can
+     * be a while ago, so Spotify is asked. When it does not answer it skips all the same, as the Next button does: the
+     * moderator hears that something plays. Within [CHAT_SKIP_GAP_MS] of a skip from anyone it does nothing: the stream
+     * runs behind, so nobody heard the next song yet, and it was for the one that is over (two moderators at once, or one
+     * of them and the Next button).
      */
     suspend fun skipFromChat(): ChatSkip = spotifyMutex.withLock {
         if (skipped?.isWithin(CHAT_SKIP_GAP_MS) == true) return@withLock ChatSkip.AlreadySkipped
-        val shown = liveItemId() ?: return@withLock ChatSkip.NothingPlays
+        val shown = liveItemId()
         val now = player.currentlyPlaying()
         val itemId = if (now is SpotifyResult.Ok) now.value?.itemId else shown
         val track = when {
@@ -698,8 +703,8 @@ class PlaybackController(
             _nowPlaying.value?.isLongOver(clock()) == true -> null // another one plays by now
             else -> liveTrack()
         }
-        if (itemId == null) {
-            wake.trySend(Unit) // what is shown is out of date
+        if (now is SpotifyResult.Ok && itemId == null) {
+            if (shown != null) wake.trySend(Unit) // what is shown is out of date
             return@withLock ChatSkip.NothingPlays
         }
         if (syncState()) settleStarted(itemId)
@@ -938,6 +943,7 @@ class PlaybackController(
 
     private fun crashed(e: Exception): NextTick {
         wake.tryReceive() // like [failed]
+        pollFailed = true
         _health.value = SpotifyHealth.Unreachable(e.message ?: e::class.simpleName ?: "error")
         return nextTryAfterFailure()
     }
@@ -990,6 +996,7 @@ class PlaybackController(
                 settleTrackChange(itemId, spotifyQueue, (playedSince as? SpotifyResult.Ok)?.value)
             }
             _nowPlaying.value = lastPlayedBook.show(cp, playing, _nowPlaying.value, ::withPlayIntent)
+            pollFailed = false
             if (remainingMs().let { it != null && it <= config.handoverLeadMs }) pickForHandOver(itemId) else null
         }
         val handOverResult = head?.let { handOver(it) }
@@ -1255,6 +1262,7 @@ class PlaybackController(
      */
     private fun failed(result: SpotifyResult<*>): NextTick {
         wake.tryReceive()
+        pollFailed = true
         _health.value = healthOf(result)
         return if (result is SpotifyResult.RateLimited) {
             NextTick(retryAfterMs(result), deafMs = retryAfterMs(result))

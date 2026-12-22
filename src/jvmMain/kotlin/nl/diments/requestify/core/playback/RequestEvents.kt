@@ -24,6 +24,8 @@ data class PlaybackSnapshot(
     val namelessPlays: Boolean = false,
     /** Spotify does not list [handedOver] ([PlaybackController.handedOverOutOfSight]). */
     val handedOverOutOfSight: Boolean = false,
+    /** Spotify gave no answer to the last poll: without a live [nowPlaying] it is not known whether something plays. */
+    val pollFailed: Boolean = false,
 ) {
     /** Whether [request], which waits, played before: then it is there because the streamer plays it again. */
     fun playsAgain(request: Request): Boolean = history.any { it.request.origin == request.origin }
@@ -63,7 +65,10 @@ sealed interface SubmitOutcome {
 
 /** What [PlaybackController.skipFromChat] did. */
 sealed interface ChatSkip {
-    /** [track] is null when its name is not known: a local file, a podcast, or what came after a song that is long over. */
+    /**
+     * [track] is null when its name is not known: a local file, a podcast, or whatever plays while Spotify gives no answer
+     * and the last song heard of, if any, is long over.
+     */
     data class Skipped(val track: Track?) : ChatSkip
 
     /** Nothing: Spotify did not take the skip. */
@@ -72,6 +77,7 @@ sealed interface ChatSkip {
     /** Nothing: a skip was taken a moment ago, and this one was for the song that one ended. */
     data object AlreadySkipped : ChatSkip
 
+    /** Nothing: Spotify says that nothing plays. */
     data object NothingPlays : ChatSkip
 }
 

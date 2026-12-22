@@ -187,6 +187,18 @@ class ChatRepliesTest {
         assertEquals("Jij staat op #1", you(end + 90_000))
     }
 
+    /** Nor is the last-played card a sign that nothing plays then: it is from before. */
+    @Test
+    fun nothingPlaysOnlyWhenSpotifySaysSo() = runBlocking {
+        Locale.setDefault(Locale.forLanguageTag("nl-NL"))
+        suspend fun song(snapshot: PlaybackSnapshot) = ChatReplies().song(snapshot, 20_000, null)
+        for (state in listOf(snapshot(playing = null), snapshot(playing = playing.copy(kind = NowPlayingKind.LastPlayed)))) {
+            assertEquals("Er speelt niets.", song(state))
+            assertEquals("Ik kan nu niet zien welk nummer er speelt.", song(state.copy(pollFailed = true)))
+        }
+        assertTrue(song(snapshot().copy(pollFailed = true)).startsWith("Nu aan: "), "one missed answer changes nothing")
+    }
+
     @Test
     fun aViewerWithManyRequestsStillGetsAReplyThatFits() = runBlocking {
         val text = ChatReplies().queue(snapshot(*Array(80) { "u1" }), "u1", 20_000, null)

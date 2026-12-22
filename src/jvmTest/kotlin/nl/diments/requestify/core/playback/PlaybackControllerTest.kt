@@ -873,6 +873,33 @@ class PlaybackControllerTest {
         assertEquals(1, player.callsTo("skipNext").size)
     }
 
+    /** As the Next button does: the request goes first, and stays known as the one Spotify has. */
+    @Test
+    fun aModeratorsSkipWhileNothingIsKnownOfWhatPlaysStillSkips() = runTest {
+        val player = fakePlayer()
+        player.currentlyPlayingResult = SpotifyResult.LoginNeeded
+        val controller = controller(player)
+        controller.enqueue(r1)
+        controller.start()
+        runCurrent()
+        assertEquals(ChatSkip.Skipped(null), controller.skipFromChat())
+        assertEquals(listOf("addToQueue", "skipNext"), player.commands().map { it.name })
+        assertEquals(r1, controller.handedOver.value)
+    }
+
+    /** The music started since the last poll: Spotify says so. */
+    @Test
+    fun aModeratorsSkipAsksSpotifyWhenNothingPlayedAtTheLastPoll() = runTest {
+        val player = fakePlayer()
+        val controller = controller(player)
+        controller.start()
+        runCurrent()
+        assertEquals(ChatSkip.NothingPlays, controller.skipFromChat())
+        player.plays(trackB)
+        assertEquals(ChatSkip.Skipped(trackB), controller.skipFromChat())
+        assertEquals(1, player.callsTo("skipNext").size)
+    }
+
     @Test
     fun sameTrackTwiceOnlyFirstIsPlaying() = runTest {
         val shared = track("S")

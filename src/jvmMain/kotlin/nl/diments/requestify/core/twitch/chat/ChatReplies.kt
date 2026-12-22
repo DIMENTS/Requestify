@@ -144,12 +144,12 @@ class ChatReplies(private val lastRound: () -> Boolean = { false }) {
 
     /**
      * What plays at [nowMs]. While Spotify has nothing active the last-played card is not "playing". A local file or a
-     * podcast is no song this can name, nor is what came after a song that is long over ([NowPlaying.isLongOver]). A song
-     * the streamer added themselves is their own music.
+     * podcast is no song this can name, nor is whatever plays while Spotify gives no answer and the last song heard of, if
+     * any, is long over ([NowPlaying.isLongOver]). A song the streamer added themselves is their own music.
      */
     suspend fun song(snapshot: PlaybackSnapshot, nowMs: Long, mention: String?): String {
         val now = snapshot.nowPlaying?.takeIf { it.kind == NowPlayingKind.Live }
-            ?: return if (snapshot.namelessPlays) unknownSong(mention) else nothingPlays(mention)
+            ?: return if (snapshot.namelessPlays || snapshot.pollFailed) unknownSong(mention) else nothingPlays(mention)
         if (now.isLongOver(nowMs)) return unknownSong(mention)
         val name = now.track.name
         val artists = artistsOf(now.track)
