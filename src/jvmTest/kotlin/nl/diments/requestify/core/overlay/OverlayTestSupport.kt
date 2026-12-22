@@ -1,5 +1,6 @@
 package nl.diments.requestify.core.overlay
 
+import java.io.BufferedReader
 import nl.diments.requestify.core.model.Payment
 import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.RequestSource
@@ -7,6 +8,18 @@ import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.playback.NowPlaying
 import nl.diments.requestify.core.playback.NowPlayingKind
+
+/**
+ * The next line for which [wanted] holds, null at the end. A test that waits for what never comes fails after 10 s: a
+ * page hears all the time that the server is still there, so its socket's own timeout never ends the wait.
+ */
+internal fun BufferedReader.lineWhere(wanted: (String) -> Boolean): String? {
+    val deadline = System.nanoTime() + 10_000_000_000
+    return generateSequence {
+        check(System.nanoTime() < deadline) { "what this page waits for never came" }
+        readLine()
+    }.firstOrNull(wanted)
+}
 
 internal val testWords = OverlayWords(
     nowPlaying = "NOW PLAYING",

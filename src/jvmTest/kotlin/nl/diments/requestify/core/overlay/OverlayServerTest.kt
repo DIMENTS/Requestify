@@ -53,12 +53,7 @@ class OverlayServerTest {
         }
 
         /** The next line that starts with [prefix], without it; null at the end of the connection. */
-        fun next(prefix: String): String? {
-            while (true) {
-                val line = lines.readLine() ?: return null
-                if (line.startsWith(prefix)) return line.removePrefix(prefix)
-            }
-        }
+        fun next(prefix: String): String? = lines.lineWhere { it.startsWith(prefix) }?.removePrefix(prefix)
 
         /** The next state (JSON), not the page's version. */
         fun nextState(): String? = next("data: {")?.let { "{$it" }

@@ -1,10 +1,14 @@
 package nl.diments.requestify.core.overlay
 
+import java.io.BufferedReader
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -13,6 +17,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -46,23 +52,31 @@ class OverlayTest {
 
     @AfterTest fun tearDown() = scope.cancel()
 
-    private fun overlay(port: Int = 0) = Overlay(
+    private fun overlay(port: Int = 0, io: CoroutineDispatcher = Dispatchers.IO) = Overlay(
         settings, nowPlaying, handedOver, queue, gateOpen,
         palette = { art, mode -> paletteCalls += art; palette(art, mode) },
-        scope = scope, port = port, words = { testWords },
+        scope = scope, port = port, words = { testWords }, ioDispatcher = io,
     )
 
     private fun within(block: suspend () -> Unit) = runBlocking { withTimeout(20.seconds) { block() } }
 
     private suspend fun Overlay.runningPort(): Int = (status.first { it is OverlayStatus.Running } as OverlayStatus.Running).port
 
-    /** The states a page on [port] gets, until [wanted] holds for one. */
-    private fun until(port: Int, path: String = "/overlay/events", wanted: (String) -> Boolean): String =
+    /** A page on [port], for as long as [read] reads. */
+    private fun <T> page(port: Int, path: String = "/overlay/events", read: BufferedReader.() -> T): T =
         Socket(InetAddress.getByName("127.0.0.1"), port).use { socket ->
             socket.soTimeout = 10_000
             socket.getOutputStream().apply { write("GET $path HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n".toByteArray()); flush() }
-            socket.getInputStream().bufferedReader().lineSequence().first { it.startsWith("data: {") && wanted(it) }
+            read(socket.getInputStream().bufferedReader())
         }
+
+    /** The next state this page gets for which [wanted] holds. */
+    private fun BufferedReader.state(wanted: (String) -> Boolean): String =
+        lineWhere { it.startsWith("data: {") && wanted(it) } ?: throw IOException("the connection was closed")
+
+    /** The first state a page on [port] gets for which [wanted] holds. */
+    private fun until(port: Int, path: String = "/overlay/events", wanted: (String) -> Boolean): String =
+        page(port, path) { state(wanted) }
 
     @Test
     fun followsTheSetting() = within {
@@ -144,12 +158,52 @@ class OverlayTest {
             overlay.stop()
         }
         overlay.start()
-        // The end of the run before never stops this one.
-        while (true) if (runCatching { until(overlay.runningPort()) { true } }.isSuccess) break
-        delay(200)
-        until(overlay.runningPort()) { true }
+        // The port can still be that of a run before, where nobody listens any more. Only that is tried again.
+        while (true) {
+            try {
+                until(overlay.runningPort()) { true }
+                break
+            } catch (_: IOException) {
+                delay(10)
+            }
+        }
         overlay.stop()
         overlay.status.first { it == OverlayStatus.Off }
         assertFalse(scope.coroutineContext[kotlinx.coroutines.Job]!!.isCancelled, "nothing threw into the app")
+    }
+
+    /**
+     * The last steps of a run can take a while on a busy PC. A later one waits for them, also past one between them that
+     * was stopped before it began.
+     */
+    @Test
+    fun theEndOfARunNeverStopsALaterOne() = within {
+        val io = HoldingDispatcher()
+        val overlay = overlay(io = io)
+        overlay.start()
+        overlay.runningPort()
+        val end = io.holdNext()
+        overlay.stop()
+        val lastSteps = end.await()
+        overlay.start()
+        delay(100)
+        overlay.stop()
+        overlay.start()
+        delay(300) // long enough for one that does not wait
+        lastSteps.run()
+        until(overlay.runningPort()) { true }
+        overlay.stop()
+    }
+
+    /** Runs all it gets on [Dispatchers.IO], but for what [holdNext] keeps for the test to run. */
+    private class HoldingDispatcher : CoroutineDispatcher() {
+        private val held = AtomicReference<CompletableDeferred<Runnable>?>()
+
+        /** Gets the next task, which waits until the test runs it. */
+        fun holdNext() = CompletableDeferred<Runnable>().also(held::set)
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            held.getAndSet(null)?.complete(block) ?: Dispatchers.IO.dispatch(context, block)
+        }
     }
 }

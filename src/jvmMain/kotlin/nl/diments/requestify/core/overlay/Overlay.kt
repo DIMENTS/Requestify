@@ -23,6 +23,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import nl.diments.requestify.core.model.Request
@@ -79,14 +81,17 @@ class Overlay(
     private val retry = Channel<Unit>(Channel.CONFLATED)
     private var job: Job? = null
 
+    /** Held by a run until its last step, so its end never stops the server of a later one. */
+    private val running = Mutex()
+
     /** Follows the setting from now until [stop]; does nothing while it already does. */
     @Synchronized
     fun start() {
         if (job?.isActive == true) return
-        val before = job
         job = scope.launch {
-            before?.join() // its end must not stop the server started here
-            settings.map { it.overlay.enabled }.distinctUntilChanged().collectLatest { on -> if (on) serve() }
+            running.withLock {
+                settings.map { it.overlay.enabled }.distinctUntilChanged().collectLatest { on -> if (on) serve() }
+            }
         }
     }
 
