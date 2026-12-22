@@ -256,7 +256,7 @@ class TwitchChat(
             is ChatSkip.Skipped -> reply(message, replies.skipped(skip.track, null))
             ChatSkip.Refused -> reply(message, replies.skipFailed(null))
             ChatSkip.AlreadySkipped -> Unit
-            ChatSkip.NothingPlays -> reply(message, replies.song(controller.snapshot().copy(nowPlaying = null), null))
+            ChatSkip.NothingPlays -> reply(message, replies.nothingPlays(null))
         }
     }
 

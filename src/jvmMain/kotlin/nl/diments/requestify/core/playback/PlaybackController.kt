@@ -248,8 +248,8 @@ class PlaybackController(
     private var playing: Request? = null
     private var lastSaved: PersistedPlayback? = null
 
-    /** What the last settled poll found playing: a track, a local file or a podcast episode. */
-    private var lastItemId: String? = null
+    /** What the last settled poll found playing: a track, a local file or a podcast episode. [snapshot] reads it unlocked. */
+    @Volatile private var lastItemId: String? = null
 
     /** When [handedOver] went to Spotify (wall time); set and cleared with it, and saved with it. */
     private var handedOverAt: Long? = null
@@ -554,7 +554,7 @@ class PlaybackController(
      */
     fun snapshot(): PlaybackSnapshot {
         val now = _nowPlaying.value
-        return PlaybackSnapshot(_queue.value.items, _handedOver.value, now?.request, _history.value, now, requestsOpen.value)
+        return snapshotWith(playing = now?.request, now)
     }
 
     /**
@@ -597,8 +597,17 @@ class PlaybackController(
     }
 
     /** What [decide][submit] sees: the state with the request playing now. Caller holds [stateMutex]. */
-    private fun stateSnapshot() =
-        PlaybackSnapshot(_queue.value.items, _handedOver.value, playing, _history.value, _nowPlaying.value, requestsOpen.value)
+    private fun stateSnapshot() = snapshotWith(playing, _nowPlaying.value)
+
+    private fun snapshotWith(playing: Request?, now: NowPlaying?) = PlaybackSnapshot(
+        queue = _queue.value.items,
+        handedOver = _handedOver.value,
+        playing = playing,
+        history = _history.value,
+        nowPlaying = now,
+        queuePlays = requestsOpen.value,
+        namelessPlays = now == null && lastItemId != null,
+    )
 
     /**
      * Where the known request with [id] is, and about how long until it plays ([PlaybackSnapshot.waitMs]). Caller
@@ -649,22 +658,23 @@ class PlaybackController(
     }
 
     /**
-     * A moderator's `!skip`: [skip] of the song that plays now, which it names. The last poll can be a while ago, so
+     * A moderator's `!skip`: [skip] of what plays now, a song (which it names), a local file or a podcast. The last poll can be a while ago, so
      * Spotify is asked (when it does not answer, that poll decides). Within [CHAT_SKIP_GAP_MS] of a skip from anyone it
      * does nothing: the stream runs behind, so nobody heard the next song yet, and it was for the one that is over (two
      * moderators at once, or one of them and the Next button).
      */
     suspend fun skipFromChat(): ChatSkip = spotifyMutex.withLock {
         if (skipped?.isWithin(CHAT_SKIP_GAP_MS) == true) return@withLock ChatSkip.AlreadySkipped
-        val shown = liveTrack() ?: return@withLock ChatSkip.NothingPlays
+        val shown = liveItemId() ?: return@withLock ChatSkip.NothingPlays
         val now = player.currentlyPlaying()
-        val track = if (now is SpotifyResult.Ok) now.value?.track else shown
-        if (track == null) {
+        val itemId = if (now is SpotifyResult.Ok) now.value?.itemId else shown
+        val track = if (now is SpotifyResult.Ok) now.value?.track else liveTrack()
+        if (itemId == null) {
             wake.trySend(Unit) // what is shown is out of date
             return@withLock ChatSkip.NothingPlays
         }
-        if (syncState()) settleStarted(track.id)
-        if (skipLocked(track.id)) ChatSkip.Skipped(track) else ChatSkip.Refused
+        if (syncState()) settleStarted(itemId)
+        if (skipLocked(itemId)) ChatSkip.Skipped(track) else ChatSkip.Refused
     }
 
     /**

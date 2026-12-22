@@ -19,6 +19,8 @@ data class PlaybackSnapshot(
     val history: List<PlayedEntry>,
     val nowPlaying: NowPlaying?,
     val queuePlays: Boolean = true,
+    /** A local file or a podcast episode plays (or is paused), so there is no [nowPlaying]. */
+    val namelessPlays: Boolean = false,
 ) {
     /**
      * About how long, at [nowMs], until the queued request at [index] plays: the rest of the track Spotify plays now,
@@ -51,7 +53,8 @@ sealed interface SubmitOutcome {
 
 /** What [PlaybackController.skipFromChat] did. */
 sealed interface ChatSkip {
-    data class Skipped(val track: Track) : ChatSkip
+    /** [track] is null for a local file or a podcast episode: Spotify gives those no name here. */
+    data class Skipped(val track: Track?) : ChatSkip
 
     /** Nothing: Spotify did not take the skip. */
     data object Refused : ChatSkip

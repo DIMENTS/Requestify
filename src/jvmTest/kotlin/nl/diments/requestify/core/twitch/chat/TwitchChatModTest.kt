@@ -20,6 +20,7 @@ import nl.diments.requestify.core.model.RejectReason
 import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.Requester
+import nl.diments.requestify.core.spotify.CurrentlyPlaying
 import nl.diments.requestify.core.spotify.SpotifyResult
 import nl.diments.requestify.core.twitch.eventsub.EventSubEvent
 
@@ -160,6 +161,39 @@ class TwitchChatModTest {
             assertEquals(1, h.rig.player.callsTo("skipNext").size)
             h.rig.controller.stop()
         }
+    }
+
+    /** Spotify gives such an item no name, but the app's own Next button skips it too. */
+    @Test
+    fun aLocalFileOrAPodcastCanBeSkippedAndIsNotCalledNothing() = runTest {
+        val h = harness()
+        h.rig.player.currentlyPlayingResult = SpotifyResult.Ok(CurrentlyPlaying(null, 10_000, true, 200_000, "spotify:local:mine"))
+        h.rig.controller.start()
+        settle()
+        h.message("s1", "!song")
+        awaitUntil("what plays") { h.sends.size == 1 }
+        assertEquals("I can’t see which song is playing right now.", h.sends.last().message)
+        h.mod("b1", "!blacklist")
+        awaitUntil("nothing to block") { h.sends.size == 2 }
+        assertEquals("I can’t see which song is playing right now.", h.sends.last().message)
+
+        h.mod("m1", "!skip")
+        awaitUntil("skipped") { h.sends.size == 3 }
+        assertEquals("Skipped.", h.sends.last().message)
+        assertEquals(1, h.rig.player.callsTo("skipNext").size)
+    }
+
+    /** A song came on since the last poll, and Spotify says so: that one is skipped, by its name. */
+    @Test
+    fun aSkipRightAfterALocalFileNamesTheSongThatPlaysNow() = runTest {
+        val h = harness()
+        h.rig.player.currentlyPlayingResult = SpotifyResult.Ok(CurrentlyPlaying(null, 10_000, true, 200_000, "spotify:local:mine"))
+        h.rig.controller.start()
+        settle()
+        h.rig.player.plays(h.rig.track(idC, "Charlie"))
+        h.mod("m1", "!skip")
+        awaitUntil("skipped") { h.sends.size == 1 }
+        assertEquals("Skipped: Charlie – Artist Charlie", h.sends.last().message)
     }
 
     @Test

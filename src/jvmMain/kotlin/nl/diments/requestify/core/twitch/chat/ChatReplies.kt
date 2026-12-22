@@ -66,8 +66,10 @@ import nl.diments.requestify.resources.chat_song_own_music
 import nl.diments.requestify.resources.chat_song_plain
 import nl.diments.requestify.resources.chat_song_requested
 import nl.diments.requestify.resources.chat_song_started
+import nl.diments.requestify.resources.chat_song_unknown
 import nl.diments.requestify.resources.chat_skip_failed
 import nl.diments.requestify.resources.chat_skipped
+import nl.diments.requestify.resources.chat_skipped_no_name
 import nl.diments.requestify.resources.chat_usage
 import nl.diments.requestify.resources.chat_viewer_blacklist_failed
 import nl.diments.requestify.resources.chat_viewer_blacklisted
@@ -134,10 +136,13 @@ class ChatReplies(private val lastRound: () -> Boolean = { false }) {
         return mentioned(mention, text)
     }
 
-    /** What plays now. While Spotify has nothing active the last-played card is not "playing". */
+    /**
+     * What plays now. While Spotify has nothing active the last-played card is not "playing", and a local file or a podcast
+     * is no song this can name.
+     */
     suspend fun song(snapshot: PlaybackSnapshot, mention: String?): String {
         val now = snapshot.nowPlaying?.takeIf { it.kind == NowPlayingKind.Live }
-            ?: return mentioned(mention, getString(Res.string.chat_song_nothing))
+            ?: return if (snapshot.namelessPlays) unknownSong(mention) else nothingPlays(mention)
         val name = now.track.name
         val artists = artistsOf(now.track)
         val requester = now.request?.requester
@@ -148,6 +153,10 @@ class ChatReplies(private val lastRound: () -> Boolean = { false }) {
         }
         return mentioned(mention, text)
     }
+
+    suspend fun nothingPlays(mention: String?): String = mentioned(mention, getString(Res.string.chat_song_nothing))
+
+    private suspend fun unknownSong(mention: String?): String = mentioned(mention, getString(Res.string.chat_song_unknown))
 
     /**
      * The request handed over to Spotify, then the next [QUEUE_ITEMS] numbered, then where the asker's own requests
@@ -196,9 +205,11 @@ class ChatReplies(private val lastRound: () -> Boolean = { false }) {
         },
     )
 
-    /** A moderator's `!skip`: the song that was playing. */
-    suspend fun skipped(track: Track, mention: String?): String =
-        mentioned(mention, getString(Res.string.chat_skipped, track.name, artistsOf(track)))
+    /** A moderator's `!skip`: the song that was playing, or null for a local file or a podcast. */
+    suspend fun skipped(track: Track?, mention: String?): String = mentioned(
+        mention,
+        if (track == null) getString(Res.string.chat_skipped_no_name) else getString(Res.string.chat_skipped, track.name, artistsOf(track)),
+    )
 
     /** A moderator's `!skip` that Spotify did not take: the song plays on. */
     suspend fun skipFailed(mention: String?): String = mentioned(mention, getString(Res.string.chat_skip_failed))

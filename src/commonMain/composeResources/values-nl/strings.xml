@@ -458,6 +458,7 @@
     <string name="chat_song_own_music">Nu aan: %1$s – %2$s (de eigen muziek van de streamer)</string>
     <string name="chat_song_plain">Nu aan: %1$s – %2$s</string>
     <string name="chat_song_nothing">Er speelt niets.</string>
+    <string name="chat_song_unknown">Ik kan nu niet zien welk nummer er speelt.</string>
     <string name="chat_song_started">je nummer speelt nu: %1$s – %2$s</string>
     <string name="chat_queue_next">Straks: %1$s – %2$s</string>
     <string name="chat_queue_item">%1$d. %2$s – %3$s</string>
@@ -468,6 +469,7 @@
     <string name="chat_wrongsong_removed">Verwijderd: %1$s – %2$s</string>
     <string name="chat_wrongsong_none">Je hebt geen nummer in de wachtrij.</string>
     <string name="chat_skipped">Overgeslagen: %1$s – %2$s</string>
+    <string name="chat_skipped_no_name">Overgeslagen.</string>
     <string name="chat_skip_failed">Kon dat nummer nu niet overslaan.</string>
     <string name="chat_vote_first">1 van de %1$d stemmen om %2$s – %3$s over te slaan. Stem mee met %4$s.</string>
     <string name="chat_voted_away">Weggestemd: %1$s – %2$s</string>
