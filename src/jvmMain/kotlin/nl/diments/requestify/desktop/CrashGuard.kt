@@ -39,8 +39,10 @@ data class RunMarker(
  * `crash/<time>.txt` (the newest [keepFiles] are kept), and ends the broken process: a half-alive app is worse than a
  * restart, and the music keeps playing in Spotify meanwhile. An installed app starts itself again once ([relaunch] with
  * `--after-crash`); a second crash within [restartWindowMs] of such a restart (or a crash without a launcher, under
- * `gradlew run`) stops for good with a message instead ([showFatal]), so it can never loop. The running marker tells
- * the next start that this run did not end properly; Quit, Windows shutting down and logging off are orderly ends.
+ * `gradlew run`, or a restart that fails) stops for good with a message instead ([showFatal]), so it can never loop. The
+ * crash file is only for diagnosis: one that cannot be written (a full disk) never costs the restart or the message. The
+ * running marker tells the next start that this run did not end properly; Quit, Windows shutting down and logging off are
+ * orderly ends.
  */
 class CrashGuard(
     private val dir: Path,
@@ -174,14 +176,22 @@ class CrashGuard(
             crashing = true
         }
         try {
-            val file = writeCrashFile(t)
+            val file = try {
+                writeCrashFile(t)
+            } catch (_: Throwable) {
+                null
+            }
             synchronized(lock) { marker }?.let { write(it.copy(crashFile = file)) }
                 ?: write(RunMarker(clock(), clock(), crashFile = file, runId = runId))
             val exe = installation.launcherExe
             val loop = mode == LaunchMode.AfterCrash && clock() - (synchronized(lock) { marker }?.startedAtEpochMs ?: 0) < restartWindowMs
-            if (exe != null && !loop) {
+            val restarted = exe != null && !loop && try {
                 relaunch(listOf(exe.toString(), AFTER_CRASH_ARG))
-            } else {
+                true
+            } catch (_: Throwable) {
+                false
+            }
+            if (!restarted) {
                 try {
                     beforeFatal()
                 } catch (_: Throwable) {
@@ -208,15 +218,19 @@ class CrashGuard(
         return CoroutineExceptionHandler { _, t -> onUncaught(t) }
     }
 
-    /** Writes the crash file and keeps the newest [keepFiles]; returns its name. */
+    /** Writes the crash file and keeps the newest [keepFiles] (an old one that cannot go stays); returns its name. */
     private fun writeCrashFile(t: Throwable): String {
         Files.createDirectories(crashDir)
         val name = "${FILE_TIME.format(Instant.ofEpochMilli(clock()))}.txt"
         val trace = StringWriter().also { t.printStackTrace(PrintWriter(it)) }
         Files.writeString(crashDir.resolve(name), "$t\nRequestify $version, ${Instant.ofEpochMilli(clock())}\n\n$trace")
-        Files.list(crashDir).use { files ->
-            files.filter { it.fileName.toString().endsWith(".txt") }.sorted(Comparator.reverseOrder()).skip(keepFiles.toLong())
-                .forEach { Files.deleteIfExists(it) }
+        try {
+            Files.list(crashDir).use { files ->
+                files.filter { it.fileName.toString().endsWith(".txt") }.sorted(Comparator.reverseOrder()).skip(keepFiles.toLong())
+                    .forEach { Files.deleteIfExists(it) }
+            }
+        } catch (_: Exception) {
+            // another program holds one: a later crash cleans it up
         }
         return name
     }

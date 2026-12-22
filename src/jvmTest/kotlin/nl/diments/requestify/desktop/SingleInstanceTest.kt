@@ -9,6 +9,7 @@ import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -41,6 +42,13 @@ class SingleInstanceTest {
             Thread.sleep(10)
         }
         return condition()
+    }
+
+    @Test
+    fun aPortFileThatCannotBeWrittenDoesNotStopTheStart() {
+        dir.resolve("instance.port").createDirectories() // like a full disk: a later start then cannot ask this one to show itself
+        assertIs<InstanceStart.First>(start(), "a restart after a crash must not fail on it")
+        assertEquals(InstanceStart.AlreadyRunning, start(askToShow = false), "and it is still the only one")
     }
 
     @Test

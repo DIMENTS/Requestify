@@ -97,7 +97,11 @@ class SingleInstance(private val dir: Path) {
         server.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), 0))
         val token = UUID.randomUUID().toString()
         val quitting = AtomicBoolean(false)
-        Files.writeString(portFile, "${server.localPort} $token")
+        try {
+            Files.writeString(portFile, "${server.localPort} $token")
+        } catch (_: IOException) {
+            // a full disk, say: a later start cannot ask this one to show its window, but the lock still holds it back
+        }
         val listener = Thread({
             while (!server.isClosed) {
                 try {
