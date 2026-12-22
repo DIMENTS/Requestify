@@ -67,6 +67,11 @@ data class GateStatus(
     val inGrace: Boolean = false,
     /** Not [open], but the queue plays on. */
     val lastRound: Boolean = false,
+    /**
+     * Closed only until the stream is back, or until Twitch confirms it after a restart: closing by hand still changes
+     * something then, as requests would open or the last round would go on.
+     */
+    val closedForNow: Boolean = false,
 ) {
     val mode: RequestsMode
         get() = when {
@@ -571,6 +576,7 @@ class RequestsGate(
         clearPostponed = clearPostponed,
         inGrace = offlineSinceMs != null,
         lastRound = mode(twitch) == RequestsMode.LastRound,
+        closedForNow = twitch && closedForNow(),
     )
 }
 

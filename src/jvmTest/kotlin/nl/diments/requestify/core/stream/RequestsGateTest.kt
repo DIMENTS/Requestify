@@ -1091,6 +1091,38 @@ class RequestsGateTest {
     }
 
     @Test
+    fun onlyAStreamThatMayComeBackLeavesRequestsClosedForNow() = runTest {
+        val first = appScope()
+        val gate = gate(scope = first)
+        gate.onLive(true)
+        assertFalse(gate.status.value.closedForNow, "open")
+        gate.onLive(false)
+        assertTrue(gate.status.value.closedForNow, "they open again when the stream is back")
+        gate.setMode(RequestsMode.Closed)
+        assertFalse(gate.status.value.closedForNow, "closed for good")
+        gate.onLive(true)
+        assertEquals(RequestsMode.Closed, gate.status.value.mode)
+        assertFalse(gate.status.value.closedForNow)
+
+        gate.setMode(RequestsMode.LastRound)
+        gate.onLive(false)
+        assertTrue(gate.status.value.closedForNow, "the last round goes on when the stream is back")
+        wait(grace)
+        assertFalse(gate.status.value.closedForNow, "the stream ended")
+        gate.onLive(true)
+        runCurrent()
+        first.cancel()
+
+        val twitch = MutableStateFlow(true)
+        val after = gate(twitch = twitch)
+        assertTrue(after.status.value.closedForNow, "Twitch did not say yet that the stream is live")
+        twitch.value = false
+        runCurrent()
+        after.setMode(RequestsMode.Closed)
+        assertFalse(after.status.value.closedForNow, "without Twitch closed is closed")
+    }
+
+    @Test
     fun aLastRoundAfterALateOpenLeavesTheClearToTheRealClose() = runTest {
         val gate = gate()
         gate.onLive(true)

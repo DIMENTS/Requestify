@@ -45,6 +45,8 @@ data class TrayLook(
     val statusLine: String,
     val player: TrayPlayer = TrayPlayer(),
     val mode: RequestsMode = RequestsMode.Closed,
+    /** [GateStatus.closedForNow]. */
+    val closedForNow: Boolean = false,
 )
 
 /** What the tray's menu shows of Spotify; [title] is null while nothing plays. */
@@ -94,9 +96,9 @@ fun trayLooks(
 ): Flow<TrayLook> = combine(
     combine(problems, saveProblems, nothingConnected, ::Triple),
     combine(nowPlaying, health, ::trayPlayer).distinctUntilChanged(),
-    gate.map { it.mode }.distinctUntilChanged(),
-) { (problems, saves, nothing), player, mode ->
-    trayLook(problems, saves, nothing).copy(player = player, mode = mode)
+    gate.map { it.mode to it.closedForNow }.distinctUntilChanged(),
+) { (problems, saves, nothing), player, (mode, closedForNow) ->
+    trayLook(problems, saves, nothing).copy(player = player, mode = mode, closedForNow = closedForNow)
 }.distinctUntilChanged()
 
 /**
@@ -168,7 +170,10 @@ enum class TrayItem(val startsGroup: Boolean = false) {
 /** A line that is not [enabled] is grey: it only tells something, or makes no sense now. */
 data class TrayLine(val label: String, val enabled: Boolean = true)
 
-/** What each line of the menu says for [look]. How requests stand already cannot be chosen again. */
+/**
+ * What each line of the menu says for [look]. How requests stand already cannot be chosen again, unless they are only
+ * closed for now: closing them then keeps them closed.
+ */
 fun trayMenu(look: TrayLook, labels: TrayLabels): Map<TrayItem, TrayLine> = TrayItem.entries.associateWith { item ->
     when (item) {
         TrayItem.Status -> TrayLine(look.statusLine, enabled = false)
@@ -177,7 +182,7 @@ fun trayMenu(look: TrayLook, labels: TrayLabels): Map<TrayItem, TrayLine> = Tray
         TrayItem.PlayPause -> TrayLine(if (look.player.isPlaying) labels.pause else labels.play, look.player.canPlay)
         TrayItem.OpenRequests -> TrayLine(labels.openRequests, look.mode != RequestsMode.Open)
         TrayItem.LastRound -> TrayLine(labels.lastRound, look.mode != RequestsMode.LastRound)
-        TrayItem.CloseRequests -> TrayLine(labels.closeRequests, look.mode != RequestsMode.Closed)
+        TrayItem.CloseRequests -> TrayLine(labels.closeRequests, look.mode != RequestsMode.Closed || look.closedForNow)
         TrayItem.Open -> TrayLine(labels.open)
         TrayItem.Quit -> TrayLine(labels.quit)
     }

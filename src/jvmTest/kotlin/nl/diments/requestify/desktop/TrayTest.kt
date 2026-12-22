@@ -96,6 +96,12 @@ class TrayTest {
         assertTrue("(Last round)" in menu(look(mode = RequestsMode.LastRound)))
     }
 
+    /** In a drop, or before Twitch answered after a start: who wants no more requests then need not wait for the stream. */
+    @Test
+    fun requestsThatAreOnlyClosedForNowCanStillBeClosed() {
+        assertEquals(listOf("Open requests", "Last round", "Close requests"), menu(look().copy(closedForNow = true)).slice(6..8))
+    }
+
     @Test
     fun aPausedSongCanPlayOnAndTheLastPlayedOneAgain() {
         val paused = trayPlayer(song.copy(isPlaying = false), SpotifyHealth.Ok)
@@ -141,10 +147,16 @@ class TrayTest {
         gate.value = gate.value.copy(open = false, lastRound = true)
         runCurrent()
         assertEquals(RequestsMode.LastRound, looks.last().mode)
+        gate.value = gate.value.copy(lastRound = false, closedForNow = true)
+        runCurrent()
+        assertTrue(looks.last().closedForNow)
+        gate.value = gate.value.copy(closedForNow = false)
+        runCurrent()
+        assertFalse(looks.last().closedForNow, "closed by hand since")
         problems.value = listOf(ConnectionProblem.TwitchLoginNeeded)
         runCurrent()
         assertTrue(looks.last().warning)
-        assertEquals(4, looks.size)
+        assertEquals(6, looks.size)
     }
 
     @Test
