@@ -52,6 +52,12 @@ sealed interface TwitchLoginState {
 
     /** The streamer's code was approved by the connected bot account (the browser was still logged in as the bot). */
     data object BotAccount : TwitchLoginState
+
+    /**
+     * "Log in again as [expected]" was approved by [login]: another account in the streamer's browser, or somebody who
+     * read the code from the screen. Nothing was saved; switching accounts goes through logging out.
+     */
+    data class OtherAccount(val login: String, val expected: String) : TwitchLoginState
 }
 
 /** The seven chat commands, in the order the card shows them. */
@@ -201,14 +207,19 @@ class TwitchSetupViewModel(
                     return@launch
                 }
                 _login.value = TwitchLoginState.ShowingCode(code)
-                // The connected bot is never the streamer's own login (a browser still logged in as the bot).
+                // The connected bot is never the streamer's own login (a browser still logged in as the bot), and
+                // logging in again never replaces the account that is set up: whoever approves the code decides it.
                 val bot = store.settings.value.twitch.bot?.userId
-                _login.value = when (val result = auth.awaitDeviceLogin(code, accept = { it != bot })) {
+                val expected = store.settings.value.twitch.account
+                val accept = { id: String -> id != bot && (expected == null || id == expected.userId) }
+                _login.value = when (val result = auth.awaitDeviceLogin(code, accept)) {
                     // Past this point the user has confirmed: the account step is not cut short by a cancel.
                     is DeviceLoginResult.Success ->
                         if (withContext(NonCancellable) { saveAccount(result) }) TwitchLoginState.Idle else TwitchLoginState.Failed
                     DeviceLoginResult.Expired -> TwitchLoginState.Expired
-                    is DeviceLoginResult.WrongAccount -> TwitchLoginState.BotAccount
+                    is DeviceLoginResult.WrongAccount ->
+                        if (result.userId == bot || expected == null) TwitchLoginState.BotAccount
+                        else TwitchLoginState.OtherAccount(result.login, expected.displayName)
                     is DeviceLoginResult.Failed -> TwitchLoginState.Failed
                 }
             } catch (e: CancellationException) {

@@ -191,6 +191,13 @@ class TwitchCardTest {
     }
 
     @Test
+    fun aLoginAsSomebodyElseSaysWhoAndHowToSwitch() = runDesktopComposeUiTest(width = 900, height = 900) {
+        setContent { RequestifyTheme(BrandSeed, dark = true) { LoginErrorText(TwitchLoginState.OtherAccount("amod", "DIMENTS")) } }
+        onNodeWithText("That was a login for amod, not DIMENTS.", substring = true).assertIsDisplayed()
+        onNodeWithText("log out here first", substring = true).assertIsDisplayed()
+    }
+
+    @Test
     fun anAccountWhoseLoginIsGoneIsNotConnected() = runDesktopComposeUiTest(width = 900, height = 900) {
         // The account is set up, but there is no working login (the saved one could not be read, or was rolled back).
         show(parts(loggedIn = false, account = affiliate))

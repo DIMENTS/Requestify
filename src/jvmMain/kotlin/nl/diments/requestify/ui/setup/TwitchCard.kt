@@ -91,6 +91,7 @@ import nl.diments.requestify.resources.twitch_login_again_as
 import nl.diments.requestify.resources.twitch_login_expired
 import nl.diments.requestify.resources.twitch_login_failed
 import nl.diments.requestify.resources.twitch_login_is_bot
+import nl.diments.requestify.resources.twitch_login_other_account
 import nl.diments.requestify.resources.twitch_open_browser
 import nl.diments.requestify.resources.twitch_permission_everyone
 import nl.diments.requestify.resources.twitch_permission_followers
@@ -272,6 +273,7 @@ internal fun LoginErrorText(login: TwitchLoginState) {
         TwitchLoginState.Failed -> ErrorText(stringResource(Res.string.twitch_login_failed))
         TwitchLoginState.Unreachable -> ErrorText(stringResource(Res.string.twitch_unreachable))
         TwitchLoginState.BotAccount -> ErrorText(stringResource(Res.string.twitch_login_is_bot))
+        is TwitchLoginState.OtherAccount -> ErrorText(stringResource(Res.string.twitch_login_other_account, login.login, login.expected))
         else -> Unit
     }
 }

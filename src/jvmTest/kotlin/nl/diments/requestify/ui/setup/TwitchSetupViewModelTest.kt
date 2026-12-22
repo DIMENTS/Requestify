@@ -334,6 +334,40 @@ class TwitchSetupViewModelTest {
         }
     }
 
+    /** "Log in again as DIMENTS", approved by somebody else: another account of the streamer, or a viewer who saw the code. */
+    @Test
+    fun loggingInAgainRefusesAnotherAccount() = runTest {
+        for (status in listOf("the login is dead", "the login is gone")) {
+            val p = parts(loggedIn = status == "the login is dead", account = account) {
+                userId = "99"
+                login = "amod"
+            }
+            p.auth.markLoginNeeded("Twitch refused the login")
+            p.vm.onLogin()
+            runCurrent()
+            advanceTimeBy(10.seconds)
+            runCurrent()
+
+            assertEquals(account, p.settings.settings.value.twitch.account, "$status: the streamer's account stays")
+            assertEquals(TwitchLoginState.OtherAccount(login = "amod", expected = "DIMENTS"), p.vm.login.value, status)
+            assertTrue(p.auth.status.value != TwitchAuthStatus.LoggedIn, status)
+        }
+    }
+
+    @Test
+    fun loggingInAgainAsTheSameAccountWorks() = runTest {
+        val p = parts(loggedIn = true, account = account.copy(displayName = "Old name"))
+        p.auth.markLoginNeeded("Twitch refused the login")
+        p.vm.onLogin()
+        runCurrent()
+        advanceTimeBy(10.seconds)
+        runCurrent()
+
+        assertEquals(TwitchLoginState.Idle, p.vm.login.value)
+        assertEquals(TwitchAuthStatus.LoggedIn, p.auth.status.value)
+        assertEquals(account, p.settings.settings.value.twitch.account)
+    }
+
     /** The reverse mistake: the browser is still logged in as the bot, and the streamer's own login is approved there. */
     @Test
     fun theStreamersLoginRefusesTheBotAccount() = runTest {
