@@ -384,6 +384,32 @@ class TwitchSetupViewModelTest {
     }
 
     @Test
+    fun aRefusedEarlierStepSaysNothingAboutTheSameCostClickedAgain() = runTest {
+        val p = costParts()
+        val answer = CompletableDeferred<Unit>()
+        p.helix.updateGate = answer
+        p.helix.updateStatus = 403
+        p.vm.onRewardCost(::stepUp)
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        assertEquals(listOf(550), p.sentCosts, "sent, and Twitch has not answered yet")
+
+        p.vm.onRewardCost(::stepUp)
+        p.vm.onRewardCost(::stepDown)
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals(550, p.vm.pendingRewardCost.value, "still to be sent, so the next click counts from it")
+        assertNull(p.vm.rewardProblem.value)
+
+        p.helix.updateStatus = 200
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        assertEquals(550, p.savedCost)
+        assertNull(p.vm.pendingRewardCost.value)
+        assertNull(p.vm.rewardProblem.value)
+    }
+
+    @Test
     fun aCostTwitchRefusesGoesBackAndSaysSo() = runTest {
         val p = costParts()
         p.helix.updateStatus = 403

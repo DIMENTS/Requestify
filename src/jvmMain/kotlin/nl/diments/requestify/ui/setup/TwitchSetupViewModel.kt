@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -468,6 +469,7 @@ class TwitchSetupViewModel(
             delay(REWARD_COST_SETTLE_MS)
             // A newer click waits for this answer instead of cutting it off, and then this job no longer has a say.
             val result = withContext(NonCancellable) { rewards.edit(title = null, cost = cost, prompt = null) }
+            ensureActive()
             _rewardProblem.value = result.problem()
             _pendingRewardCost.compareAndSet(cost, null)
         }
