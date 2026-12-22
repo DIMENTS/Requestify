@@ -86,7 +86,7 @@ private fun requestsWord(rest: String): RequestsWord? = when (rest.takeWhile { !
 
 private fun blacklistTarget(text: String): BlacklistTarget = when {
     text.isEmpty() -> BlacklistTarget.PlayingSong
-    text.any { it.isWhitespace() } -> BlacklistTarget.Unclear
+    text == "@" || text.any { it.isWhitespace() } -> BlacklistTarget.Unclear
     text.startsWith("@") -> BlacklistTarget.Viewer(text.drop(1))
     else -> text.removePrefix("#").toIntOrNull()?.let(BlacklistTarget::Position) ?: BlacklistTarget.Unclear
 }

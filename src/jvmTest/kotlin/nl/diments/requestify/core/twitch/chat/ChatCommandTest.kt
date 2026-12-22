@@ -75,7 +75,7 @@ class ChatCommandTest {
         assertEquals(BlacklistTarget.Position(3), target(" 3"))
         assertEquals(BlacklistTarget.Position(3), target(" #3"))
         assertEquals(BlacklistTarget.Viewer("Some_Viewer"), target(" @Some_Viewer"))
-        for (unclear in listOf("3 doors down", "@viewer now", "viewer", "this song", "#", "99999999999")) {
+        for (unclear in listOf("3 doors down", "@viewer now", "@", "viewer", "this song", "#", "99999999999")) {
             assertEquals(BlacklistTarget.Unclear, target(" $unclear"), unclear)
         }
     }
