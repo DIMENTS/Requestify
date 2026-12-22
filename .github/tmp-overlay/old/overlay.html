@@ -1,0 +1,34 @@
+<!doctype html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>Requestify</title>
+    <link rel="stylesheet" href="/overlay/overlay.css">
+    <script src="/overlay/overlay.js" defer></script>
+</head>
+<body>
+<main id="card" class="card" hidden>
+    <div class="art" id="art">
+        <svg class="note" viewBox="0 0 24 24" aria-hidden="true"><path d="M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z"/></svg>
+    </div>
+    <div class="about">
+        <p class="label" id="now-label"></p>
+        <div class="track" id="track">
+            <p class="title" id="title" dir="auto"></p>
+            <p class="artist" id="artist" dir="auto"></p>
+        </div>
+        <div class="line" id="line"></div>
+    </div>
+    <div class="progress">
+        <svg class="wave" id="wave" aria-hidden="true"><path class="ahead" id="ahead"/><path class="played" id="played"/><circle class="end" id="end"/></svg>
+        <p class="times"><span id="elapsed"></span><span id="duration"></span></p>
+    </div>
+    <section class="next" id="next" hidden>
+        <p class="label" id="next-label"></p>
+        <ol class="rows" id="rows"></ol>
+    </section>
+</main>
+</body>
+</html>

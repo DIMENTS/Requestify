@@ -1,4 +1,4 @@
-# Temporary: the README's screenshots, made on Windows (its fonts), and the tests there. Removed again with the images.
+# Temporary: the README's pictures of the overlay, made on Windows (its fonts). Removed again with the images.
 name: Screenshots (temporary)
 
 on:
@@ -10,26 +10,10 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-      - name: Test
-        shell: pwsh
-        run: .\gradlew.bat jvmTest --continue
-
   screenshots:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
       - name: Overlay
         shell: pwsh
         run: |
@@ -37,17 +21,9 @@ jobs:
           npm install --prefix $env:RUNNER_TEMP/pw playwright-core@1.56.1 --no-audit --no-fund
           $env:PLAYWRIGHT = "$env:RUNNER_TEMP/pw/node_modules/playwright-core"
           node .github/tmp-overlay/overlay.js src/jvmMain/resources/overlay .github/tmp-overlay shots msedge
-      - name: App
-        shell: pwsh
-        env:
-          REQUESTIFY_SCREENSHOTS: shots
-        run: .\gradlew.bat jvmTest --tests "*ReadmeScreenshots*" --rerun
-      - uses: actions/upload-artifact@v4
-        with:
-          name: shots
-          path: shots
+          node .github/tmp-overlay/compare.js .github/tmp-overlay/old src/jvmMain/resources/overlay .github/tmp-overlay shots/cmp
       - name: The same in the log
         shell: bash
         run: |
-          tar -czf shots.tgz shots && ls -la shots/* shots.tgz
+          tar -czf shots.tgz shots && ls -la shots.tgz
           echo "SHOTS-BEGIN"; base64 -w 4000 shots.tgz | sed 's/^/SHOT:/'; echo "SHOTS-END"
