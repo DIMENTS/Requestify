@@ -21,9 +21,7 @@ import io.ktor.client.engine.mock.respondError
 import io.ktor.http.HttpStatusCode
 import java.nio.file.Path
 import java.util.Locale
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -42,6 +40,7 @@ import nl.diments.requestify.core.settings.TwitchSettings
 import nl.diments.requestify.core.settings.WizardStep
 import nl.diments.requestify.core.storage.AppPaths
 import nl.diments.requestify.core.storage.JsonFileStore
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.desktop.Autostart
 import nl.diments.requestify.desktop.AutostartState
 import nl.diments.requestify.ui.AppScaffold
@@ -49,7 +48,7 @@ import nl.diments.requestify.ui.Destination
 import nl.diments.requestify.ui.theme.BrandSeed
 import nl.diments.requestify.ui.theme.RequestifyTheme
 
-@OptIn(ExperimentalTestApi::class, ExperimentalPathApi::class)
+@OptIn(ExperimentalTestApi::class)
 class WelcomeWizardTest {
     private val originalLocale = Locale.getDefault()
     private lateinit var dir: Path
@@ -62,7 +61,7 @@ class WelcomeWizardTest {
 
     @AfterTest fun tearDown() {
         scope.cancel()
-        dir.deleteRecursively()
+        dir.deleteTestDir()
         Locale.setDefault(originalLocale)
     }
 
@@ -254,7 +253,7 @@ class WelcomeWizardTest {
 }
 
 /** The wizard in a maximized window: the card keeps a calm height and the card with its dots sits in the middle. */
-@OptIn(ExperimentalTestApi::class, ExperimentalPathApi::class)
+@OptIn(ExperimentalTestApi::class)
 class WelcomeWizardTallWindowTest {
     private val originalLocale = Locale.getDefault()
     private lateinit var dir: Path
@@ -267,7 +266,7 @@ class WelcomeWizardTallWindowTest {
 
     @AfterTest fun tearDown() {
         scope.cancel()
-        dir.deleteRecursively()
+        dir.deleteTestDir()
         Locale.setDefault(originalLocale)
     }
 

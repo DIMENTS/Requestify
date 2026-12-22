@@ -2,9 +2,7 @@ package nl.diments.requestify.core.twitch.chat
 
 import java.nio.file.Path
 import java.util.Locale
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -20,6 +18,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import nl.diments.requestify.core.settings.setForTest
 import nl.diments.requestify.core.storage.JsonFileStore
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.stream.GateEvent
 import nl.diments.requestify.core.stream.RequestsGate
@@ -28,7 +27,7 @@ import nl.diments.requestify.core.stream.StreamState
 import nl.diments.requestify.core.twitch.eventsub.EventSubEvent
 
 /** `!requests`: opening and closing requests, and their last round, from the chat. */
-@OptIn(ExperimentalCoroutinesApi::class, ExperimentalPathApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class TwitchChatRequestsTest {
     private lateinit var dir: Path
     private lateinit var savedLocale: Locale
@@ -43,7 +42,7 @@ class TwitchChatRequestsTest {
     @AfterTest
     fun tearDown() {
         Locale.setDefault(savedLocale)
-        dir.deleteRecursively()
+        dir.deleteTestDir()
     }
 
     private class Harness(val test: TestScope, val rig: TwitchTestRig, val gate: RequestsGate) {

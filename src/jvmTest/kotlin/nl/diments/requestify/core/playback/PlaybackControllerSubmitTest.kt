@@ -6,11 +6,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.FileTime
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteExisting
-import kotlin.io.path.deleteRecursively
 import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.setLastModifiedTime
 import kotlin.test.AfterTest
@@ -49,14 +47,15 @@ import nl.diments.requestify.core.queue.QueueStore
 import nl.diments.requestify.core.queue.RequestQueue
 import nl.diments.requestify.core.spotify.SpotifyResult
 import nl.diments.requestify.core.storage.JsonFileStore
+import nl.diments.requestify.core.storage.deleteTestDir
 
 /** [PlaybackController.submit], the targeted removals and the request lifecycle events. */
-@OptIn(ExperimentalCoroutinesApi::class, ExperimentalPathApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class PlaybackControllerSubmitTest {
     private lateinit var dir: Path
 
     @BeforeTest fun setUp() { dir = createTempDirectory("requestify-submit") }
-    @AfterTest fun tearDown() { dir.deleteRecursively() }
+    @AfterTest fun tearDown() { dir.deleteTestDir() }
 
     private fun store() =
         QueueStore(JsonFileStore(dir.resolve("queue.json"), PersistedPlayback.serializer()) { PersistedPlayback() })

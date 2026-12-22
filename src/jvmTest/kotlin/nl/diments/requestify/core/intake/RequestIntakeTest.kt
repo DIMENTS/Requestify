@@ -1,9 +1,7 @@
 package nl.diments.requestify.core.intake
 
 import java.nio.file.Path
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -27,6 +25,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.ListSerializer
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.blacklist.Blacklist
 import nl.diments.requestify.core.blacklist.BlacklistStore
@@ -56,12 +55,12 @@ import nl.diments.requestify.core.spotify.SpotifyResult
 import nl.diments.requestify.core.storage.JsonFileStore
 import nl.diments.requestify.core.storage.SaveContext
 
-@OptIn(ExperimentalCoroutinesApi::class, ExperimentalPathApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class RequestIntakeTest {
     private lateinit var dir: Path
 
     @BeforeTest fun setUp() { dir = createTempDirectory("requestify-intake") }
-    @AfterTest fun tearDown() { dir.deleteRecursively() }
+    @AfterTest fun tearDown() { dir.deleteTestDir() }
 
     private val catalog = FakeSpotifyCatalog()
     private val shortLinks = FakeShortLinks()

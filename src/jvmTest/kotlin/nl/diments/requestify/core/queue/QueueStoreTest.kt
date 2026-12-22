@@ -5,7 +5,6 @@ import java.nio.file.Path
 import kotlin.io.path.createFile
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteExisting
-import kotlin.io.path.deleteRecursively
 import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -14,6 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.model.Payment
 import nl.diments.requestify.core.model.Request
@@ -31,7 +31,7 @@ class QueueStoreTest {
     private lateinit var dir: Path
 
     @BeforeTest fun setUp() { dir = createTempDirectory("requestify-test") }
-    @AfterTest fun tearDown() { dir.deleteRecursively() }
+    @AfterTest fun tearDown() { dir.deleteTestDir() }
 
     private fun store() =
         QueueStore(JsonFileStore(dir.resolve("queue.json"), PersistedPlayback.serializer()) { PersistedPlayback() })

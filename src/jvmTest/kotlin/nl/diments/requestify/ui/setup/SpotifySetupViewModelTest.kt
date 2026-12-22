@@ -15,12 +15,10 @@ import java.net.URI
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Path
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteExisting
-import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -47,6 +45,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.RequestSource
@@ -72,12 +71,12 @@ import nl.diments.requestify.core.spotify.auth.SpotifyAuthStatus
 import nl.diments.requestify.core.storage.JsonFileStore
 import nl.diments.requestify.core.storage.SaveContext
 
-@OptIn(ExperimentalCoroutinesApi::class, ExperimentalPathApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class SpotifySetupViewModelTest {
     private lateinit var dir: Path
 
     @BeforeTest fun setUp() { dir = createTempDirectory("requestify-setup") }
-    @AfterTest fun tearDown() { dir.deleteRecursively() }
+    @AfterTest fun tearDown() { dir.deleteTestDir() }
 
     private class FakeCatalog(@Volatile var premium: SpotifyResult<Boolean?>) : SpotifyCatalog {
         /** How often Premium was asked for. */

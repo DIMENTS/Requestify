@@ -4,9 +4,7 @@ import com.sun.nio.file.ExtendedOpenOption
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.io.path.readText
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -14,11 +12,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.storage.JsonFileStore
 
-@OptIn(ExperimentalPathApi::class)
 class BlacklistStoreTest {
     private lateinit var dir: Path
     private lateinit var file: Path
@@ -28,7 +26,7 @@ class BlacklistStoreTest {
         file = dir.resolve("blacklist.json")
     }
 
-    @AfterTest fun tearDown() { dir.deleteRecursively() }
+    @AfterTest fun tearDown() { dir.deleteTestDir() }
 
     private fun store() = BlacklistStore(JsonFileStore(file, Blacklist.serializer(), retryDelaysMs = emptyList()) { Blacklist() }, inCallerSaveContext())
     private val track = Track("t1", "spotify:track:t1", "Song", listOf("A"), 200_000, false, null, listOf("a1"))

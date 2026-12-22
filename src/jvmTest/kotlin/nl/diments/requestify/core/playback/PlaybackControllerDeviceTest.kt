@@ -1,9 +1,7 @@
 package nl.diments.requestify.core.playback
 
 import java.nio.file.Path
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -22,14 +20,15 @@ import nl.diments.requestify.core.queue.QueueStore
 import nl.diments.requestify.core.spotify.SpotifyDevice
 import nl.diments.requestify.core.spotify.SpotifyResult
 import nl.diments.requestify.core.storage.JsonFileStore
+import nl.diments.requestify.core.storage.deleteTestDir
 
 /** Spotify's Web API only reaches the active device: while nothing is active, the controller makes one active. */
-@OptIn(ExperimentalCoroutinesApi::class, ExperimentalPathApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class PlaybackControllerDeviceTest {
     private lateinit var dir: Path
 
     @BeforeTest fun setUp() { dir = createTempDirectory("requestify-devices") }
-    @AfterTest fun tearDown() { dir.deleteRecursively() }
+    @AfterTest fun tearDown() { dir.deleteTestDir() }
 
     private val trackA = Track("A", "spotify:track:A", "Song A", listOf("Artist"), 200_000, false, null)
 

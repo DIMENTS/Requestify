@@ -3,9 +3,7 @@ package nl.diments.requestify.core.twitch.chat
 import nl.diments.requestify.core.settings.setForTest
 import java.nio.file.Path
 import java.util.Locale
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -22,9 +20,10 @@ import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.spotify.CurrentlyPlaying
 import nl.diments.requestify.core.spotify.SpotifyResult
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.twitch.eventsub.EventSubEvent
 
-@OptIn(ExperimentalCoroutinesApi::class, ExperimentalPathApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class TwitchChatModTest {
     private lateinit var dir: Path
     private lateinit var savedLocale: Locale
@@ -39,7 +38,7 @@ class TwitchChatModTest {
     @AfterTest
     fun tearDown() {
         Locale.setDefault(savedLocale)
-        dir.deleteRecursively()
+        dir.deleteTestDir()
     }
 
     private val idA = "A".repeat(22)

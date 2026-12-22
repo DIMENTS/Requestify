@@ -2,9 +2,7 @@ package nl.diments.requestify.core.log
 
 import java.nio.file.Path
 import java.time.ZoneOffset
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -39,18 +37,19 @@ import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.playback.RemoveReason
 import nl.diments.requestify.core.playback.RequestEvent
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.stream.GateEvent
 import nl.diments.requestify.core.twitch.RedemptionStatus
 import nl.diments.requestify.core.twitch.points.OutboxResult
 import nl.diments.requestify.core.update.AppVersion
 import nl.diments.requestify.core.update.UpdateEvent
 
-@OptIn(ExperimentalCoroutinesApi::class, ExperimentalPathApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class LogbookTest {
     private lateinit var dir: Path
 
     @BeforeTest fun setUp() { dir = createTempDirectory("requestify-logbook") }
-    @AfterTest fun tearDown() { dir.deleteRecursively() }
+    @AfterTest fun tearDown() { dir.deleteTestDir() }
 
     private val intake = MutableSharedFlow<IntakeRecord>(extraBufferCapacity = 64)
     private val requests = MutableSharedFlow<RequestEvent>(extraBufferCapacity = 64)

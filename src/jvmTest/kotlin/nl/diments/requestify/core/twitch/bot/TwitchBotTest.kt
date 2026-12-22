@@ -4,9 +4,7 @@ import nl.diments.requestify.core.settings.setForTest
 import java.nio.file.Path
 import java.util.UUID
 import kotlin.coroutines.ContinuationInterceptor
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -26,6 +24,7 @@ import nl.diments.requestify.core.settings.SettingsStore
 import nl.diments.requestify.core.settings.TwitchAccount
 import nl.diments.requestify.core.settings.TwitchSettings
 import nl.diments.requestify.core.storage.JsonFileStore
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.twitch.DropReason
 import nl.diments.requestify.core.twitch.FakeTwitch
@@ -33,12 +32,12 @@ import nl.diments.requestify.core.twitch.TwitchApi
 import nl.diments.requestify.core.twitch.auth.TWITCH_BOT_SCOPES
 import nl.diments.requestify.core.twitch.auth.TwitchAuth
 
-@OptIn(ExperimentalCoroutinesApi::class, ExperimentalPathApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class TwitchBotTest {
     private lateinit var dir: Path
 
     @BeforeTest fun setUp() { dir = createTempDirectory("requestify-twitch-bot") }
-    @AfterTest fun tearDown() { dir.deleteRecursively() }
+    @AfterTest fun tearDown() { dir.deleteTestDir() }
 
     private inner class Harness(
         scope: TestScope,

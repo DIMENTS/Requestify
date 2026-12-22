@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import nl.diments.requestify.core.storage.SaveContext
+import nl.diments.requestify.core.storage.deleteTestDir
 
 /** [SecretStore.loadFailed] without DPAPI (the "encryption" here is none), so it is checked on any system. */
 @OptIn(ExperimentalCoroutinesApi::class, ExperimentalPathApi::class)
@@ -44,7 +45,7 @@ class SecretStoreLoadFailedTest {
 
             assertFalse(open().loadFailed.value, "read at start: a missing key is really missing")
         } finally {
-            dir.deleteRecursively()
+            dir.deleteTestDir()
         }
     }
 }

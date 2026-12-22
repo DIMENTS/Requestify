@@ -1,9 +1,7 @@
 package nl.diments.requestify.core.stream
 
 import java.nio.file.Path
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -19,6 +17,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import nl.diments.requestify.core.storage.JsonFileStore
 import nl.diments.requestify.core.storage.SaveContext
+import nl.diments.requestify.core.storage.deleteTestDir
 
 /**
  * Every state of [RequestsGate] times everything that can happen to it, as one table: a row is where requests stand
@@ -27,7 +26,7 @@ import nl.diments.requestify.core.storage.SaveContext
  * A cell says how they stand after it: `Open`, `Last` (round) or `Closed`; `*`: the free requests were cleared;
  * `~`: that clear waits until the streamer closes requests.
  */
-@OptIn(ExperimentalCoroutinesApi::class, ExperimentalPathApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class RequestsGateTableTest {
     private val table = """
         |                              | live   | offline | back   | end     | restart | r.live | r.new  | r.offline | toggle  | open  | last  | close
@@ -140,7 +139,7 @@ class RequestsGateTableTest {
                 result = name + (if (run.cleared > before) "*" else "") + (if (status.clearPostponed) "~" else "")
             }
         } finally {
-            dir.deleteRecursively()
+            dir.deleteTestDir()
         }
         return result
     }

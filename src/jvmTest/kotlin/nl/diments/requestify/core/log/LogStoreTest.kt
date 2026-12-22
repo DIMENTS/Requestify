@@ -28,13 +28,14 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import nl.diments.requestify.core.storage.AppJson
+import nl.diments.requestify.core.storage.deleteTestDir
 
 @OptIn(ExperimentalCoroutinesApi::class, ExperimentalPathApi::class)
 class LogStoreTest {
     private lateinit var dir: Path
 
     @BeforeTest fun setUp() { dir = createTempDirectory("requestify-log").resolve("log") }
-    @AfterTest fun tearDown() { dir.parent.deleteRecursively() }
+    @AfterTest fun tearDown() { dir.parent.deleteTestDir() }
 
     /** 2026-11-18 12:00 UTC: the tests' "now" at virtual time 0. */
     private val noon = Instant.parse("2026-11-18T12:00:00Z").toEpochMilli()

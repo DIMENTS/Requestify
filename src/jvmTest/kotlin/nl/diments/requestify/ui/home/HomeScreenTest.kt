@@ -25,10 +25,8 @@ import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import java.nio.file.Path
 import java.util.Locale
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -39,6 +37,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.MinimumWindowSize
 import nl.diments.requestify.core.model.Request
@@ -58,7 +57,7 @@ import nl.diments.requestify.core.storage.JsonFileStore
 import nl.diments.requestify.ui.CollapsedRailWidth
 import nl.diments.requestify.ui.window.TitleBarHeight
 
-@OptIn(ExperimentalTestApi::class, ExperimentalPathApi::class)
+@OptIn(ExperimentalTestApi::class)
 class HomeScreenTest {
     private val originalLocale = Locale.getDefault()
     private lateinit var dir: Path
@@ -71,7 +70,7 @@ class HomeScreenTest {
 
     @AfterTest fun tearDown() {
         scope.cancel()
-        dir.deleteRecursively()
+        dir.deleteTestDir()
         Locale.setDefault(originalLocale)
     }
 

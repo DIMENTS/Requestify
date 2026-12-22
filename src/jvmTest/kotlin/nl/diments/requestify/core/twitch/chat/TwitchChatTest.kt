@@ -3,10 +3,8 @@ package nl.diments.requestify.core.twitch.chat
 import nl.diments.requestify.core.settings.setForTest
 import java.nio.file.Path
 import java.util.Locale
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -25,6 +23,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.ListSerializer
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.blacklist.Blacklist
 import nl.diments.requestify.core.blacklist.BlacklistStore
@@ -53,7 +52,7 @@ import nl.diments.requestify.core.settings.TwitchAccount
 import nl.diments.requestify.core.storage.JsonFileStore
 import nl.diments.requestify.core.twitch.eventsub.EventSubEvent
 
-@OptIn(ExperimentalCoroutinesApi::class, ExperimentalPathApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class TwitchChatTest {
     private lateinit var dir: Path
     private lateinit var savedLocale: Locale
@@ -68,7 +67,7 @@ class TwitchChatTest {
     @AfterTest
     fun tearDown() {
         Locale.setDefault(savedLocale)
-        dir.deleteRecursively()
+        dir.deleteTestDir()
     }
 
     private val idA = "A".repeat(22)

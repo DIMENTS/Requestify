@@ -38,7 +38,7 @@ class PersistedStateTest {
         file = dir.resolve("list.json")
     }
 
-    @AfterTest fun tearDown() { dir.deleteRecursively() }
+    @AfterTest fun tearDown() { dir.deleteTestDir() }
 
     private fun jsonStore(path: Path = file) =
         JsonFileStore(path, ListSerializer(String.serializer()), retryDelaysMs = emptyList()) { emptyList() }

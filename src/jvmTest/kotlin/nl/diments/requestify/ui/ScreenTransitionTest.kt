@@ -13,9 +13,7 @@ import io.ktor.client.engine.mock.respondError
 import io.ktor.http.HttpStatusCode
 import java.nio.file.Path
 import java.util.Locale
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -27,10 +25,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import nl.diments.requestify.core.secrets.InMemorySecretStore
 import nl.diments.requestify.core.storage.AppPaths
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.ui.theme.LocalReducedMotion
 
 /** Moving between the rail's screens: a fade through the background, and with animation effects off no zoom. */
-@OptIn(ExperimentalTestApi::class, ExperimentalPathApi::class)
+@OptIn(ExperimentalTestApi::class)
 class ScreenTransitionTest {
     private val originalLocale = Locale.getDefault()
     private lateinit var dir: Path
@@ -43,7 +42,7 @@ class ScreenTransitionTest {
 
     @AfterTest fun tearDown() {
         scope.cancel()
-        dir.deleteRecursively()
+        dir.deleteTestDir()
         Locale.setDefault(originalLocale)
     }
 

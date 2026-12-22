@@ -29,11 +29,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.Locale
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createFile
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.io.path.readText
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -52,6 +50,7 @@ import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.ThemeMode
 import nl.diments.requestify.core.storage.AppPaths
 import nl.diments.requestify.core.storage.JsonFileStore
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.update.AppVersion
 import nl.diments.requestify.core.update.JustUpdated
 import nl.diments.requestify.core.update.UpdateStore
@@ -60,7 +59,7 @@ import nl.diments.requestify.ui.settings.CustomSeedPresets
 import nl.diments.requestify.ui.theme.BrandSeed
 import nl.diments.requestify.ui.window.TitleBarHeight
 
-@OptIn(ExperimentalTestApi::class, ExperimentalPathApi::class)
+@OptIn(ExperimentalTestApi::class)
 class AppScaffoldTest {
     private val originalLocale = Locale.getDefault()
     private lateinit var dir: Path
@@ -73,7 +72,7 @@ class AppScaffoldTest {
 
     @AfterTest fun tearDown() {
         scope.cancel()
-        dir.deleteRecursively()
+        dir.deleteTestDir()
         Locale.setDefault(originalLocale)
     }
 

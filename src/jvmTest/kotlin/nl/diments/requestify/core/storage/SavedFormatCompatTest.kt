@@ -2,9 +2,7 @@ package nl.diments.requestify.core.storage
 
 import kotlinx.serialization.json.encodeToJsonElement
 import java.nio.file.Path
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.writeText
@@ -48,12 +46,11 @@ import nl.diments.requestify.core.settings.ThemeMode
  * Files written by version 1 (checked in under `compat/`) must stay readable by every later version: a type
  * that is renamed or moved to another package must keep its saved name, or saved queues and settings are lost.
  */
-@OptIn(ExperimentalPathApi::class)
 class SavedFormatCompatTest {
     private lateinit var dir: Path
 
     @BeforeTest fun setUp() { dir = createTempDirectory("requestify-compat") }
-    @AfterTest fun tearDown() { dir.deleteRecursively() }
+    @AfterTest fun tearDown() { dir.deleteTestDir() }
 
     /** Copies the checked-in [fixture] to [fileName] in the data folder, as an earlier version left it. */
     private fun installed(fixture: String, fileName: String): Path {

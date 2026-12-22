@@ -26,6 +26,7 @@ import kotlinx.serialization.builtins.ListSerializer
 import nl.diments.requestify.core.auth.TokenResult
 import nl.diments.requestify.core.storage.JsonFileStore
 import nl.diments.requestify.core.storage.SaveContext
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.twitch.RedemptionStatus.CANCELED
 import nl.diments.requestify.core.twitch.RedemptionStatus.FULFILLED
@@ -37,7 +38,7 @@ class RedemptionOutboxTest {
     private lateinit var dir: Path
 
     @BeforeTest fun setUp() { dir = createTempDirectory("requestify-outbox") }
-    @AfterTest fun tearDown() { dir.deleteRecursively() }
+    @AfterTest fun tearDown() { dir.deleteTestDir() }
 
     private val path get() = dir.resolve("redemptions.json")
 

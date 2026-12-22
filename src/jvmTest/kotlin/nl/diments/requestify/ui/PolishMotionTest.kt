@@ -21,9 +21,7 @@ import io.ktor.client.engine.mock.respondError
 import io.ktor.http.HttpStatusCode
 import java.nio.file.Path
 import java.util.Locale
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -37,6 +35,7 @@ import nl.diments.requestify.AppGraph
 import nl.diments.requestify.core.secrets.InMemorySecretStore
 import nl.diments.requestify.core.settings.DonationSourceKind
 import nl.diments.requestify.core.storage.AppPaths
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.ui.rules.Stepper
 import nl.diments.requestify.ui.setup.DonationsCard
 import nl.diments.requestify.ui.theme.BrandSeed
@@ -47,7 +46,7 @@ import nl.diments.requestify.ui.theme.RequestifyTheme
  * The polished controls: a stepper's number rolls to the next one, and the donations setup grows open when a platform
  * is chosen; with Windows' animation effects off both just change, in place and at their full size.
  */
-@OptIn(ExperimentalTestApi::class, ExperimentalPathApi::class)
+@OptIn(ExperimentalTestApi::class)
 class PolishMotionTest {
     private val originalLocale = Locale.getDefault()
     private lateinit var dir: Path
@@ -60,7 +59,7 @@ class PolishMotionTest {
 
     @AfterTest fun tearDown() {
         scope.cancel()
-        dir.deleteRecursively()
+        dir.deleteTestDir()
         Locale.setDefault(originalLocale)
     }
 

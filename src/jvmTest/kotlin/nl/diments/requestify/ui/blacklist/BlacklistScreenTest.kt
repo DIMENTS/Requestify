@@ -10,9 +10,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import java.nio.file.Path
 import java.util.Locale
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -22,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.playback.FakeSpotifyPlayer
@@ -40,7 +39,7 @@ import nl.diments.requestify.ui.home.intakeParts
 import nl.diments.requestify.ui.theme.BrandSeed
 import nl.diments.requestify.ui.theme.RequestifyTheme
 
-@OptIn(ExperimentalTestApi::class, ExperimentalPathApi::class)
+@OptIn(ExperimentalTestApi::class)
 class BlacklistScreenTest {
     private val originalLocale = Locale.getDefault()
     private lateinit var dir: Path
@@ -55,7 +54,7 @@ class BlacklistScreenTest {
     @AfterTest fun tearDown() {
         Locale.setDefault(originalLocale)
         job.cancel()
-        dir.deleteRecursively()
+        dir.deleteTestDir()
     }
 
     private object NoCatalog : SpotifyCatalog {

@@ -14,9 +14,7 @@ import io.ktor.http.HttpStatusCode
 import java.nio.file.Path
 import java.time.Instant
 import java.util.Locale
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -27,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.donations.DonationCursorStore
 import nl.diments.requestify.core.donations.DonationCursors
@@ -47,7 +46,7 @@ import nl.diments.requestify.core.storage.JsonFileStore
 import nl.diments.requestify.ui.theme.BrandSeed
 import nl.diments.requestify.ui.theme.RequestifyTheme
 
-@OptIn(ExperimentalTestApi::class, ExperimentalPathApi::class)
+@OptIn(ExperimentalTestApi::class)
 class DonationsCardTest {
     private lateinit var dir: Path
     private val originalLocale = Locale.getDefault()
@@ -63,7 +62,7 @@ class DonationsCardTest {
     fun tearDown() {
         Locale.setDefault(originalLocale)
         scope.cancel()
-        dir.deleteRecursively()
+        dir.deleteTestDir()
     }
 
     private val now = Instant.parse("2026-11-18T20:00:00Z").toEpochMilli()

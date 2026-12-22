@@ -5,9 +5,7 @@ import java.io.IOException
 import java.nio.file.Path
 import java.util.UUID
 import kotlin.coroutines.ContinuationInterceptor
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -26,6 +24,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.secrets.InMemorySecretStore
 import nl.diments.requestify.core.secrets.SecretKeys
@@ -41,12 +40,12 @@ import nl.diments.requestify.core.twitch.eventsub.EventSubConnector
 import nl.diments.requestify.core.twitch.eventsub.EventSubSocket
 import nl.diments.requestify.core.twitch.eventsub.EventSubState
 
-@OptIn(ExperimentalCoroutinesApi::class, ExperimentalPathApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class TwitchSessionTest {
     private lateinit var dir: Path
 
     @BeforeTest fun setUp() { dir = createTempDirectory("requestify-twitch-session") }
-    @AfterTest fun tearDown() { dir.deleteRecursively() }
+    @AfterTest fun tearDown() { dir.deleteTestDir() }
 
     private class FakeSocket : EventSubSocket {
         private val channel = Channel<String>(Channel.UNLIMITED)

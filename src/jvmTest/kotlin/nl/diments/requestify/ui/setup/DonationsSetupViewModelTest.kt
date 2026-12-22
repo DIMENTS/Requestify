@@ -9,9 +9,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import java.nio.file.Path
 import java.time.Instant
-import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -30,6 +28,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import nl.diments.requestify.core.storage.deleteTestDir
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.donations.DonationCursor
 import nl.diments.requestify.core.donations.DonationCursorStore
@@ -50,12 +49,12 @@ import nl.diments.requestify.core.settings.SettingsStore
 import nl.diments.requestify.core.storage.JsonFileStore
 import nl.diments.requestify.core.twitch.chat.awaitUntil
 
-@OptIn(ExperimentalCoroutinesApi::class, ExperimentalPathApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class DonationsSetupViewModelTest {
     private lateinit var dir: Path
 
     @BeforeTest fun setUp() { dir = createTempDirectory("requestify-donations-setup") }
-    @AfterTest fun tearDown() { dir.deleteRecursively() }
+    @AfterTest fun tearDown() { dir.deleteTestDir() }
 
     private val now = Instant.parse("2026-11-18T20:00:00Z").toEpochMilli()
     private val expiry = Instant.parse("2026-12-06T12:00:00Z").toEpochMilli()
