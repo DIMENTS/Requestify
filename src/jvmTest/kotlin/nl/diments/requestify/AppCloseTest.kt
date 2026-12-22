@@ -17,6 +17,29 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 class AppCloseTest {
     @Test
+    fun aStartDuringTheFatalMessageWaitsForThisOneToEnd() {
+        val steps = mutableListOf<String>()
+        stopForFatal(
+            markQuitting = { steps += "quitting" },
+            hideWindow = { steps += "hide window" },
+            hideTray = { steps += "hide tray" },
+            stop = { steps += "stop" },
+        )
+        assertEquals(
+            listOf("quitting", "hide window", "hide tray", "stop"),
+            steps,
+            "first of all, or a new start brings this window back with everything behind it stopped",
+        )
+    }
+
+    @Test
+    fun aTrayThatFailsDoesNotKeepTheAppRunningBehindTheMessage() {
+        var stopped = false
+        stopForFatal(markQuitting = {}, hideWindow = {}, hideTray = { throw IllegalStateException("no tray") }, stop = { stopped = true })
+        assertTrue(stopped)
+    }
+
+    @Test
     fun quitHidesStopsMarksAndExitsInOrder() = runBlocking {
         val steps = mutableListOf<String>()
         quitApp(

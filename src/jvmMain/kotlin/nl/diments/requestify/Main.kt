@@ -130,6 +130,8 @@ fun main(args: Array<String>) {
         exit = { code -> exitProcess(code) },
         fatalText = { runBlocking { getString(Res.string.crash_fatal) } },
     )
+    // Until there is an app to stop: a start during the fatal message at least waits for this one to end.
+    crashGuard.beforeFatal = instance::markQuitting
     val previousRun = crashGuard.previousRun()
     val crashHandler = crashGuard.install()
     crashGuard.markRunning()
@@ -212,11 +214,15 @@ fun main(args: Array<String>) {
         },
         onMessageClick = { shell.noticeClicked(lastNoticeTarget) },
     )
-    // A fatal error: everything stops and the window goes before the message shows (nothing runs on behind it).
+    // A fatal error: everything stops and the window goes before the message shows (nothing runs on behind it). The
+    // instance lock stays until this process ends: its last saves may still run.
     crashGuard.beforeFatal = {
-        shell.hideNow()
-        runCatching { tray.remove() }
-        runBlocking { withTimeoutOrNull(FATAL_STOP_MS) { graph.stopGracefully() } }
+        stopForFatal(
+            markQuitting = instance::markQuitting,
+            hideWindow = shell::hideNow,
+            hideTray = { tray.remove() },
+            stop = { runBlocking { withTimeoutOrNull(FATAL_STOP_MS) { graph.stopGracefully() } } },
+        )
     }
     appScope.launch {
         combine(graph.problems, graph.saveHealth.problems, graph.nothingConnected) { problems, saves, nothing -> trayLook(problems, saves, nothing) }
@@ -315,6 +321,18 @@ fun main(args: Array<String>) {
 
 /** The smallest the window gets: Home's narrow layout still shows a whole row of the queue under Now Playing. */
 internal val MinimumWindowSize = DpSize(720.dp, 640.dp)
+
+/**
+ * Before the fatal message: a later start is told this one is on its way out ([markQuitting]: it waits for this one to
+ * end, instead of bringing back a window that handles no request any more), the window and the tray icon go, and [stop]
+ * ends the app's work.
+ */
+internal fun stopForFatal(markQuitting: () -> Unit, hideWindow: () -> Unit, hideTray: () -> Unit, stop: () -> Unit) {
+    markQuitting()
+    hideWindow()
+    runCatching { hideTray() }
+    stop()
+}
 
 /** Null for [AppLanguage.System]: the JVM default (from Windows) stays. */
 private fun localeFor(language: AppLanguage): Locale? = when (language) {
