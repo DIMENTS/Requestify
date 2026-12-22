@@ -472,6 +472,7 @@
     <string name="chat_blacklisted">Blocked and skipped: %1$s – %2$s</string>
     <string name="chat_blocked_not_skipped">Blocked: %1$s – %2$s</string>
     <string name="chat_blacklist_failed">Couldn’t block that song right now.</string>
+    <string name="chat_blacklist_too_late">A song was just skipped, so nothing was blocked.</string>
     <string name="chat_blocked_and_removed">Blocked and removed: %1$s – %2$s</string>
     <string name="chat_blacklist_usage">Usage: %1$s for the song that plays now, %1$s &lt;position&gt; or %1$s @viewer</string>
     <string name="chat_viewer_blacklisted">Blocked: %1$s can’t request songs anymore.</string>

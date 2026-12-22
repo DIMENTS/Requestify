@@ -1268,7 +1268,7 @@ private const val SAVE_RETRY_MS = 1_000L
 private const val SKIP_ASKS_AGAIN = 2
 
 /** How long after a skip a `!skip` is still for the song that skip ended. */
-private const val CHAT_SKIP_GAP_MS = 5_000L
+internal const val CHAT_SKIP_GAP_MS = 5_000L
 
 /** The longest the loop waits without looking at the clock. */
 private const val WAIT_STRETCH_MS = 60_000L

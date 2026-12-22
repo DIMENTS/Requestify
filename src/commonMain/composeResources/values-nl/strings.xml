@@ -472,6 +472,7 @@
     <string name="chat_blacklisted">Geblokkeerd en overgeslagen: %1$s – %2$s</string>
     <string name="chat_blocked_not_skipped">Geblokkeerd: %1$s – %2$s</string>
     <string name="chat_blacklist_failed">Kon dat nummer nu niet blokkeren.</string>
+    <string name="chat_blacklist_too_late">Er is net een nummer overgeslagen, dus er is niets geblokkeerd.</string>
     <string name="chat_blocked_and_removed">Geblokkeerd en verwijderd: %1$s – %2$s</string>
     <string name="chat_blacklist_usage">Gebruik: %1$s voor het nummer dat nu speelt, %1$s &lt;positie&gt; of %1$s @kijker</string>
     <string name="chat_viewer_blacklisted">Geblokkeerd: %1$s kan geen nummers meer aanvragen.</string>

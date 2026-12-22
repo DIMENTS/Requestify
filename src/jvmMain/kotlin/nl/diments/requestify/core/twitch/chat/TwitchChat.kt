@@ -16,6 +16,7 @@ import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.model.Track
 import nl.diments.requestify.core.model.isFreeViewerRequest
+import nl.diments.requestify.core.playback.CHAT_SKIP_GAP_MS
 import nl.diments.requestify.core.playback.ChatSkip
 import nl.diments.requestify.core.playback.NowPlayingKind
 import nl.diments.requestify.core.playback.PlaybackController
@@ -86,6 +87,9 @@ class TwitchChat(
     private val notFollowing = ConcurrentHashMap<String, Long>()
     private val followerCheck = Mutex()
     private val skipVotes = SkipVotes()
+
+    /** When a `!blacklist` last skipped its song. Only the worker that handles the messages uses it. */
+    private var blacklistSkippedAt: Long? = null
 
     fun start() {
         synchronized(lock) {
@@ -277,14 +281,20 @@ class TwitchChat(
 
     /**
      * Blocks the playing track (by the moderator's login) and skips it, while it is still the one playing (otherwise the
-     * reply says it was blocked only). A block that cannot be saved skips nothing and says so. Right after a skip it does
-     * nothing, without a word, like [skip]: two moderators at once meant the same song, not the one after it.
+     * reply says it was blocked only). A block that cannot be saved skips nothing and says so. Right after a skip it
+     * blocks nothing, as it was meant for the song that is over, like [skip]. It says so, unless that skip was another
+     * `!blacklist`: then two moderators meant the same song, and it is blocked.
      */
     private suspend fun blacklistPlaying(message: EventSubEvent.ChatMessage) {
-        if (controller.justSkipped()) return
+        if (controller.justSkipped()) {
+            val isBlocked = blacklistSkippedAt?.let { clock() - it in 0 until CHAT_SKIP_GAP_MS } == true
+            if (!isBlocked) reply(message, replies.blacklistTooLate(null))
+            return
+        }
         val track = playingNow() ?: return reply(message, replies.song(controller.snapshot(), null))
         if (!intake.blockTrack(track, by = message.chatterLogin)) return reply(message, replies.blacklistFailed(null))
         val skipped = controller.skipIfPlaying(track.id)
+        if (skipped) blacklistSkippedAt = clock()
         reply(message, if (skipped) replies.blacklisted(track, null) else replies.blockedNotSkipped(track, null))
     }
 

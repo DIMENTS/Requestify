@@ -16,6 +16,7 @@ import nl.diments.requestify.resources.chat_added_soon
 import nl.diments.requestify.resources.chat_already_next
 import nl.diments.requestify.resources.chat_blacklist_broadcaster
 import nl.diments.requestify.resources.chat_blacklist_failed
+import nl.diments.requestify.resources.chat_blacklist_too_late
 import nl.diments.requestify.resources.chat_blacklist_usage
 import nl.diments.requestify.resources.chat_blacklisted
 import nl.diments.requestify.resources.chat_blocked_and_removed
@@ -220,6 +221,10 @@ class ChatReplies(private val lastRound: () -> Boolean = { false }) {
 
     /** A moderator's `!blacklist` that could not be saved: nothing was blocked or skipped. */
     suspend fun blacklistFailed(mention: String?): String = mentioned(mention, getString(Res.string.chat_blacklist_failed))
+
+    /** A moderator's `!blacklist` right after a skip: the song it was meant for is over, and was not blocked. */
+    suspend fun blacklistTooLate(mention: String?): String =
+        mentioned(mention, getString(Res.string.chat_blacklist_too_late))
 
     /** A moderator's `!blacklist @viewer`. */
     suspend fun viewerBlacklisted(viewer: String, mention: String?): String =

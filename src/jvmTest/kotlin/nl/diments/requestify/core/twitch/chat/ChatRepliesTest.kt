@@ -70,6 +70,7 @@ class ChatRepliesTest {
             add(replies.blacklisted(track, null))
             add(replies.blockedNotSkipped(track, null))
             add(replies.blacklistFailed(null))
+            add(replies.blacklistTooLate(null))
             add(replies.blockedAndRemoved(track, null))
             add(replies.blacklistUsage("blacklist", null))
             add(replies.viewerBlacklisted("!skip", null))

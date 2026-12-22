@@ -279,6 +279,20 @@ class TwitchChatModTest {
         assertEquals(listOf(idA, idB), h.rig.blacklist.blacklist.value.tracks.map { it.track.id })
     }
 
+    /** `!blacklist` comes a moment after `!skip`, for the song that is over: silence would look like a block. */
+    @Test
+    fun aBlacklistRightAfterAnotherSkipSaysThatNothingIsBlocked() = runTest {
+        val h = harness(playing = true)
+        h.mod("m1", "!skip")
+        awaitUntil("skipped") { h.sends.size == 1 }
+        h.mod("m2", "!blacklist")
+        awaitUntil("not blocked") { h.sends.size == 2 }
+        assertEquals("A song was just skipped, so nothing was blocked.", h.sends.last().message)
+        assertEquals("m2", h.sends.last().replyTo)
+        assertTrue(h.rig.blacklist.blacklist.value.tracks.isEmpty())
+        assertEquals(1, h.rig.player.callsTo("skipNext").size)
+    }
+
     @Test
     fun blacklistAPositionBlocksThatSongAndTakesItOut() = runTest {
         val h = harness(playing = true)
