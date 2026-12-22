@@ -298,6 +298,7 @@
     <string name="twitch_ping_hint">In chat, if they waited five minutes or longer</string>
     <string name="twitch_vote_title">Vote songs away with !%1$s</string>
     <string name="twitch_vote_hint">Free requests only. Twitch can’t refund Channel Points once a song has started.</string>
+    <string name="twitch_vote_name_taken">!%1$s is another command already. Give voting its own name under Commands.</string>
     <string name="twitch_vote_needed">Votes needed</string>
     <string name="twitch_bot_title">Bot account (optional)</string>
     <string name="twitch_bot_intro">Let a separate Twitch account, your bot, send the replies in chat.</string>

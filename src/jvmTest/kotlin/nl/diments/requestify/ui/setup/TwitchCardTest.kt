@@ -237,6 +237,15 @@ class TwitchCardTest {
         onNodeWithText("Another command has this name. Pick a different one here.").assertIsDisplayed()
         onNodeWithText("Another command already uses this name").assertDoesNotExist()
         assertEquals("voteskip", p.settings.settings.value.twitch.commands.skip)
+
+        // Its switch says so too: with the names folded away it would seem to work.
+        val taken = "!voteskip is another command already. Give voting its own name under Commands."
+        onNodeWithText(taken).assertIsDisplayed()
+        onNodeWithText("Vote to skip").performTextClearance()
+        onNodeWithText("Vote to skip").performTextInput("weg")
+        waitForIdle()
+        onNodeWithText(taken).assertDoesNotExist()
+        onNode(hasContentDescription("Vote songs away with !weg")).assertIsDisplayed()
     }
 
     @Test

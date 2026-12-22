@@ -298,6 +298,7 @@
     <string name="twitch_ping_hint">In de chat, als ze er vijf minuten of langer op wachtten</string>
     <string name="twitch_vote_title">Nummers wegstemmen met !%1$s</string>
     <string name="twitch_vote_hint">Alleen gratis verzoeken. Is een nummer begonnen, dan kan Twitch Kanaalpunten niet meer teruggeven.</string>
+    <string name="twitch_vote_name_taken">!%1$s is al een ander commando. Geef het wegstemmen een eigen naam bij Commando’s.</string>
     <string name="twitch_vote_needed">Stemmen nodig</string>
     <string name="twitch_bot_title">Bot-account (optioneel)</string>
     <string name="twitch_bot_intro">Laat een apart Twitch-account, je bot, de antwoorden in de chat sturen.</string>

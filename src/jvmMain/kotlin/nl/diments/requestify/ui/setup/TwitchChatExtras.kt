@@ -20,6 +20,7 @@ import nl.diments.requestify.resources.rules_increase
 import nl.diments.requestify.resources.twitch_ping_hint
 import nl.diments.requestify.resources.twitch_ping_title
 import nl.diments.requestify.resources.twitch_vote_hint
+import nl.diments.requestify.resources.twitch_vote_name_taken
 import nl.diments.requestify.resources.twitch_vote_needed
 import nl.diments.requestify.resources.twitch_vote_title
 import nl.diments.requestify.ui.rules.RowDivider
@@ -36,6 +37,7 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 internal fun TwitchChatExtras(vm: TwitchSetupViewModel) {
     val settings by vm.settings.collectAsState()
+    val commandErrors by vm.commandErrors.collectAsState()
     val twitch = settings.twitch
     val motion = MaterialTheme.motionScheme
     SourceRow(
@@ -48,9 +50,14 @@ internal fun TwitchChatExtras(vm: TwitchSetupViewModel) {
 
     // Votes are chat commands: without those there is nothing to switch on.
     val voting = twitch.voteSkipEnabled && twitch.chatEnabled
+    val nameTaken = commandErrors[CommandField.VoteSkip] == CommandError.GivesWay
     SourceRow(
         title = stringResource(Res.string.twitch_vote_title, twitch.commands.voteSkip),
-        hint = stringResource(Res.string.twitch_vote_hint),
+        hint = if (nameTaken) {
+            stringResource(Res.string.twitch_vote_name_taken, twitch.commands.voteSkip)
+        } else {
+            stringResource(Res.string.twitch_vote_hint)
+        },
         checked = voting,
         enabled = twitch.chatEnabled,
         onCheckedChange = vm::onVoteSkipEnabled,
