@@ -1059,7 +1059,7 @@ class AppGraphTest {
     private suspend fun withGraph(services: Services, secrets: SecretStore, block: suspend (AppGraph) -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val graph = AppGraph(AppPaths(dir), secrets, services.engine, scope, services.connector)
+            val graph = AppGraph(AppPaths(dir), secrets, services.engine, scope, services.connector, overlayPort = 0)
             graph.start()
             try {
                 block(graph)
