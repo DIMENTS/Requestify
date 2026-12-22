@@ -571,12 +571,14 @@ class PlaybackController(
     /**
      * [skip], but only while [trackId] is still the track playing: a block that took a moment never skips the song after
      * it. The last poll can be a while ago, so Spotify is asked (when it does not answer, that poll decides); right after
-     * a skip it can still report the song from before it, so that one is not skipped again. True when Spotify skipped it.
+     * a skip it can still report the song from before it, so that one is not skipped again. Without [alsoPaused] a
+     * paused song is left alone: a skip would start the music again. True when Spotify skipped it.
      */
-    suspend fun skipIfPlaying(trackId: String): Boolean = spotifyMutex.withLock {
+    suspend fun skipIfPlaying(trackId: String, alsoPaused: Boolean = true): Boolean = spotifyMutex.withLock {
         if (liveTrackId() != trackId || skipped?.isFor(trackId) == true) return@withLock false
+        if (!alsoPaused && _nowPlaying.value?.isPlaying != true) return@withLock false
         val now = player.currentlyPlaying()
-        if (now is SpotifyResult.Ok && now.value?.track?.id != trackId) {
+        if (now is SpotifyResult.Ok && now.value?.let { it.track?.id == trackId && (alsoPaused || it.isPlaying) } != true) {
             wake.trySend(Unit) // what is shown is out of date
             return@withLock false
         }

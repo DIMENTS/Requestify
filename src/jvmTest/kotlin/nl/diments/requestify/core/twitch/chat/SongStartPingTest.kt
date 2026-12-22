@@ -132,6 +132,18 @@ class SongStartPingTest {
         assertTrue(rig.twitch.sends.isEmpty(), "${rig.twitch.sends}")
     }
 
+    /** Spotify took the song, but the streamer has the music paused. */
+    @Test
+    fun aSongThatIsPausedAsItStartsIsNotAnnounced() = runTest {
+        val rig = rig { PersistedPlayback(handedOver = request("r1", idA, "Alpha")) }
+        ping(rig).start()
+        rig.player.plays(rig.track(idA, "Alpha"), isPlaying = false)
+        rig.controller.start()
+        awaitUntil("there") { rig.controller.snapshot().playing?.id == "r1" }
+        settle()
+        assertTrue(rig.twitch.sends.isEmpty(), "${rig.twitch.sends}")
+    }
+
     @Test
     fun itIsSilentWithoutTwitch() = runTest {
         val rig = rig { PersistedPlayback(handedOver = request("r1", idA, "Alpha")) }

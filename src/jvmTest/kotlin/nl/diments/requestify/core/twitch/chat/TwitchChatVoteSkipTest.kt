@@ -68,17 +68,22 @@ class TwitchChatVoteSkipTest {
         Requester("Kim", "kim", "asker"), source, payment, createdAtEpochMs = 0,
     )
 
-    /** Chat with !voteskip on while [playing] plays (null: the streamer's own music) and [handedOver] is next. */
+    /**
+     * Chat with !voteskip on while [playing] plays (null: the streamer's own music) and [handedOver] is next. Spotify
+     * has it paused without [isPlaying], and has nothing at all without [active].
+     */
     private fun TestScope.harness(
         playing: Request?,
         handedOver: Request? = null,
+        isPlaying: Boolean = true,
+        active: Boolean = true,
         settings: (TwitchSettings) -> TwitchSettings = { it.copy(voteSkipEnabled = true, voteSkipVotes = 3) },
     ): Harness {
         val rig = TwitchTestRig(this, dir)
         QueueStore(JsonFileStore(dir.resolve("queue.json"), PersistedPlayback.serializer()) { PersistedPlayback() })
             .save(PersistedPlayback(RequestQueue(), handedOver = handedOver, playing = playing))
         rig.settings.setForTest { it.copy(twitch = settings(it.twitch)) }
-        rig.player.plays(playing?.track ?: rig.track(idA, "Alpha"), progressMs = 10_000)
+        if (active) rig.player.plays(playing?.track ?: rig.track(idA, "Alpha"), progressMs = 10_000, isPlaying)
         rig.player.userQueueResult = SpotifyResult.Ok(listOfNotNull(handedOver?.track?.id))
         rig.controller.start()
         val chat = TwitchChat(
@@ -95,7 +100,7 @@ class TwitchChatVoteSkipTest {
         )
         rig.sender.start()
         chat.start()
-        awaitUntil("now playing") { rig.controller.snapshot().nowPlaying != null }
+        if (active) awaitUntil("now playing") { rig.controller.snapshot().nowPlaying != null } else settle()
         return Harness(rig)
     }
 
@@ -229,6 +234,48 @@ class TwitchChatVoteSkipTest {
         awaitUntil("the result") { h.said.size == 2 }
         assertEquals("Voted away: Alpha – Artist Alpha", h.said.last())
         assertEquals(2, h.skips)
+    }
+
+    /** The streamer stopped the music, for a talk or a break: a skip would start it again. */
+    @Test
+    fun aPausedSongCannotBeVotedAway() = runTest {
+        val h = harness(request(), isPlaying = false)
+        h.vote("u1", "u2", "u3", "u4")
+        settle()
+        assertEquals(emptyList(), h.said)
+        assertEquals(0, h.skips)
+
+        h.rig.player.plays(request().track, progressMs = 10_000)
+        advanceTimeBy(3_000)
+        awaitUntil("it plays again") { h.rig.controller.snapshot().nowPlaying?.isPlaying == true }
+        h.vote("u1", "u2", "u3")
+        awaitUntil("the result") { h.said.size == 2 }
+        assertEquals(1, h.skips)
+    }
+
+    /** The last poll was a moment ago: it is paused by the time the deciding vote comes. */
+    @Test
+    fun aSongThatIsPausedByThenIsNotSkipped() = runTest {
+        val h = harness(request())
+        h.vote("u1", "u2")
+        awaitUntil("the first vote") { h.said.isNotEmpty() }
+        settle()
+        h.rig.player.plays(request().track, progressMs = 12_000, isPlaying = false)
+        h.vote("u3")
+        settle()
+        assertEquals(0, h.skips)
+        assertEquals(listOf(firstVote), h.said)
+    }
+
+    /** The PC was shut down during the request, so it is still saved as the one that plays. */
+    @Test
+    fun aRequestLeftFromLastTimeCannotBeVotedAwayWhileNothingPlays() = runTest {
+        val h = harness(request(), active = false)
+        assertEquals("r1", h.rig.controller.loadedSnapshot().playing?.id)
+        h.vote("u1", "u2", "u3")
+        settle()
+        assertEquals(emptyList(), h.said)
+        assertEquals(0, h.skips)
     }
 
     @Test
