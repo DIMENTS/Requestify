@@ -783,15 +783,16 @@ class RequestIntakeTest {
         catalog.failure = SpotifyResult.Failed("boom")
         makeUnreadable("pending.json")
         val p = parts()
-        assertTrue(p.intake.awaitAllSaved())
+        assertTrue(p.intake.awaitAllSaved(RequestSource.BITS))
         assertEquals(IntakeOutcome.Pending, p.intake.submit(cheer("p1")))
         p.intake.awaitSaved() // waits for no file that cannot be read
-        assertFalse(p.intake.awaitAllSaved())
+        assertFalse(p.intake.awaitAllSaved(RequestSource.BITS))
+        assertTrue(p.intake.awaitAllSaved(RequestSource.DONOLINK), "another source's request is not its own to wait for")
 
         putBack("pending.json")
         breakWrites("pending.json")
         pass(5_001) // it can be read, but not be written yet
-        val saved = backgroundScope.async { p.intake.awaitAllSaved() }
+        val saved = backgroundScope.async { p.intake.awaitAllSaved(RequestSource.BITS) }
         runCurrent()
         assertTrue(saved.isActive, "still only in memory")
         healWrites("pending.json")
@@ -805,12 +806,13 @@ class RequestIntakeTest {
         makeUnreadable("rejected.json")
         val p = parts()
         p.intake.rejectBeforeRules(cheer("b1"), RejectReason.BelowMinimum(1_000))
-        assertFalse(p.intake.awaitAllSaved())
+        assertFalse(p.intake.awaitAllSaved(RequestSource.BITS))
+        assertTrue(p.intake.awaitAllSaved(RequestSource.DONOLINK), "another source's request is not its own to wait for")
         assertTrue(p.intake.isKnown("b1"), "fetched again, it is not refused twice")
 
         putBack("rejected.json")
         pass(60_000)
-        assertTrue(p.intake.awaitAllSaved())
+        assertTrue(p.intake.awaitAllSaved(RequestSource.BITS))
         assertEquals(listOf("b1"), rejectedOnDisk())
     }
 

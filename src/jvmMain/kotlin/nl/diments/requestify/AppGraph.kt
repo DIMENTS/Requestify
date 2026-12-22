@@ -40,6 +40,7 @@ import nl.diments.requestify.core.intake.RejectedEntry
 import nl.diments.requestify.core.intake.RejectedStore
 import nl.diments.requestify.core.intake.RequestIntake
 import nl.diments.requestify.core.model.Request
+import nl.diments.requestify.core.model.RequestSource
 import nl.diments.requestify.core.model.isFreeViewerRequest
 import nl.diments.requestify.core.donations.DonationCursorStore
 import nl.diments.requestify.core.donations.DonationCursors
@@ -496,7 +497,7 @@ class AppGraph(
         donoLink = {
             DonoLinkSource(
                 donoLinkApi, { donationHandler.handle(it) }, donationCursors, scope,
-                clock = System::currentTimeMillis, allSaved = intake::awaitAllSaved,
+                clock = System::currentTimeMillis, allSaved = { intake.awaitAllSaved(RequestSource.DONOLINK) },
             )
         },
         streamElements = { streamElementsSource },

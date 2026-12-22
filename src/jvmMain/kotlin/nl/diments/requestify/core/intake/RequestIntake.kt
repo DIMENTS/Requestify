@@ -297,13 +297,16 @@ class RequestIntake(
     }
 
     /**
-     * [awaitSaved] for a source that can fetch what it handed over again: false, without waiting, while a paid request
-     * is only in memory, as a file that could not be read at start did not take it yet. The source saves its cursor
-     * only when this is true, and asks again later: a crash meanwhile makes it fetch that request again.
+     * [awaitSaved] for a [source] that can fetch what it handed over again: false, without waiting, while a paid request
+     * of its own is only in memory, as a file that could not be read at start did not take it yet. The source saves its
+     * cursor only when this is true, and asks again later: a crash meanwhile makes it fetch that request again. One of
+     * another source does not count: a cursor that stays behind cannot bring that back, only what is settled already,
+     * like a request the streamer took out of the queue.
      */
-    suspend fun awaitAllSaved(): Boolean {
+    suspend fun awaitAllSaved(source: RequestSource): Boolean {
         // Looked at before the wait: what leaves these two is given to its file first, and that is waited for.
-        if (rejectionsWaiting.value > 0 || synchronized(notInPending) { notInPending.isNotEmpty() }) return false
+        if (savingRejection.values.any { it.source == source }) return false
+        if (synchronized(notInPending) { notInPending.values.any { it.source == source } }) return false
         awaitSaved()
         return true
     }
