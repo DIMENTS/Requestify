@@ -1,7 +1,10 @@
 package nl.diments.requestify.desktop
 
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import kotlin.io.path.createTempDirectory
+import kotlin.io.path.exists
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -101,6 +104,20 @@ class UpdateLauncherTest {
         assertTrue(updateInProgress(store, isAlive = { it == 4242L }), "the helper is still installing: a new start leaves it alone")
         assertFalse(updateInProgress(store, isAlive = { false }), "a helper that is gone left an old marker")
         assertFalse(updateInProgress(store, isAlive = { true }), "and that old marker was cleared")
+    }
+
+    @Test
+    fun anotherProgramWithTheHelpersIdHoldsNoStartBack() {
+        val store = UpdateStore(dir)
+        val someProcess = ProcessHandle.current()
+        UpdateLauncher(start = { someProcess.pid() }).launch(downloaded(store), store, launcher, hidden = false)
+        assertTrue(updateInProgress(store), "it ran before the marker was written: the helper")
+
+        // The power went during the install. After the reboot Windows gives the helper's id to a program that starts later.
+        val left = dir.resolve("installing.txt")
+        Files.setLastModifiedTime(left, FileTime.from(someProcess.info().startInstant().get().minusSeconds(60)))
+        assertFalse(updateInProgress(store), "or no start would ever show anything while that program runs")
+        assertFalse(left.exists(), "and the old marker is gone")
     }
 
     @Test
