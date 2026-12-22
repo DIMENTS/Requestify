@@ -107,6 +107,7 @@ class RequestIntakeTest {
     private fun TestScope.parts(): Parts {
         val job = Job(backgroundScope.coroutineContext[Job])
         val player = FakeSpotifyPlayer { testScheduler.currentTime }
+        val blacklist = BlacklistStore(JsonFileStore(dir.resolve("blacklist.json"), Blacklist.serializer()) { Blacklist() }, saves())
         val controller = PlaybackController(
             player = player,
             store = QueueStore(JsonFileStore(dir.resolve("queue.json"), PersistedPlayback.serializer()) { PersistedPlayback() }),
@@ -115,8 +116,8 @@ class RequestIntakeTest {
             scope = backgroundScope,
             clock = { testScheduler.currentTime },
             ioDispatcher = StandardTestDispatcher(testScheduler),
+            isBlocked = { blacklist.blacklist.value.blockOf(it) != null },
         )
-        val blacklist = BlacklistStore(JsonFileStore(dir.resolve("blacklist.json"), Blacklist.serializer()) { Blacklist() }, saves())
         val rejected = RejectedStore(JsonFileStore(dir.resolve("rejected.json"), ListSerializer(RejectedEntry.serializer())) { emptyList() }, saves())
         val pending = pendingStore()
         val intake = RequestIntake(
@@ -1884,6 +1885,69 @@ class RequestIntakeTest {
         assertEquals("old2", taken.controller.handedOver.value?.id)
         spotifyLostIt(taken, 1, progressMs = 10_000)
         assertEquals(listOf("old2" to RemoveReason.StreamEnded), removedLater)
+    }
+
+    private fun Parts.sentToSpotify(): List<String?> = player.callsTo("addToQueue").map { it.arg?.removePrefix("spotify:track:t-") }
+
+    @Test
+    fun aBlockedRequestThatComesBackFromSpotifyIsNotSentAgain() = runTest {
+        val p = partsWithOneAtSpotify(points("troll"), paidRequest("p2", artistId = "good"))
+        val removed = removedOf(p)
+        p.intake.blockArtist("bad", "Bad", null)
+        assertEquals("troll", p.controller.handedOver.value?.id, "it cannot be pulled back")
+
+        spotifyLostIt(p, 1, progressMs = 190_000)
+        assertEquals(listOf("troll", "p2"), p.sentToSpotify(), "the next one goes at once")
+        assertEquals(listOf("troll" to RemoveReason.Blacklisted), removed)
+        val entry = p.rejected.entries.value.single()
+        assertEquals(listOf<Any?>("troll", RejectReason.ArtistBlocked, points("troll"), true), listOf(entry.id, entry.reason, entry.request, entry.refunded))
+    }
+
+    @Test
+    fun aRequestBlockedBeforeARestartIsNotSentAgainEither() = runTest {
+        val first = partsWithOneAtSpotify(paidRequest("p1"))
+        first.intake.blockViewer("u1", "v", null)
+        runCurrent()
+        first.close()
+
+        val p = parts()
+        p.controller.start()
+        spotifyLostIt(p, 1, progressMs = 190_000)
+        assertEquals(emptyList(), p.sentToSpotify())
+        p.intake.start()
+        pass(1_000)
+        assertEquals(listOf("p1" to RejectReason.ViewerBlocked), p.rejected.entries.value.map { it.id to it.reason })
+        assertTrue(p.queued().isEmpty())
+    }
+
+    @Test
+    fun aBlockedRequestThatComesBackWaitsForRejectedToBeSavedWithoutHoldingUpTheNext() = runTest {
+        val p = partsWithOneAtSpotify(paidRequest("p1"), paidRequest("p2", artistId = "good"))
+        val removed = removedOf(p)
+        p.intake.blockTrack(paidRequest("p1").track, null)
+        breakWrites("rejected.json")
+        spotifyLostIt(p, 1, progressMs = 190_000)
+        assertEquals(listOf("p1"), p.queued().map { it.id }, "else a crash now would lose it")
+        assertEquals(listOf("p1", "p2"), p.sentToSpotify())
+        assertEquals(emptyList(), removed)
+
+        healWrites("rejected.json")
+        pass(30_000)
+        assertEquals(listOf("p1"), rejectedOnDisk())
+        assertEquals(listOf("p1" to RemoveReason.Blacklisted), removed)
+    }
+
+    @Test
+    fun whatTheStreamerWantsComesBackFromSpotifyAlsoWhenItIsBlocked() = runTest {
+        for (wanted in listOf(paidRequest("own", source = RequestSource.MANUAL), paidRequest("anyway").copy(rulesWaived = true))) {
+            val p = partsWithOneAtSpotify(wanted)
+            p.intake.blockArtist("bad", "Bad", null)
+            spotifyLostIt(p, 1, progressMs = 190_000)
+            assertEquals(listOf<String?>(wanted.id, wanted.id), p.sentToSpotify())
+            assertTrue(p.rejected.entries.value.isEmpty())
+            p.close()
+            dir.resolve("queue.json").toFile().delete()
+        }
     }
 
     /** [request] is being sent to Spotify, which does not answer until the gate opens. */

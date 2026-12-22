@@ -61,6 +61,8 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import nl.diments.requestify.core.blacklist.Blacklist
+import nl.diments.requestify.core.blacklist.BlockedTrack
 import nl.diments.requestify.core.donations.DonationCursor
 import nl.diments.requestify.core.donations.DonationCursors
 import nl.diments.requestify.core.donations.DonationStatus
@@ -904,6 +906,28 @@ class AppGraphTest {
         withGraph(services, secrets) { graph ->
             await("the refund sent") { services.calls.any { it.endsWith("/helix/channel_points/custom_rewards/redemptions") } }
             await("nothing left on Home") { graph.home.state.value.let { it.handedOver == null && it.queue.isEmpty() } }
+        }
+        assertEquals(emptyList(), services.handedOver.toList(), "it never went to Spotify again")
+    }
+
+    @Test
+    fun aRequestBlockedWhileSpotifyHadItGoesToRejectedWhenSpotifyLosesIt() = runBlocking {
+        queueRedemption(withSpotify = true)
+        JsonFileStore(AppPaths(dir).settingsFile, Settings.serializer()) { Settings() }
+            .write(Settings(spotifyClientId = "0123456789abcdef0123456789abcdef"))
+        val blocked = Track(TRACK_A, "spotify:track:$TRACK_A", "Alpha", listOf("Artist"), 200_000, false, null)
+        JsonFileStore(AppPaths(dir).blacklistFile, Blacklist.serializer()) { Blacklist() }
+            .write(Blacklist(tracks = listOf(BlockedTrack(blocked, atEpochMs = 0))))
+        val services = Services().apply {
+            playingAtMs = 197_000 // the next request would go to Spotify at once
+            spotifyQueueIsEmpty = true
+        }
+
+        withGraph(services, loggedIn()) { graph ->
+            await("the refund saved") { redemptions().isNotEmpty() }
+            assertEquals(listOf(OutboxEntry("rw-1", "red-1", RedemptionStatus.CANCELED)), redemptions())
+            assertEquals(listOf("red-1"), rejectedOnDisk())
+            assertTrue(graph.gate.open.value)
         }
         assertEquals(emptyList(), services.handedOver.toList(), "it never went to Spotify again")
     }

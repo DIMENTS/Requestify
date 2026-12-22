@@ -1,8 +1,11 @@
 package nl.diments.requestify.core.blacklist
 
 import kotlinx.serialization.Serializable
+import nl.diments.requestify.core.model.RejectReason
+import nl.diments.requestify.core.model.Request
 import nl.diments.requestify.core.model.Requester
 import nl.diments.requestify.core.model.Track
+import nl.diments.requestify.core.model.isViewerRequest
 
 /** [by] is null for the streamer, otherwise the moderator's login. */
 @Serializable
@@ -35,5 +38,14 @@ data class Blacklist(
         } else {
             t.artists.any { it.equals(a.name, ignoreCase = true) }
         }
+    }
+
+    /** Which block keeps [request] out, the viewer's first; null when none does, or when the rules do not apply to it. */
+    fun blockOf(request: Request): RejectReason? = when {
+        !request.isViewerRequest -> null
+        blocksViewer(request.requester) -> RejectReason.ViewerBlocked
+        blocksTrack(request.track) -> RejectReason.TrackBlocked
+        blocksArtistOf(request.track) -> RejectReason.ArtistBlocked
+        else -> null
     }
 }

@@ -136,6 +136,11 @@ class PlaybackController(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** Somebody needs to know what plays: the window is shown or the stream is live. */
     private val engaged: StateFlow<Boolean> = MutableStateFlow(true),
+    /**
+     * Whether the blacklist keeps this request out by now: one that comes back from Spotify does not go there again then
+     * ([blockedReturns]). Asked under the queue's lock, so it answers at once.
+     */
+    private val isBlocked: (Request) -> Boolean = { false },
 ) {
     private val _queue = MutableStateFlow(RequestQueue())
     private val _nowPlaying = MutableStateFlow<NowPlaying?>(null)
@@ -146,6 +151,7 @@ class PlaybackController(
     private val _handedOver = MutableStateFlow<Request?>(null)
     private val _handedOverOutOfSight = MutableStateFlow(false)
     private val _stuck = MutableStateFlow<Request?>(null)
+    private val _blockedReturns = MutableStateFlow<Set<String>>(emptySet())
     private val _upcoming = MutableStateFlow<List<Track>>(emptyList())
 
     /** The last played song and Spotify's recently played one. Guarded by [stateMutex]. */
@@ -187,6 +193,13 @@ class PlaybackController(
      * ([awaitInTheWay]), somebody who kept this one elsewhere can [giveUp] on it.
      */
     val stuck: StateFlow<Request?> = _stuck.asStateFlow()
+
+    /**
+     * The requests (ids) that were blocked while Spotify had them, and that came back to the queue as Spotify did not play
+     * them. As long as they are blocked they do not go to Spotify again, and the ones behind them go first: somebody has to
+     * take them out. An id stays here when its request leaves.
+     */
+    val blockedReturns: StateFlow<Set<String>> = _blockedReturns.asStateFlow()
 
     /**
      * What Spotify itself plays after [handedOver] (which is left out), each track once, at most [UPCOMING_LIMIT].
@@ -460,7 +473,11 @@ class PlaybackController(
     }.filterNotNull().first()
 
     private fun nextWaits(queue: RequestQueue = _queue.value, open: Boolean = requestsOpen.value): Boolean =
-        open && queue.head != null
+        open && firstThatMayGo(queue) != null
+
+    /** The head, but for the [blockedReturns]. */
+    private fun firstThatMayGo(queue: RequestQueue = _queue.value): Request? =
+        queue.items.firstOrNull { it.id !in _blockedReturns.value || !isBlocked(it) }
 
     /**
      * Takes the [stuck] request with [id] out for [RemoveReason.NotPlayed], so the next one goes to Spotify. False when it
@@ -1067,8 +1084,9 @@ class PlaybackController(
      * is listed ([queueEnd]). Then, when it is in [playedSince] (Spotify's recently played since its hand-over), it
      * played while nobody watched, e.g. while the app was closed: it gets its [RequestEvent.Started] and goes to
      * history. Otherwise (also when that read failed, [playedSince] null) it goes back to the head: rather played twice
-     * than, paid for, never. Only one that [clearFreeRequests] cleared leaves then. A failed queue check never gets here, so
-     * [lastItemId] stays put and the next tick settles the change again.
+     * than, paid for, never. Only one that [clearFreeRequests] cleared leaves then, and one that was blocked meanwhile does
+     * not go to Spotify again ([blockedReturns]). A failed queue check never gets here, so [lastItemId] stays put and the
+     * next tick settles the change again.
      */
     private fun settleTrackChange(trackId: String?, spotifyQueue: List<String>?, playedSince: List<RecentTrack>?) {
         playing?.let {
@@ -1092,6 +1110,7 @@ class PlaybackController(
             } else if (handedOverCleared) {
                 leaveCleared(sent)
             } else {
+                if (isBlocked(sent)) _blockedReturns.value += sent.id
                 _queue.value = _queue.value.addFirst(sent)
                 clearHandedOver()
             }
@@ -1127,11 +1146,11 @@ class PlaybackController(
     }
 
     /**
-     * The head may go to Spotify when the queue plays ([requestsOpen]), nothing is waiting there yet, and it is not the track
-     * playing now: Spotify would report that repeat under the same id, so its start could never be seen.
+     * The head ([firstThatMayGo]) may go to Spotify when the queue plays ([requestsOpen]), nothing is waiting there yet, and
+     * it is not the track playing now: Spotify would report that repeat under the same id, so its start could never be seen.
      */
     private fun handOverCandidate(currentTrackId: String?): Request? =
-        _queue.value.head?.takeIf { requestsOpen.value && _handedOver.value == null && it.track.id != currentTrackId }
+        firstThatMayGo()?.takeIf { requestsOpen.value && _handedOver.value == null && it.track.id != currentTrackId }
 
     /** [handOverCandidate], which is [handingOver] from now on. Caller holds [spotifyMutex] and [stateMutex]. */
     private fun pickForHandOver(currentTrackId: String?): Request? =
@@ -1178,6 +1197,7 @@ class PlaybackController(
         _handedOver.value = request
         handedOverAt = clock()
         queueEnd.handedOver(request.id)
+        _blockedReturns.value -= request.id // no longer blocked: it can come back once more
         _queue.value = _queue.value.remove(request.id)
         unsentEvents += RequestEvent.HandedOver(request)
     }

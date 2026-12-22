@@ -188,12 +188,17 @@ class RequestIntake(
     /**
      * Resumes the paid requests the last run did not settle, as soon as pending.json can be read. When blacklist.json
      * could not be read, what it blocks and was let in meanwhile leaves the queue once it can. From now on a request that
-     * Spotify takes but does not play gets out of the way of the others ([giveUp]).
+     * Spotify takes but does not play gets out of the way of the others ([giveUp]), and one that was blocked while Spotify
+     * had it leaves when it comes back ([sweepReturned]).
      */
     fun start() {
         scope.launch {
             rejected.loadFailed.first { !it } // it lists what is given up
             controller.stuck.filterNotNull().collect(::giveUp)
+        }
+        scope.launch {
+            rejected.loadFailed.first { !it }
+            controller.blockedReturns.collect(::sweepReturned)
         }
         if (blacklist.loadFailed.value) {
             scope.launch {
@@ -631,6 +636,17 @@ class RequestIntake(
             .filter { it.isViewerRequest && matches(it) && listedToLeave(it, reason) }
             .mapTo(HashSet()) { it.id }
         leaveQueueOnceListed(ids)
+    }
+
+    /**
+     * The block left the requests with [ids] alone, as Spotify had them. They came back without having played, so they go to
+     * the Rejected list after all.
+     */
+    private suspend fun sweepReturned(ids: Set<String>) {
+        val leave = controller.loadedSnapshot().queue.filter { request ->
+            request.id in ids && blacklist.blacklist.value.blockOf(request)?.let { listedToLeave(request, it) } == true
+        }
+        leaveQueueOnceListed(leave.mapTo(HashSet()) { it.id })
     }
 
     /** [listedOrNeedNot], and [request] is [leaving] from now on. An entry [addAnyway] was about to take off stays. */

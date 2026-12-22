@@ -252,6 +252,7 @@ class AppGraph(
         ioDispatcher = Dispatchers.IO,
         engaged = combine(gate.status, windowShown, ::playbackMatters)
             .stateIn(scope, SharingStarted.Eagerly, playbackMatters(gate.status.value, windowShown.value)),
+        isBlocked = { blacklist.blacklist.value.blockOf(it) != null },
     )
 
     /** The window came on screen, or was hidden or minimized: Spotify is asked less while nobody looks. */
