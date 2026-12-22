@@ -530,14 +530,14 @@ class AppGraphTest {
         }
     }
 
-    /**
-     * Runs [block] with a started graph whose app scope is one thread, like the app's UI thread, and quits as the tray
-     * does: that thread is blocked until the graph has stopped. With [forUpdate] as "Nu bijwerken" does: it is not.
-     */
-    private fun quitOnTheUiThread(
+    /** How the app ends: only a fatal error blocks the UI thread until the graph has stopped. */
+    private enum class Exit { Quit, Update, FatalError }
+
+    /** Runs [block] with a started graph whose app scope is one thread, like the app's UI thread, and stops it there as [exit] does. */
+    private fun endOnTheUiThread(
         services: Services,
         secrets: SecretStore,
-        forUpdate: Boolean = false,
+        exit: Exit,
         block: suspend CoroutineScope.(AppGraph) -> Unit,
     ) = runBlocking {
         val ui = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
@@ -548,10 +548,16 @@ class AppGraphTest {
             }
             block(graph)
             withContext(ui) {
-                if (forUpdate) {
-                    graph.stopGracefully()
-                } else {
-                    quitApp(hideTray = {}, hideWindow = {}, stopGracefully = graph::stopGracefully, markOrderlyEnd = {}, exit = {})
+                when (exit) {
+                    Exit.Quit -> quitApp(hideTray = {}, hideWindow = {}, stopGracefully = graph::stopGracefully, markOrderlyEnd = {}, exit = {})
+                    Exit.Update -> graph.stopGracefully()
+                    Exit.FatalError -> stopForFatal(
+                        markQuitting = {},
+                        hideWindow = {},
+                        hideTray = {},
+                        stop = { runBlocking { withTimeoutOrNull(5.seconds) { graph.stopGracefully() } } },
+                        endForAStart = {},
+                    )
                 }
             }
         } finally {
@@ -619,16 +625,21 @@ class AppGraphTest {
     }
 
     @Test
-    fun tipsReceivedJustBeforeQuitAreQueuedAndLogged() {
+    fun tipsReceivedJustBeforeQuitAreQueuedAndLogged() = assertTheLastTipsAreQueuedAndLogged(Exit.Quit)
+
+    @Test
+    fun tipsReceivedJustBeforeAFatalErrorAreQueuedAndLogged() = assertTheLastTipsAreQueuedAndLogged(Exit.FatalError)
+
+    private fun assertTheLastTipsAreQueuedAndLogged(exit: Exit) {
         val services = Services()
         val slowSpotify = CompletableDeferred<Unit>().also { services.trackHold = it }
-        quitOnTheUiThread(services, streamElementsWithoutTwitch()) { graph ->
+        endOnTheUiThread(services, streamElementsWithoutTwitch(), exit) { graph ->
             await("StreamElements connected") { graph.donationSources.health.value.status == DonationStatus.Connected }
             services.astro.tip("t1", TRACK_A)
             services.astro.tip("t2", TRACK_B) // waits behind the first one
             await("the first tip's lookup") { services.trackLookups.get() == 1 }
             launch(Dispatchers.Default) {
-                delay(QUIET_MS) // Quit blocks the UI thread by now
+                delay(QUIET_MS) // the exit waits for the tips by now
                 slowSpotify.complete(Unit)
             }
         }
@@ -643,7 +654,7 @@ class AppGraphTest {
         val services = Services()
         services.trackHold = CompletableDeferred() // for ever
         val started = AtomicLong()
-        quitOnTheUiThread(services, streamElementsWithoutTwitch()) { graph ->
+        endOnTheUiThread(services, streamElementsWithoutTwitch(), Exit.Quit) { graph ->
             await("StreamElements connected") { graph.donationSources.health.value.status == DonationStatus.Connected }
             services.astro.tip("t1", TRACK_A)
             services.astro.tip("t2", TRACK_B)
@@ -670,12 +681,12 @@ class AppGraphTest {
 
     /** The Log would say the source was changed, or its connection restored, while the outage goes on. */
     @Test
-    fun quittingDuringADonationOutageIsNoNews() = assertQuitIsNoNews(forUpdate = false)
+    fun quittingDuringADonationOutageIsNoNews() = assertQuitIsNoNews(Exit.Quit)
 
     @Test
-    fun updatingDuringADonationOutageIsNoNews() = assertQuitIsNoNews(forUpdate = true)
+    fun updatingDuringADonationOutageIsNoNews() = assertQuitIsNoNews(Exit.Update)
 
-    private fun assertQuitIsNoNews(forUpdate: Boolean) {
+    private fun assertQuitIsNoNews(exit: Exit) {
         val services = Services()
         services.donoLinkRefuses = true
         val secrets = donoLinkWithoutTwitch().apply { put(SecretKeys.TWITCH_REFRESH_TOKEN, "t1") }
@@ -688,7 +699,7 @@ class AppGraphTest {
                 ),
             ),
         )
-        quitOnTheUiThread(services, secrets, forUpdate) { graph ->
+        endOnTheUiThread(services, secrets, exit) { graph ->
             await("the refused key in the Log") {
                 graph.logbook.rows.value.any { r -> r.records.any { it is LogRecord.ConnectionChanged && it.service == LogService.DonoLink } }
             }
@@ -943,7 +954,10 @@ class AppGraphTest {
         assertTrue(saved.lastSeenLiveMs!! <= lostAt, "saved ${saved.lastSeenLiveMs}, lost at $lostAt")
     }
 
-    /** While the reward is paused nobody hears Twitch, so a cheer then has to fall in the gap the next start reports. */
+    /**
+     * After a fatal error nobody hears Twitch while the reward is paused, so a cheer then has to fall in the gap the next
+     * start reports.
+     */
     @Test
     fun aSlowExitCountsTheStreamAsHeardUntilTheExitBegan() = runBlocking {
         val services = Services().apply { rewardsTakeMs = 0 }
