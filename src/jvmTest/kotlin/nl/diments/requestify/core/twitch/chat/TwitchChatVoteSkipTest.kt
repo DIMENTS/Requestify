@@ -259,20 +259,30 @@ class TwitchChatVoteSkipTest {
 
     /**
      * Spotify gave no answer to the skip: "voted away" would be wrong. There are enough votes, so any next one tries it
-     * again, also from a viewer who voted before: perhaps nobody else watches.
+     * again, also from a viewer who voted before: perhaps nobody else watches. But only after a while, as every try costs
+     * Spotify calls and chat does not hear that it failed.
      */
     @Test
-    fun aSkipThatSpotifyRefusesIsNotAnnouncedAndTheNextVoteTriesAgain() = runTest {
+    fun aSkipThatSpotifyRefusesIsNotAnnouncedAndAVoteTriesAgainAfterAWhile() = runTest {
         val h = harness(request())
         h.rig.player.skipResult = SpotifyResult.Failed("no answer")
         h.vote("u1", "u2", "u3")
         awaitUntil("tried") { h.skips == 1 }
-        h.vote("u4")
+        settle()
+        repeat(29) {
+            advanceTimeBy(1_000)
+            h.vote("u1", "u4")
+            settle()
+        }
+        assertEquals(1, h.skips)
+        advanceTimeBy(1_000)
+        h.vote("u1")
         awaitUntil("tried again") { h.skips == 2 }
         settle()
         assertEquals(listOf(firstVote), h.said)
 
         h.rig.player.skipResult = SpotifyResult.Ok(Unit)
+        advanceTimeBy(30_000)
         h.vote("u1")
         awaitUntil("the result") { h.said.size == 2 }
         assertEquals("Voted away: Alpha – Artist Alpha", h.said.last())

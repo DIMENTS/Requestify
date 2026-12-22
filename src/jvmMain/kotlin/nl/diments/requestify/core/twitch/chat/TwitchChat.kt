@@ -354,7 +354,7 @@ class TwitchChat(
      * music, and a skip would start it again. Nor one that must be over by now, while Spotify gives no answer. Right after
      * a skip a vote was meant for the song that is over, like [skip].
      * Chat hears the first vote and the result; a vote that does not count gets no answer either, or chat would be full
-     * of them. When Spotify does not take the skip nothing is said, and the next vote tries again.
+     * of them. When Spotify does not take the skip nothing is said, and a vote from half a minute later tries again.
      */
     private suspend fun voteSkip(message: EventSubEvent.ChatMessage, twitch: TwitchSettings) {
         if (controller.justSkipped()) return
@@ -365,13 +365,13 @@ class TwitchChat(
         val voter = Requester(message.chatterName, message.chatterLogin, message.chatterId)
         if (intake.isBlocked(voter) || mayRequest(message, twitch.chatPermission) != true) return
         val needed = twitch.voteSkipVotes.coerceIn(TwitchSettings.MIN_SKIP_VOTES, TwitchSettings.MAX_SKIP_VOTES)
-        when (skipVotes.add(playing.id, message.chatterId, needed)) {
+        when (skipVotes.add(playing.id, message.chatterId, needed, clock())) {
             SkipVotes.Vote.First -> reply(message, replies.firstSkipVote(playing.track, needed, twitch.commands.voteSkip, null))
             SkipVotes.Vote.Decisive ->
                 if (controller.skipIfPlaying(playing.track.id, byVotes = true)) {
                     reply(message, replies.votedAway(playing.track, null))
                 } else {
-                    skipVotes.skipFailed(playing.id)
+                    skipVotes.skipFailed(playing.id, clock())
                 }
             SkipVotes.Vote.Counted, SkipVotes.Vote.Ignored -> Unit
         }
