@@ -433,6 +433,30 @@ class QueuePaneTest {
     }
 
     @Test
+    fun anyRequestCanPlayNextFromItsMenu() = runDesktopComposeUiTest(width = 800, height = 900) {
+        val moves = mutableListOf<Pair<String, Int>>()
+        var state by mutableStateOf(stateWith(listOf(paid, chatRequest(1), chatRequest(2), chatRequest(3))))
+        setContent { Pane(state) { id, to -> moves += id to to } }
+
+        openMenu("Song 3") // a free one goes before a paid one too: the streamer decides
+        onNodeWithText("Play next").performClick()
+        waitForIdle()
+        assertEquals(listOf("r3" to 0), moves)
+
+        openMenu("Blinding Lights")
+        onNodeWithText("Remove").assertIsDisplayed()
+        onNodeWithText("Play next").assertDoesNotExist() // it is the next one already
+        onNodeWithText("Remove").performClick()
+        waitForIdle()
+
+        openMenu("Song 1")
+        state = stateWith(listOf(chatRequest(1), chatRequest(2))) // the paid one went to Spotify: Song 1 is first now
+        waitForIdle()
+        onNodeWithText("Play next").performClick()
+        assertEquals(1, moves.size, "nothing left to pass")
+    }
+
+    @Test
     fun aSingleRequestHasNowhereToMove() = runComposeUiTest {
         setContent { Pane(stateWith(listOf(chatRequest(1)))) }
         openMenu("Song 1")

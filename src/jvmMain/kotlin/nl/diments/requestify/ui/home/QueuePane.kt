@@ -269,6 +269,7 @@ private fun QueueList(
         val to = from + places
         if (from >= 0 && to in currentQueue.indices) onMove(id, to)
     }
+    val playNext = { id: String -> if (currentQueue.indexOfFirst { it.id == id } > 0) onMove(id, 0) }
 
     if (queue.isEmpty() && handedOver == null && upcoming.isEmpty()) {
         EmptyState(stringResource(Res.string.home_queue_empty), modifier)
@@ -330,6 +331,7 @@ private fun QueueList(
                     onBlock = { target -> onBlock(request, target) },
                     canMoveUp = place > 0,
                     canMoveDown = place in 0 until queue.lastIndex,
+                    onPlayNext = { playNext(request.id) },
                     onMoveBy = { places -> moveBy(request.id, places) },
                     dragHandle = Modifier.draggableHandle(
                         onDragStarted = { draggingId = request.id },

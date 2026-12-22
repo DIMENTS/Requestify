@@ -232,6 +232,7 @@
     <string name="reject_below_minimum_amount">Onder het minimum (%1$s)</string>
     <string name="reject_other_currency">Andere valuta (%1$s)</string>
     <string name="home_row_actions">Acties voor %1$s</string>
+    <string name="home_row_play_next">Als volgende</string>
     <string name="home_row_move_up">Omhoog</string>
     <string name="home_row_move_down">Omlaag</string>
     <string name="home_row_remove">Verwijderen</string>

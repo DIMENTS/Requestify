@@ -50,6 +50,7 @@ import nl.diments.requestify.resources.block_viewer
 import nl.diments.requestify.resources.home_row_actions
 import nl.diments.requestify.resources.home_row_move_down
 import nl.diments.requestify.resources.home_row_move_up
+import nl.diments.requestify.resources.home_row_play_next
 import nl.diments.requestify.resources.home_row_remove
 import nl.diments.requestify.resources.home_up_next_in_spotify
 import nl.diments.requestify.resources.queue_your_music
@@ -106,6 +107,7 @@ internal fun QueueRow(
     onBlock: (BlockTarget) -> Unit,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
+    onPlayNext: () -> Unit,
     onMoveBy: (places: Int) -> Unit,
     dragHandle: Modifier,
 ) {
@@ -129,7 +131,7 @@ internal fun QueueRow(
             )
         },
         remove = {
-            RowMenu(request, onRemove, onBlock, canMoveUp, canMoveDown, onMoveBy)
+            RowMenu(request, onRemove, onBlock, canMoveUp, canMoveDown, onPlayNext, onMoveBy)
         },
     ) {
         RequestDetails(request, Modifier.weight(1f))
@@ -293,11 +295,11 @@ internal fun TrackDetails(
 }
 
 /**
- * A queue row's last column: the menu button with Move up and Move down (the drag handle's way for a keyboard or a
- * screen reader, each only when there is a place to go to), Remove, Block song, Block artist and (for a request from a
- * Twitch viewer) Block viewer. Blocking sweeps the queue and takes this row's request out too (refunded when free).
- * An open menu keeps the items it opened with and, like every [ActionMenu], its place, so no other item slides under
- * the pointer when the queue moves on.
+ * A queue row's last column: the menu button with Play next (to the front), Move up and Move down (the drag handle's
+ * way for a keyboard or a screen reader), each only when there is a place to go to, then Remove, Block song, Block artist
+ * and (for a request from a Twitch viewer) Block viewer. Blocking sweeps the queue and takes this row's request out too
+ * (refunded when free). An open menu keeps the items it opened with and, like every [ActionMenu], its place, so no other
+ * item slides under the pointer when the queue moves on.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -307,11 +309,13 @@ private fun RowMenu(
     onBlock: (BlockTarget) -> Unit,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
+    onPlayNext: () -> Unit,
     onMoveBy: (places: Int) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     var shown by remember { mutableStateOf(emptyList<MenuAction>()) }
     val actions = buildList {
+        if (canMoveUp) add(MenuAction(stringResource(Res.string.home_row_play_next), AppIcons.VerticalAlignTop, onPlayNext))
         if (canMoveUp) add(MenuAction(stringResource(Res.string.home_row_move_up), AppIcons.ArrowUpward) { onMoveBy(-1) })
         if (canMoveDown) add(MenuAction(stringResource(Res.string.home_row_move_down), AppIcons.ArrowDownward) { onMoveBy(1) })
         add(MenuAction(stringResource(Res.string.home_row_remove), AppIcons.Close) { onRemove(request.id) })
