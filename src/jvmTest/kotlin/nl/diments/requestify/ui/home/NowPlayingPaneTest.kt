@@ -61,12 +61,14 @@ class NowPlayingPaneTest {
         clock: () -> Long,
         modifier: Modifier = Modifier.width(320.dp),
         compact: Boolean = false,
+        canSkip: Boolean = nowPlaying != null,
+        onSkip: () -> Unit = {},
         onBlock: (BlockTarget) -> Unit = {},
     ) {
         RequestifyTheme(BrandSeed, dark = true) {
             NowPlayingPane(
-                nowPlaying, onPrevious = {}, onTogglePause = {}, onSkip = {}, onBlock = onBlock,
-                modifier = modifier, compact = compact, clock = clock,
+                nowPlaying, onPrevious = {}, onTogglePause = {}, onSkip = onSkip, onBlock = onBlock,
+                modifier = modifier, compact = compact, canSkip = canSkip, clock = clock,
             )
         }
     }
@@ -305,6 +307,15 @@ class NowPlayingPaneTest {
         nowPlaying = NowPlaying(midnightCity, 60_000, isPlaying = false, request = null, sampledAtEpochMs = 0L, kind = NowPlayingKind.LastPlayed)
         waitForIdle()
         for (button in listOf("Block", "Previous", "Play", "Skip")) onNodeWithContentDescription(button).assertIsEnabled()
+    }
+
+    @Test
+    fun aLocalFileCanBeSkipped() = runComposeUiTest {
+        var skips = 0
+        setContent { Pane(nowPlaying = null, clock = { 0L }, canSkip = true, onSkip = { skips++ }) }
+        for (button in listOf("Block", "Previous", "Play")) onNodeWithContentDescription(button).assertIsNotEnabled()
+        onNodeWithContentDescription("Skip").assertIsEnabled().performClick()
+        assertEquals(1, skips)
     }
 
     private val viewerRequest by lazy {

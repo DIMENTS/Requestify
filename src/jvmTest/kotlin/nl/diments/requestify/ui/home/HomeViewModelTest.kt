@@ -12,6 +12,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -38,6 +39,7 @@ import nl.diments.requestify.core.queue.RequestQueue
 import nl.diments.requestify.core.settings.Settings
 import nl.diments.requestify.core.settings.SettingsStore
 import nl.diments.requestify.core.spotify.ArtistRef
+import nl.diments.requestify.core.spotify.CurrentlyPlaying
 import nl.diments.requestify.core.spotify.SpotifyCatalog
 import nl.diments.requestify.core.spotify.SpotifyResult
 import nl.diments.requestify.core.storage.JsonFileStore
@@ -422,6 +424,37 @@ class HomeViewModelTest {
         home.vm.onPrevious()
         settle()
         assertEquals(1, home.player.callsTo("skipPrevious").size)
+    }
+
+    @Test
+    fun aLocalFileOrPodcastCanBeSkipped() = runTest {
+        val home = home()
+        settle()
+        assertFalse(home.vm.state.value.canSkip, "before Spotify answered")
+
+        // A file of the streamer's own, or an episode: something plays, without a song to show.
+        home.player.currentlyPlayingResult =
+            SpotifyResult.Ok(CurrentlyPlaying(null, 5_000, isPlaying = true, durationMs = 200_000, itemId = "spotify:local:one"))
+        home.controller.start()
+        settle()
+        assertNull(home.vm.state.value.nowPlaying)
+        assertTrue(home.vm.state.value.canSkip)
+        home.vm.onSkip()
+        settle()
+        assertEquals(1, home.player.callsTo("skipNext").size)
+
+        home.player.plays(track("a"))
+        advanceTimeBy(20_000)
+        assertEquals("a", home.vm.state.value.nowPlaying?.track?.id)
+        assertTrue(home.vm.state.value.canSkip)
+    }
+
+    @Test
+    fun nothingPlayingCannotBeSkipped() = runTest {
+        val home = home()
+        home.controller.start()
+        settle()
+        assertFalse(home.vm.state.value.canSkip)
     }
 
     @Test

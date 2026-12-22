@@ -96,6 +96,7 @@ fun HomeScreen(vm: HomeViewModel, albumSeed: Color?, addFieldFocus: FocusRequest
                         vm::onBlockCurrentAndSkip,
                         modifier,
                         compact = !wide,
+                        canSkip = state.canSkip,
                     )
                 }
             }

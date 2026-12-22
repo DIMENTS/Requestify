@@ -140,7 +140,8 @@ private const val TITLE_LINE_HEIGHT = 1.15f
  * leave (square, at most the card's width); once the art is that wide, the whole stack is centred instead.
  * [compact] is for narrow windows, where the pane sits above the queue: the art beside the track info and as tall
  * as it, and under them the controls with the progress filling the rest of the row. [clock] is wall time, the
- * clock [NowPlaying.sampledAtEpochMs] is on.
+ * clock [NowPlaying.sampledAtEpochMs] is on. [canSkip]: a local file or a podcast has no [nowPlaying], but can be
+ * skipped.
  */
 @Composable
 fun NowPlayingPane(
@@ -151,6 +152,7 @@ fun NowPlayingPane(
     onBlock: (BlockTarget) -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    canSkip: Boolean = nowPlaying != null,
     clock: () -> Long = System::currentTimeMillis,
 ) {
     Surface(
@@ -172,6 +174,7 @@ fun NowPlayingPane(
             Controls(
                 isPlaying = nowPlaying?.isPlaying == true,
                 enabled = nowPlaying != null,
+                canSkip = canSkip,
                 onPrevious = onPrevious,
                 onTogglePause = onTogglePause,
                 onSkip = onSkip,
@@ -501,13 +504,14 @@ private const val PROGRESS_TICK_MS = 250L
 
 /**
  * Block (a menu), previous, play/pause (primary, wide; round while paused, squarer while playing) and skip, as an Expressive
- * button group. With nothing to control they stay where they are, disabled.
+ * button group. With nothing to control they stay where they are, disabled; [canSkip] is skip's own.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Controls(
     isPlaying: Boolean,
     enabled: Boolean,
+    canSkip: Boolean,
     onPrevious: () -> Unit,
     onTogglePause: () -> Unit,
     onSkip: () -> Unit,
@@ -566,7 +570,7 @@ private fun Controls(
                 )
             },
         )
-        tonalItem(AppIcons.SkipNext, skipLabel, enabled, onSkip)
+        tonalItem(AppIcons.SkipNext, skipLabel, canSkip, onSkip)
     }
 }
 

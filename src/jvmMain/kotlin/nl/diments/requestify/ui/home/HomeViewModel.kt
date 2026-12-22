@@ -70,7 +70,10 @@ data class HomeUiState(
     val rejectedBadge: Int = 0,
     /** The last block could not be saved to the blacklist; it clears with the next block that is saved. */
     val blockFailing: Boolean = false,
-)
+) {
+    /** Something can be skipped: the song shown, or a local file or a podcast, which Spotify plays without a song to show. */
+    val canSkip: Boolean get() = nowPlaying != null || health == SpotifyHealth.Ok
+}
 
 /** Runs on the caller's [scope] (an app-lifetime scope); it starts nothing that outlives it. */
 class HomeViewModel(
@@ -200,8 +203,8 @@ class HomeViewModel(
     fun onAddAnyway(id: String) = intake.addAnyway(id)
 
     /** Takes a rejected request off the list. */
-
     fun onDismiss(id: String) = intake.dismiss(id)
+
     /** Blocks [target] for good: the queue is swept of what it now matches. Nothing is skipped. */
     fun onBlock(target: BlockTarget) {
         scope.launch { block(target) }
