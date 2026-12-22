@@ -132,8 +132,13 @@ fun main(args: Array<String>) {
         exit = { code -> exitProcess(code) },
         fatalText = { runBlocking { getString(Res.string.crash_fatal) } },
     )
-    // Until there is an app to stop: a start during the fatal message at least waits for this one to end.
-    crashGuard.beforeFatal = instance::markQuitting
+    // The fatal message says to start Requestify again: that start ends this process (and its message) and runs.
+    val endForAStart = { instance.endForAStart { exitProcess(1) } }
+    // Until there is an app to stop.
+    crashGuard.beforeFatal = {
+        instance.markQuitting()
+        endForAStart()
+    }
     val previousRun = crashGuard.previousRun()
     val crashHandler = crashGuard.install()
     crashGuard.markRunning()
@@ -224,6 +229,7 @@ fun main(args: Array<String>) {
             hideWindow = shell::hideNow,
             hideTray = { tray.remove() },
             stop = { runBlocking { withTimeoutOrNull(FATAL_STOP_MS) { graph.stopGracefully() } } },
+            endForAStart = endForAStart,
         )
     }
     appScope.launch {
@@ -332,13 +338,21 @@ internal val MinimumWindowSize = DpSize(720.dp, 640.dp)
 /**
  * Before the fatal message: a later start is told this one is on its way out ([markQuitting]: it waits for this one to
  * end, instead of bringing back a window that handles no request any more), the window and the tray icon go, and [stop]
- * ends the app's work.
+ * ends the app's work. Only after that may such a start end this process, without a click on the message
+ * ([endForAStart]).
  */
-internal fun stopForFatal(markQuitting: () -> Unit, hideWindow: () -> Unit, hideTray: () -> Unit, stop: () -> Unit) {
+internal fun stopForFatal(
+    markQuitting: () -> Unit,
+    hideWindow: () -> Unit,
+    hideTray: () -> Unit,
+    stop: () -> Unit,
+    endForAStart: () -> Unit,
+) {
     markQuitting()
     hideWindow()
     runCatching { hideTray() }
-    stop()
+    runCatching { stop() }
+    endForAStart()
 }
 
 /** Null for [AppLanguage.System]: the JVM default (from Windows) stays. */

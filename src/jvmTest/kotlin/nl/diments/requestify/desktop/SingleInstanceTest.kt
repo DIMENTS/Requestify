@@ -6,8 +6,10 @@ import java.io.PrintWriter
 import java.net.InetAddress
 import java.net.Socket
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
@@ -17,6 +19,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import nl.diments.requestify.core.storage.deleteTestDir
@@ -131,6 +134,35 @@ class SingleInstanceTest {
         first.markQuitting()
         val second = SingleInstance(dir).start(onShowRequested = {}, quitWaitMs = 500)
         assertEquals(InstanceStart.AlreadyRunning, second)
+    }
+
+    @Test
+    fun aStartWhileTheFatalMessageShowsEndsTheOldOne() {
+        val shown = AtomicInteger()
+        val ends = AtomicInteger()
+        val first = assertIs<InstanceStart.First>(start(onShow = { shown.incrementAndGet() })).instance
+        first.markQuitting()
+        first.endForAStart {
+            ends.incrementAndGet()
+            first.close() // the process ends, and the message with it
+        }
+        assertEquals(0, ends.get(), "the message stays until Requestify is started again")
+        val second = SingleInstance(dir).start(onShowRequested = {}, quitWaitMs = 3_000).also { if (it is InstanceStart.First) running += it.instance }
+        assertIs<InstanceStart.First>(second, "the message says to start it again: that works without clicking OK")
+        assertEquals(1, ends.get())
+        assertEquals(0, shown.get(), "the stopped one does not show its window")
+    }
+
+    @Test
+    fun aStartThatWaitsAlreadyNeedsNoOkOnTheFatalMessage() {
+        val first = assertIs<InstanceStart.First>(start()).instance
+        first.markQuitting()
+        val second = CompletableFuture.supplyAsync { SingleInstance(dir).start(onShowRequested = {}, quitWaitMs = 5_000) }
+        Thread.sleep(500) // started again while the old one still stops everything
+        assertFalse(second.isDone, "nothing is cut short: it waits until everything has stopped")
+        first.endForAStart { first.close() }
+        val started = second.get(10, TimeUnit.SECONDS)
+        assertIs<InstanceStart.First>(started).also { running += it.instance }
     }
 
     @Test

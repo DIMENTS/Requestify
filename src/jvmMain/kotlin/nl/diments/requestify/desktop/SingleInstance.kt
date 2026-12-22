@@ -15,7 +15,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** Whether this start is the one Requestify, or another one is running already. */
 sealed interface InstanceStart {
@@ -96,7 +95,7 @@ class SingleInstance(private val dir: Path) {
         val server = ServerSocket()
         server.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), 0))
         val token = UUID.randomUUID().toString()
-        val quitting = AtomicBoolean(false)
+        val quitting = Quitting()
         try {
             Files.writeString(portFile, "${server.localPort} $token")
         } catch (_: IOException) {
@@ -115,12 +114,13 @@ class SingleInstance(private val dir: Path) {
         return RunningInstance(channel, lock, server, portFile, quitting)
     }
 
-    private fun answer(socket: Socket, token: String, quitting: AtomicBoolean, onShowRequested: () -> Unit) {
+    private fun answer(socket: Socket, token: String, quitting: Quitting, onShowRequested: () -> Unit) {
         socket.soTimeout = SOCKET_TIMEOUT_MS
         val line = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8)).readLine()
         val out = PrintWriter(socket.getOutputStream(), true)
-        if (line == "show $token" && quitting.get()) {
+        if (line == "show $token" && quitting.begun) {
             out.println(QUITTING)
+            quitting.aStartWaits()
         } else if (line == "show $token") {
             out.println("ok")
             onShowRequested()
@@ -176,16 +176,52 @@ class SingleInstance(private val dir: Path) {
     }
 }
 
+/** Whether the running Requestify is on its way out ([begun]), and how it ends for a later start that waits for that. */
+internal class Quitting {
+    @Volatile
+    var begun = false
+
+    /** Guarded by this: a later start was told to wait. */
+    private var startWaits = false
+
+    /** Guarded by this: ends this process at once; null while it ends by itself, or still has work to stop. */
+    private var end: (() -> Unit)? = null
+
+    fun aStartWaits() {
+        val end = synchronized(this) {
+            startWaits = true
+            end
+        }
+        end?.invoke()
+    }
+
+    fun endForAStart(end: () -> Unit) {
+        val waits = synchronized(this) {
+            this.end = end
+            startWaits
+        }
+        if (waits) end()
+    }
+}
+
 /** The one running Requestify: holds the lock and answers later starts until [close]. */
 class RunningInstance internal constructor(
     private val channel: FileChannel,
     private val lock: FileLock,
     private val server: ServerSocket,
     private val portFile: Path,
-    private val quitting: AtomicBoolean = AtomicBoolean(false),
+    private val quitting: Quitting,
 ) : AutoCloseable {
     /** Quit has begun: a later start is told so (it waits for this one to end) instead of showing this window. */
-    fun markQuitting() = quitting.set(true)
+    fun markQuitting() {
+        quitting.begun = true
+    }
+
+    /**
+     * For an end that waits for the streamer (the fatal message): from now on a start that is told "quitting" calls
+     * [end], which ends this process, so that start need not wait for a click. At once when one waits already.
+     */
+    fun endForAStart(end: () -> Unit) = quitting.endForAStart(end)
 
     override fun close() {
         try { server.close() } catch (_: IOException) {}

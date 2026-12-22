@@ -24,19 +24,40 @@ class AppCloseTest {
             hideWindow = { steps += "hide window" },
             hideTray = { steps += "hide tray" },
             stop = { steps += "stop" },
+            endForAStart = { steps += "end for a start" },
         )
         assertEquals(
-            listOf("quitting", "hide window", "hide tray", "stop"),
+            listOf("quitting", "hide window", "hide tray", "stop", "end for a start"),
             steps,
-            "first of all, or a new start brings this window back with everything behind it stopped",
+            "quitting first of all, or a new start brings this window back with everything behind it stopped; " +
+                "and no start ends this one before it has stopped",
         )
     }
 
     @Test
     fun aTrayThatFailsDoesNotKeepTheAppRunningBehindTheMessage() {
         var stopped = false
-        stopForFatal(markQuitting = {}, hideWindow = {}, hideTray = { throw IllegalStateException("no tray") }, stop = { stopped = true })
+        stopForFatal(
+            markQuitting = {},
+            hideWindow = {},
+            hideTray = { throw IllegalStateException("no tray") },
+            stop = { stopped = true },
+            endForAStart = {},
+        )
         assertTrue(stopped)
+    }
+
+    @Test
+    fun aStopThatFailsStillLetsAStartTakeOver() {
+        var endsForAStart = false
+        stopForFatal(
+            markQuitting = {},
+            hideWindow = {},
+            hideTray = {},
+            stop = { throw IllegalStateException("stopping failed too") },
+            endForAStart = { endsForAStart = true },
+        )
+        assertTrue(endsForAStart, "the message shows all the same, and says to start Requestify again")
     }
 
     @Test
