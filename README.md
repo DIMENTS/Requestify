@@ -14,7 +14,8 @@ blacklist en een logboek van alles wat er binnenkwam. Gratis en open source (MIT
 - **Jouw regels:** een maximum in de wachtrij en per kijker, een wachttijd, lengte, geen dubbele of expliciete nummers.
   Betaalde verzoeken kunnen voorgaan en slaan de limieten over.
 - **Een blacklist** voor nummers, artiesten en kijkers.
-- **Vanzelf open en dicht:** verzoeken gaan open als je live gaat en dicht als je stopt.
+- **Vanzelf open en dicht:** verzoeken gaan open als je live gaat en dicht als je stopt. Bijna klaar? In de laatste ronde
+  komt er niets nieuws meer bij en speelt de wachtrij door.
 - **Een overlay voor OBS:** het nummer dat speelt en wie het heeft aangevraagd, in de kleuren van het album.
 - **Een logboek** van 30 dagen: wat goed of fout ging, en waarom.
 
@@ -69,7 +70,8 @@ blacklist and a log of everything that came in. Free and open source (MIT).
 - **Your rules:** a maximum in the queue and per viewer, a cooldown, length, no duplicate or explicit songs. Paid
   requests can go first and skip the limits.
 - **A blacklist** for songs, artists and viewers.
-- **Opens and closes by itself:** requests open when you go live and close when you stop.
+- **Opens and closes by itself:** requests open when you go live and close when you stop. Nearly done? In the last round
+  nothing new comes in and the queue plays on.
 - **An overlay for OBS:** the song that's playing and who requested it, in the album's colours.
 - **A log** of 30 days: what went right or wrong, and why.
 
