@@ -3,10 +3,12 @@ package nl.diments.requestify.ui.setup
 import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import nl.diments.requestify.core.health.clockTicks
@@ -82,7 +84,7 @@ class DonationsSetupViewModel(
     private val cursors: DonationCursorStore,
     private val donoLink: DonoLinkFeed,
     private val streamElements: StreamElementsApi,
-    health: StateFlow<DonationHealth>,
+    private val health: StateFlow<DonationHealth>,
     private val scope: CoroutineScope,
     private val clock: () -> Long,
     private val openBrowser: (String) -> Boolean,
@@ -104,13 +106,11 @@ class DonationsSetupViewModel(
 
     private fun stateOf(s: Settings, t: DonationTest, h: DonationHealth): DonationsCardState {
         val kind = s.donations.source
-        val connected = h.kind == kind && h.status == DonationStatus.Connected
         val expires = (t as? DonationTest.Ok)?.keyExpiresAtEpochMs ?: h.keyExpiresAtEpochMs.takeIf { h.kind == kind }
         return DonationsCardState(
             kind = kind,
             hasKey = keyName(kind)?.let { secrets.get(it) } != null,
-            // The source tries by itself too: once it is connected the key works, whatever its test ran into.
-            test = if (connected && t is DonationTest.Failed && t.problem != DonationTestProblem.SaveFailed) DonationTest.Idle else t,
+            test = t,
             minimumCents = if (kind == DonationSourceKind.StreamElements) s.donations.streamElementsMinimumCents else s.donations.donoLinkMinimumCents,
             // Before its source runs: StreamElements is live-only (no confirmed way to fetch tips made meanwhile).
             health = if (h.kind == kind) h else DonationHealth(kind, canCatchUp = kind != DonationSourceKind.StreamElements),
@@ -169,30 +169,45 @@ class DonationsSetupViewModel(
         }
     }
 
+    /**
+     * Tests [kind]'s key. The source tries by itself too: once it is connected the key works, so a test that failed is
+     * forgotten. Not for StreamElements: only its test reads the channel's currency, so that one is done again until
+     * it has an answer, ever later.
+     */
     private fun runTest(kind: DonationSourceKind) {
         test.value = DonationTest.Testing
         testJob = scope.launch {
-            test.value = when (kind) {
-                DonationSourceKind.DonoLink -> when (val me = donoLink.me()) {
-                    is DonoLinkResult.Ok -> DonationTest.Ok(me.value.ownerName, me.value.keyExpiresAtEpochMs)
-                    is DonoLinkResult.KeyRefused -> DonationTest.Refused
-                    is DonoLinkResult.RateLimited -> DonationTest.Failed(DonationTestProblem.RateLimited)
-                    is DonoLinkResult.Failed -> DonationTest.Failed(DonationTestProblem.Unreachable)
-                }
-                DonationSourceKind.StreamElements -> when (val channel = streamElements.channel()) {
-                    is SeResult.Ok -> {
-                        // The channel's currency; no currency in the answer clears a saved one (a failed lookup keeps it).
-                        (streamElements.channelCurrency(channel.value.id) as? SeResult.Ok)?.let { found ->
-                            settings.tryUpdate { it.copy(donations = it.donations.copy(streamElementsCurrency = found.value)) }
-                        }
-                        DonationTest.Ok(channel.value.name, null)
-                    }
-                    SeResult.Refused -> DonationTest.Refused
-                    is SeResult.Failed -> DonationTest.Failed(DonationTestProblem.Unreachable)
-                }
-                DonationSourceKind.None -> DonationTest.Idle
+            var retryMs = TEST_RETRY_FIRST_MS
+            test.value = askPlatform(kind)
+            while (test.value is DonationTest.Failed) {
+                health.first { it.kind == kind && it.status == DonationStatus.Connected }
+                test.value = if (kind == DonationSourceKind.StreamElements) askPlatform(kind) else DonationTest.Idle
+                if (test.value is DonationTest.Failed) delay(retryMs)
+                retryMs = (retryMs * 2).coerceAtMost(TEST_RETRY_MAX_MS)
             }
         }
+    }
+
+    /** What [kind] says about its saved key; for StreamElements the channel's currency is saved too. */
+    private suspend fun askPlatform(kind: DonationSourceKind): DonationTest = when (kind) {
+        DonationSourceKind.DonoLink -> when (val me = donoLink.me()) {
+            is DonoLinkResult.Ok -> DonationTest.Ok(me.value.ownerName, me.value.keyExpiresAtEpochMs)
+            is DonoLinkResult.KeyRefused -> DonationTest.Refused
+            is DonoLinkResult.RateLimited -> DonationTest.Failed(DonationTestProblem.RateLimited)
+            is DonoLinkResult.Failed -> DonationTest.Failed(DonationTestProblem.Unreachable)
+        }
+        DonationSourceKind.StreamElements -> when (val channel = streamElements.channel()) {
+            is SeResult.Ok -> {
+                // The channel's currency; no currency in the answer clears a saved one (a failed lookup keeps it).
+                (streamElements.channelCurrency(channel.value.id) as? SeResult.Ok)?.let { found ->
+                    settings.tryUpdate { it.copy(donations = it.donations.copy(streamElementsCurrency = found.value)) }
+                }
+                DonationTest.Ok(channel.value.name, null)
+            }
+            SeResult.Refused -> DonationTest.Refused
+            is SeResult.Failed -> DonationTest.Failed(DonationTestProblem.Unreachable)
+        }
+        DonationSourceKind.None -> DonationTest.Idle
     }
 
     private fun keyName(kind: DonationSourceKind): String? = when (kind) {
@@ -203,6 +218,8 @@ class DonationsSetupViewModel(
 
     private companion object {
         const val DAY_MS = 24 * 3_600_000L
+        const val TEST_RETRY_FIRST_MS = 30_000L
+        const val TEST_RETRY_MAX_MS = 3_600_000L
         const val DONOLINK_DASHBOARD = "https://donolink.nl/dashboard"
         const val STREAMELEMENTS_DASHBOARD = "https://streamelements.com/dashboard/account/channels"
     }

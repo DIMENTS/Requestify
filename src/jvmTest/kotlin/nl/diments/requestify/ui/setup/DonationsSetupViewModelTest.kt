@@ -2,6 +2,7 @@ package nl.diments.requestify.ui.setup
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -17,11 +18,17 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import nl.diments.requestify.core.storage.inCallerSaveContext
 import nl.diments.requestify.core.donations.DonationCursor
@@ -251,7 +258,85 @@ class DonationsSetupViewModelTest {
             health.value = DonationHealth(DonationSourceKind.DonoLink, DonationStatus.Connected)
             awaitUntil("the test forgotten") { vm.state.value.test == DonationTest.Idle }
             assertTrue(vm.state.value.confirmed(), "the source works, so the key does")
+
+            health.value = DonationHealth(DonationSourceKind.DonoLink, DonationStatus.Retrying)
+            awaitUntil("the lost connection") { vm.state.value.health.status == DonationStatus.Retrying }
+            assertEquals(DonationTest.Idle, vm.state.value.test, "a later outage does not bring it back")
         }
+    }
+
+    /** StreamElements' API for a channel that takes tips in USD, answering in virtual time and only while [reachable]. */
+    private class DollarChannel(scheduler: TestCoroutineScheduler) {
+        var reachable = false
+
+        /** How often the channel was asked for. */
+        var asked = 0
+
+        val api = StreamElementsApi(
+            HttpClient(
+                MockEngine(
+                    MockEngineConfig().apply {
+                        dispatcher = StandardTestDispatcher(scheduler)
+                        addHandler { req ->
+                            val currency = req.url.encodedPath.endsWith("/tipping/ch1")
+                            if (!currency) asked++
+                            if (!reachable) return@addHandler respond("", HttpStatusCode.BadGateway)
+                            val body = if (currency) """{"currency":"USD"}""" else """{"_id":"ch1","username":"diments","displayName":"DIMENTS"}"""
+                            respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                        }
+                    },
+                ),
+            ),
+            jwt = { "eyJ.jwt.sig" },
+        )
+    }
+
+    /** The settings of a streamer whose channel before this one took tips in euros. */
+    private fun settingsInEuros() = settings().apply {
+        tryUpdate { it.copy(donations = it.donations.copy(streamElementsCurrency = "EUR")) }
+    }
+
+    /** Only the test reads the currency: left at the one from before, every tip in the channel's own is rejected. */
+    @Test
+    fun theCurrencyIsStillReadWhenOnlyTheTestFailed() = runTest {
+        val channel = DollarChannel(testScheduler)
+        val settings = settingsInEuros()
+        val health = MutableStateFlow(DonationHealth(DonationSourceKind.StreamElements, DonationStatus.Connecting))
+        val vm = vm(settings, se = channel.api, health = health)
+        vm.choose(DonationSourceKind.StreamElements)
+        vm.pasteKey("eyJ.jwt.sig")
+        runCurrent()
+        assertEquals(DonationTest.Failed(DonationTestProblem.Unreachable), vm.state.value.test)
+
+        channel.reachable = true
+        health.value = DonationHealth(DonationSourceKind.StreamElements, DonationStatus.Connected)
+        runCurrent()
+        assertEquals("USD", settings.settings.value.donations.streamElementsCurrency)
+        assertEquals(DonationTest.Ok("DIMENTS", null), vm.state.value.test)
+        assertTrue(vm.state.value.confirmed())
+    }
+
+    @Test
+    fun aStreamElementsTestThatKeepsFailingIsDoneAgainEverLess() = runTest {
+        val channel = DollarChannel(testScheduler)
+        val settings = settingsInEuros()
+        val vm = vm(settings, se = channel.api, health = MutableStateFlow(DonationHealth(DonationSourceKind.StreamElements, DonationStatus.Connected)))
+        vm.choose(DonationSourceKind.StreamElements)
+        vm.pasteKey("eyJ.jwt.sig")
+        runCurrent()
+        assertEquals(DonationTest.Failed(DonationTestProblem.Unreachable), vm.state.value.test, "connected, but its currency is not known yet")
+        assertFalse(vm.state.value.confirmed())
+
+        advanceTimeBy(24.hours)
+        assertTrue(channel.asked in 10..35, "asked ${channel.asked} times in a day")
+
+        channel.reachable = true
+        advanceTimeBy(1.hours + 1.minutes)
+        assertEquals("USD", settings.settings.value.donations.streamElementsCurrency)
+        assertTrue(vm.state.value.confirmed())
+        val asked = channel.asked
+        advanceTimeBy(24.hours)
+        assertEquals(asked, channel.asked, "an answer is not asked for again")
     }
 
     @Test
